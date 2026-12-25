@@ -30,9 +30,14 @@ type reqKey struct{}
 
 // request คือข้อมูลของคำขอเดียว ส่งผ่าน context เพราะ webdav ไม่ส่งคำขอมาให้ชั้นไฟล์
 type request struct {
-	shares []string
-	body   *checkedBody
-	mtime  time.Time
+	shares   []string // ทุกแชร์ที่เห็น
+	readonly []string // ส่วนที่ดูได้อย่างเดียว
+	body     *checkedBody
+	mtime    time.Time
+}
+
+func (r *request) canWrite(share string) bool {
+	return slices.Contains(r.shares, share) && !slices.Contains(r.readonly, share)
 }
 
 func reqOf(ctx context.Context) *request {
@@ -75,8 +80,17 @@ func (s shares) split(ctx context.Context, name string) (root *os.Root, share, r
 	return
 }
 
+// splitWrite ใช้กับทุกคำสั่งที่เปลี่ยนไฟล์
+func (s shares) splitWrite(ctx context.Context, name string) (*os.Root, string, string, error) {
+	root, share, rel, err := s.split(ctx, name)
+	if err == nil && root != nil && !reqOf(ctx).canWrite(share) {
+		return nil, "", "", fs.ErrPermission
+	}
+	return root, share, rel, err
+}
+
 func (s shares) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
-	root, _, rel, err := s.split(ctx, name)
+	root, _, rel, err := s.splitWrite(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -87,7 +101,7 @@ func (s shares) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 }
 
 func (s shares) RemoveAll(ctx context.Context, name string) error {
-	root, _, rel, err := s.split(ctx, name)
+	root, _, rel, err := s.splitWrite(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -98,8 +112,8 @@ func (s shares) RemoveAll(ctx context.Context, name string) error {
 }
 
 func (s shares) Rename(ctx context.Context, from, to string) error {
-	r1, s1, p1, err := s.split(ctx, from)
-	r2, s2, p2, err2 := s.split(ctx, to)
+	r1, s1, p1, err := s.splitWrite(ctx, from)
+	r2, s2, p2, err2 := s.splitWrite(ctx, to)
 	if err = errors.Join(err, err2); err != nil {
 		return err
 	}
@@ -128,12 +142,17 @@ func (s shares) Stat(ctx context.Context, name string) (os.FileInfo, error) {
 }
 
 func (s shares) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode) (webdav.File, error) {
-	root, share, rel, err := s.split(ctx, name)
+	write := flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0
+	split := s.split
+	if write {
+		split = s.splitWrite
+	}
+	root, share, rel, err := split(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	if root == nil {
-		if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
+		if write {
 			return nil, fs.ErrPermission
 		}
 		return &topDir{s: s, ctx: ctx}, nil

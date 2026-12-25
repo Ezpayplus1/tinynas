@@ -33,6 +33,11 @@ li.on{background:color-mix(in srgb,var(--go) 12%,transparent)}.tip{max-width:788
 .bar>.up{display:block;margin:0 auto 10px}.bar>.up[hidden]{display:none}.up progress{width:100%;height:8px;accent-color:var(--go)}.up .fail{display:flex;gap:8px;align-items:center;justify-content:space-between}
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;width:min(420px,calc(100vw - 32px));padding:20px}dialog::backdrop{background:#0008}
 .end{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.menu{display:grid;gap:8px;margin-top:14px}.menu button,.menu a{display:flex;align-items:center;min-height:48px;text-align:left;border:1px solid var(--line);border-radius:9px;padding:8px 16px;color:inherit;text-decoration:none}.menu .bad{color:var(--bad)}
+.top>nav{max-width:820px;margin:auto;padding:0 8px 6px}.path{display:flex;align-items:center;overflow-x:auto;scrollbar-width:none;white-space:nowrap}.path button{flex:none;border:0;padding:4px 8px;color:var(--dim)}.path button:last-child{color:var(--ink);font-weight:600}
+main{min-height:60vh}li{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}.held,.drop{background:color-mix(in srgb,var(--go) 14%,transparent)}.drop{outline:2px solid var(--go);outline-offset:-2px}main.drop{background:none}
+.ghost{position:fixed;z-index:6;left:0;top:0;pointer-events:none;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--card);border:1px solid var(--go);border-radius:9px;padding:8px 12px;box-shadow:0 4px 16px #0004}body.drag,body.drag *{cursor:grabbing!important}
+.bar>.say{margin:0 auto 10px}.say span{flex:1;min-width:0;overflow-wrap:anywhere}.say.warn{padding:4px 4px 4px 12px}
+.pickdir{max-height:42vh;overflow:auto}.pickdir button{gap:12px;overflow-wrap:anywhere}.pickdir svg{color:var(--go)}.facts{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;margin:14px 0 0}.facts dt{color:var(--dim)}.facts dd{margin:0;overflow-wrap:anywhere}
 .view{position:fixed;inset:0;z-index:5;background:#0b0d0c;color:#f2f5f3;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 .view header{display:flex;align-items:center;gap:4px;padding:4px 8px}.view header span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.view .icon{color:inherit}
 .view .stage{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;touch-action:pan-x pan-y pinch-zoom}.view img,.view video{max-width:100%;max-height:100%;min-height:0}.view .stage pre{align-self:start;justify-self:stretch;margin:0;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 ui-monospace,monospace}
@@ -42,15 +47,16 @@ dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);co
 const $=s=>document.querySelector(s),app=$('#app'),dlg=$('#dlg'),pick=$('#pick');
 // ชื่อไฟล์มาจากผู้ใช้คนอื่นได้ จึงใส่ผ่าน textContent เท่านั้น
 function h(tag,p={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(p)){if(k.startsWith('on'))e[k]=v;else if(k==='class')e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...kids.flat(Infinity).filter(x=>x!=null&&x!==false));return e}
-const P={dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z',file:'M6 3h8l4 4v14H6zM14 3v4h4',image:'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.500 9h.01',video:'M4 5h16v14H4zM10 9l5 3-5 3z',audio:'M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',more:'M5 12h.01M12 12h.01M19 12h.01',close:'M6 6l12 12M18 6L6 18',down:'M12 4v11M7 11l5 5 5-5M5 20h14',user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.500-6 8-6s8 2 8 6',bell:'M6 16v-5a6 6 0 1 1 12 0v5l1.500 2h-15zM10 21h4',plus:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500zM12 10.500v5M9.500 13h5'};
+const P={dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z',file:'M6 3h8l4 4v14H6zM14 3v4h4',image:'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.500 9h.01',video:'M4 5h16v14H4zM10 9l5 3-5 3z',audio:'M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',more:'M5 12h.01M12 12h.01M19 12h.01',close:'M6 6l12 12M18 6L6 18',down:'M12 4v11M7 11l5 5 5-5M5 20h14',info:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.500-6 8-6s8 2 8 6',bell:'M6 16v-5a6 6 0 1 1 12 0v5l1.500 2h-15zM10 21h4',plus:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500zM12 10.500v5M9.500 13h5'};
 const ico=n=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(s.namespaceURI,'path');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');p.setAttribute('d',P[n]);s.append(p);if(n==='more')s.style.strokeWidth=3;return s};
 const iconBtn=(n,label,onclick,cls='')=>h('button',{type:'button',class:'icon '+cls,'aria-label':label,title:label,onclick},ico(n));
 const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+' '+u[i]};
 const day=t=>new Date(t*1000).toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric'});
-async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch{throw Error('ติดต่อ NAS ไม่ได้ ตรวจ Wi-Fi หรือ VPN แล้วลองใหม่')}
+async function api(path,body,signal){let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{signal})}catch{throw Error('ติดต่อ NAS ไม่ได้ ตรวจ Wi-Fi หรือ VPN แล้วลองใหม่')}
  const j=await r.json().catch(()=>({error:'คำตอบผิดปกติ'}));if(r.status===401){login();throw Error('กรุณาเข้าสู่ระบบ')}if(!r.ok)throw Error(j.error);return j}
 
-let me=null,share='',dir='',items=[],more=false,chosen=null,sort='name',seq=0;
+let me=null,share='',dir='',items=[],more=false,write=true,chosen=null,sort='name',seq=0; // write = แก้ไขแชร์ที่เปิดอยู่ได้ เซิร์ฟเวอร์ตรวจซ้ำทุกคำสั่ง
+const locked=()=>me.readonly||!write,base=p=>p.split('/').pop(),parent=p=>p.split('/').slice(0,-1).join('/'),what=ps=>ps.length===1?'“'+base(ps[0])+'”':ps.length+' รายการ';
 try{sort=localStorage.sort||'name'}catch{}
 const join=(d,n)=>d?d+'/'+n:n,q=(p,x='')=>new URLSearchParams({share,path:p}).toString()+x,link=(p,dl)=>'/api/files/get?'+q(p,dl?'&dl=1':'');
 const go=(s,d)=>{location.hash='#/'+[s,...(d?d.split('/'):[])].filter(Boolean).map(encodeURIComponent).join('/')};
@@ -60,35 +66,38 @@ async function login(){me=null;closeView();if(dlg.open)dlg.close();let s={};try{
  if(s.setup){location.replace('/admin');return}
  if(s.fatal){app.replaceChildren(h('div',{class:'login'},h('h1',{},'TinyNAS'),h('p',{},s.fatal)));setTimeout(()=>me||login(),3000);return}
  const err=h('div',{role:'alert'}),ok=h('button',{class:'go',type:'submit'},'เข้าสู่ระบบ');
- app.replaceChildren(h('form',{class:'login',onsubmit:async e=>{e.preventDefault();const f=e.target;ok.disabled=true;err.className='';err.textContent='';try{await api('files/login',{name:f.elements.user.value,password:f.elements.pw.value});await open()}catch(x){err.className='warn';err.textContent=x.message}ok.disabled=false}},
+ app.replaceChildren(h('form',{class:'login',onsubmit:async e=>{e.preventDefault();const f=e.target;ok.disabled=true;err.className='';err.textContent='';try{await api('files/login',{name:f.elements.user.value,password:f.elements.pw.value});await enter()}catch(x){err.className='warn';err.textContent=x.message}ok.disabled=false}},
   h('img',{src:'/icon-180.png',alt:''}),h('h1',{},'เข้าดูไฟล์ใน NAS'),
   h('label',{},'ชื่อผู้ใช้',h('input',{name:'user',required:true,autocomplete:'username',autocapitalize:'none',autocorrect:'off',spellcheck:false})),
   h('label',{},'รหัสผ่าน',h('input',{name:'pw',type:'password',required:true,autocomplete:'current-password'})),err,ok,
   h('p',{class:'dim'},'ยังไม่มีชื่อผู้ใช้? สร้างได้ที่ ',h('a',{href:'/admin'},'หน้าผู้ดูแล'))))}
-async function open(){me=await api('files/me');appStart();if(location.hash==='#alerts'){history.replaceState(null,'','/');alertsBox()}await route()}
+async function enter(){me=await api('files/me');appStart();if(location.hash==='#alerts'){history.replaceState(null,'','/');alertsBox()}await route()}
 
 async function route(){if(!me)return;closeView();chosen=null;let parts=[];try{parts=location.hash.slice(2).split('/').filter(Boolean).map(decodeURIComponent)}catch{}
- share=parts[0]||'';dir=parts.slice(1).join('/');items=[];more=false;
+ share=parts[0]||'';dir=parts.slice(1).join('/');items=[];more=false;write=!me.view.includes(share);
  if(!share&&me.shares.length===1&&!location.hash){history.replaceState(null,'','#/'+encodeURIComponent(me.shares[0]));share=me.shares[0]}
  await load(true)}
 async function load(fresh){if(!share){draw();return}const n=++seq;if(fresh)draw('กำลังเปิด…');
- try{const r=await api('files/list?'+q(dir));if(n!==seq)return;items=r.entries;more=r.more;draw()}catch(x){if(n===seq&&me){items=[];draw(x.message)}}}
+ try{const r=await api('files/list?'+q(dir));if(n!==seq)return;items=r.entries;more=r.more;write=r.write;if(!write)chosen=null;draw()}catch(x){if(n===seq&&me){items=[];draw(x.message)}}}
 function sorted(){const by=new Intl.Collator('th',{numeric:true}).compare;return items.slice().sort((a,b)=>b.dir-a.dir||(sort==='new'?b.mtime-a.mtime:0)||by(a.name,b.name))}
 
-function draw(note){const list=sorted(),title=dir?dir.split('/').pop():share||'TinyNAS',ro=me.readonly;
- const top=h('div',{class:'top'},h('div',{},chosen?iconBtn('close','เลิกเลือก',()=>{chosen=null;draw()}):share&&(dir||me.shares.length>1)?iconBtn('back','ย้อนกลับ',()=>go(dir?share:'',dir.split('/').slice(0,-1).join('/'))):'',
-  h('h1',{},chosen?'เลือกแล้ว '+chosen.size:title),iconBtn('bell',unread()?'แจ้งเตือน มีเรื่องใหม่':'แจ้งเตือน',alertsBox,'bell'+(unread()?' new':'')),iconBtn('user','บัญชี',account)));
+function crumbs(s,d,f){const out=[],add=(t,s,d)=>{if(out.length)out.push(h('span',{class:'dim','aria-hidden':'true'},'›'));out.push(h('button',{type:'button','data-share':s,'data-dir':d,onclick:()=>f(s,d)},t))};
+ if(me.shares.length>1)add('แชร์ทั้งหมด','','');if(s){add(s,s,'');const p=d?d.split('/'):[];p.forEach((x,i)=>add(x,s,p.slice(0,i+1).join('/')))}return out}
+const toggle=p=>{chosen=chosen||new Set();chosen.has(p)?chosen.delete(p):chosen.add(p);if(!chosen.size)chosen=null;draw()};
+function draw(note){const list=sorted(),title=dir?base(dir):share||'TinyNAS',ro=me.readonly,path=share?crumbs(share,dir,go).slice(0,-1):[],nav=path.length>0&&h('nav',{class:'path','aria-label':'อยู่ใน'},path); // ชื่อโฟลเดอร์ปัจจุบันเป็นหัวเรื่องอยู่แล้ว
+ const top=h('div',{class:'top'},h('div',{},chosen?iconBtn('close','เลิกเลือก',()=>{chosen=null;draw()}):share&&(dir||me.shares.length>1)?iconBtn('back','ย้อนกลับ',()=>go(dir?share:'',parent(dir))):'',
+  h('h1',{},chosen?'เลือกแล้ว '+chosen.size:title),iconBtn('bell',unread()?'แจ้งเตือน มีเรื่องใหม่':'แจ้งเตือน',alertsBox,'bell'+(unread()?' new':'')),iconBtn('user','บัญชี',account)),nav);
  let body;
- if(!share)body=me.shares.length?h('ul',{},me.shares.map(s=>h('li',{},h('button',{class:'open dir',onclick:()=>go(s,'')},ico('dir'),h('span',{},h('b',{},s)))))):h('div',{class:'note'},'ยังไม่มีแชร์ที่คุณเข้าได้ ให้ผู้ดูแลเพิ่มแชร์หรือสิทธิ์ให้');
+ if(!share)body=me.shares.length?h('ul',{},me.shares.map(s=>h('li',{'data-share':s,'data-dir':''},h('button',{class:'open dir',onclick:()=>go(s,'')},ico('dir'),h('span',{},h('b',{},s),me.view.includes(s)&&h('span',{class:'dim'},'ดูอย่างเดียว')))))):h('div',{class:'note'},'ยังไม่มีแชร์ที่คุณเข้าได้ ให้ผู้ดูแลเพิ่มแชร์หรือสิทธิ์ให้');
  else if(note)body=h('div',{class:'note'},note);
  else if(!list.length)body=h('div',{class:'note'},'โฟลเดอร์นี้ยังว่าง');
- else body=[h('ul',{},list.map(e=>{const p=join(dir,e.name),on=chosen?.has(p);return h('li',{class:on?'on':''},h('button',{class:'open'+(e.dir?' dir':''),...(chosen?{'aria-pressed':String(!!on)}:{}),onclick:()=>{if(chosen){on?chosen.delete(p):chosen.add(p);if(!chosen.size)chosen=null;draw()}else if(e.dir)go(share,p);else show(e)}},ico(e.dir?'dir':P[kind(e.name)]?kind(e.name):'file'),h('span',{},h('b',{},e.name),h('span',{class:'dim'},e.dir?day(e.mtime):size(e.size)+' · '+day(e.mtime)))),
+ else body=[h('ul',{},list.map(e=>{const p=join(dir,e.name),on=chosen?.has(p);return h('li',{class:on?'on':'',...(e.dir?{'data-share':share,'data-dir':p}:{}),onpointerdown:ev=>grab(ev,p),oncontextmenu:ev=>{ev.preventDefault();if(!drag?.touch&&!chosen)menu(e)}},h('button',{class:'open'+(e.dir?' dir':''),...(chosen?{'aria-pressed':String(!!on)}:{}),onclick:ev=>{if(chosen||(ev.ctrlKey||ev.metaKey)&&!locked())toggle(p);else if(e.dir)go(share,p);else show(e)}},ico(e.dir?'dir':P[kind(e.name)]?kind(e.name):'file'),h('span',{},h('b',{},e.name),h('span',{class:'dim'},e.dir?day(e.mtime):size(e.size)+' · '+day(e.mtime)))),
    !chosen&&iconBtn('more','ตัวเลือกของ '+e.name,()=>menu(e)))})),more&&h('div',{class:'note'},'แสดง 5,000 รายการแรก')];
  const y=scrollY;
  app.replaceChildren(top,chosen?'':tipBox,me.readonly?h('div',{class:'warn',style:'max-width:788px;margin:10px auto'},'ดิสก์หายไปหนึ่งลูก ตอนนี้เปิดดูได้อย่างเดียว'):'',
-  share&&!note&&!chosen?h('div',{class:'tools'},h('span',{class:'dim'},list.length+' รายการ'),h('select',{'aria-label':'เรียงตาม',onchange:e=>{sort=e.target.value;try{localStorage.sort=sort}catch{}draw()}},h('option',{value:'name',selected:sort==='name'},'เรียงตามชื่อ'),h('option',{value:'new',selected:sort==='new'},'ใหม่สุดก่อน'))):'',
-  h('main',{},body),share?h('div',{class:'bar'},upBox,h('div',{},chosen?h('button',{class:'bad',style:'flex:1',disabled:ro,onclick:()=>askDelete([...chosen])},'ลบ '+chosen.size+' รายการ'):[h('button',{class:'go',disabled:ro,onclick:()=>pick.click()},'อัปโหลด'),h('button',{disabled:ro,onclick:newDir},'โฟลเดอร์ใหม่')])):'');
- if(!note)scrollTo(0,y)}
+  share&&!note&&!chosen?h('div',{class:'tools'},h('span',{class:'dim'},list.length+' รายการ'),iconBtn('info','รายละเอียดของโฟลเดอร์นี้',()=>details(dir)),h('select',{'aria-label':'เรียงตาม',onchange:e=>{sort=e.target.value;try{localStorage.sort=sort}catch{}draw()}},h('option',{value:'name',selected:sort==='name'},'เรียงตามชื่อ'),h('option',{value:'new',selected:sort==='new'},'ใหม่สุดก่อน'))):'',
+  h('main',{},body),share?h('div',{class:'bar'},sayBox,upBox,h('div',{},!write?h('span',{class:'dim'},'คุณดูแชร์นี้ได้อย่างเดียว ถ้าต้องการแก้ไข ให้ผู้ดูแลเปิดสิทธิ์'):chosen?[h('button',{class:'go',disabled:ro,onclick:()=>moveBox([...chosen])},'ย้าย '+chosen.size+' รายการ'),h('button',{class:'bad',disabled:ro,onclick:()=>askDelete([...chosen])},'ลบ')]:[h('button',{class:'go',disabled:ro,onclick:()=>pick.click()},'อัปโหลด'),h('button',{disabled:ro,onclick:newDir},'โฟลเดอร์ใหม่')])):'');
+ if(!note)scrollTo(0,y);if(nav)nav.scrollLeft=1e6;for(const li of app.querySelectorAll('main li'))li.addEventListener('touchmove',holdStill,{passive:false})}
 
 function box(title,...body){dlg.replaceChildren(...h('div',{},h('h2',{},title),body).childNodes);if(!dlg.open)dlg.showModal()}
 const closeBtn=t=>h('button',{type:'button',onclick:()=>dlg.close()},t);
@@ -99,8 +108,61 @@ const newDir=()=>ask('โฟลเดอร์ใหม่',nameField(),'สร�
 const rename=e=>ask('เปลี่ยนชื่อ',nameField(e.name),'บันทึก',f=>api('files/rename',{share,path:join(dir,e.name),name:f.n.value.trim()}));
 const askDelete=ps=>ask(ps.length===1?'ลบ “'+ps[0].split('/').pop()+'”?':'ลบ '+ps.length+' รายการ?',h('p',{},'ถ้าเป็นโฟลเดอร์ ทุกอย่างข้างในจะถูกลบด้วย ผู้ดูแลกู้คืนได้เฉพาะสิ่งที่มีอยู่ตอนสร้างจุดกู้คืนล่าสุด (ปกติทุกชั่วโมง)'),'ลบ',()=>api('files/delete',{share,paths:ps}),true);
 function menu(e){const p=join(dir,e.name),b=(t,f,c)=>h('button',{type:'button',class:c||'',onclick:f},t);
- box(e.name,h('p',{class:'dim'},e.dir?'โฟลเดอร์':size(e.size)+' · '+day(e.mtime)),h('div',{class:'menu'},!e.dir&&h('a',{href:link(p,1),download:e.name,onclick:()=>dlg.close()},'ดาวน์โหลด'),!me.readonly&&[b('เปลี่ยนชื่อ',()=>rename(e)),b('เลือกหลายรายการ',()=>{dlg.close();chosen=new Set([p]);draw()}),b('ลบ',()=>askDelete([p]),'bad')]),h('div',{class:'end'},closeBtn('ปิด')))}
+ box(e.name,h('p',{class:'dim'},e.dir?'โฟลเดอร์':size(e.size)+' · '+day(e.mtime)),h('div',{class:'menu'},!e.dir&&h('a',{href:link(p,1),download:e.name,onclick:()=>dlg.close()},'ดาวน์โหลด'),b('รายละเอียด',()=>details(p)),!locked()&&[b('ย้าย',()=>moveBox([p])),b('เปลี่ยนชื่อ',()=>rename(e)),b('เลือกหลายรายการ',()=>{dlg.close();chosen=new Set([p]);draw()}),b('ลบ',()=>askDelete([p]),'bad')]),h('div',{class:'end'},closeBtn('ปิด')))}
 function account(){box(me.name,h('p',{class:'dim'},'พื้นที่ว่างใน NAS '+size(me.free)),h('div',{class:'menu'},!installed()&&h('button',{type:'button',onclick:installBox},'ติดตั้งเป็นแอป'),h('a',{href:'/admin'},'หน้าผู้ดูแล'),h('button',{type:'button',onclick:()=>{if(busy&&!confirm('ยังอัปโหลดไม่เสร็จ ออกจากระบบเลยไหม'))return;pushOff().catch(()=>{}).then(()=>api('files/logout',{})).catch(()=>{}).then(()=>{queue=[];failed=[];drawUp();login()})}},'ออกจากระบบ')),h('div',{class:'end'},closeBtn('ปิด')))}
+
+// ---- รายละเอียด: โฟลเดอร์ต้องนับข้างใน ปิดหน้าต่างแล้ว NAS หยุดนับ ----
+const full=t=>new Date(t*1000).toLocaleString('th-TH',{dateStyle:'long',timeStyle:'short'}),num=n=>n.toLocaleString('th-TH');
+const typeName=n=>{const e=(n.match(/\.([a-z0-9]{1,8})$/i)||[])[1]?.toUpperCase(),t={image:'รูปภาพ',video:'วิดีโอ',audio:'เสียง',text:'ข้อความ'}[kind(n)];return t?t+' ('+e+')':e?'ไฟล์ '+e:'ไฟล์'};
+async function details(p){const s=share,name=p?base(p):s,stop=new AbortController(),body=h('div',{},h('p',{class:'dim',role:'status'},'กำลังอ่าน…'));
+ box(name,body,h('div',{class:'end'},closeBtn('ปิด')));dlg.addEventListener('close',()=>stop.abort(),{once:true});
+ try{const i=await api('files/info?'+new URLSearchParams({share:s,path:p}),null,stop.signal),over=i.partial?'มากกว่า ':'';
+  body.replaceChildren(h('dl',{class:'facts'},[['ชนิด',!i.dir?typeName(name):p?'โฟลเดอร์':'แชร์'],['ขนาด',over+size(i.size)+(i.size>=1000?' ('+num(i.size)+' ไบต์)':'')],
+   i.dir&&['ข้างใน',over+num(i.files)+' ไฟล์ '+num(i.dirs)+' โฟลเดอร์'+(i.hidden?' (ซ่อนอยู่ '+num(i.hidden)+')':'')],['แก้ไขล่าสุด',full(i.mtime)],i.created&&['เพิ่มเข้า NAS',full(i.created)],
+   p&&['อยู่ใน',[s,...parent(p).split('/')].filter(Boolean).join(' / ')],['สิทธิ์ของคุณ',me.view.includes(s)?'ดูอย่างเดียว':'แก้ไขได้']].filter(Boolean).map(([k,v])=>[h('dt',{},k),h('dd',{},v)])))
+ }catch(x){if(!stop.signal.aborted)body.replaceChildren(h('div',{class:'warn',role:'alert'},x.message))}}
+
+// ---- ย้าย: ปลายทางมีชื่อซ้ำจะเติมเลขให้ ไม่ทับของเดิม ----
+const sayBox=h('div',{class:'say',role:'status',hidden:true});let sayTimer;
+function say(t,undo,bad){clearTimeout(sayTimer);sayBox.hidden=!t;sayBox.className='say'+(bad?' warn':'');sayBox.replaceChildren(h('span',{},t||''),undo?h('button',{type:'button',onclick:undo},'เลิกทำ'):'',iconBtn('close','ปิดข้อความ',()=>say()));if(t&&!t.endsWith('…'))sayTimer=setTimeout(say,12000)}
+const canMove=(s,ps,to)=>!!to.share&&!me.view.includes(to.share)&&!(to.share===s&&(to.dir===parent(ps[0])||ps.some(p=>to.dir===p||to.dir.startsWith(p+'/'))));
+async function move(s,paths,to){say('กำลังย้าย…');
+ try{const m=(await api('files/move',{share:s,paths,to:to.share,path:to.dir})).moved,dup=m.filter(x=>x.name!==base(x.from));chosen=null;
+  say('ย้าย '+what(paths)+' ไป “'+(to.dir?base(to.dir):to.share)+'” แล้ว'+(!dup.length?'':m.length===1?' ที่นั่นมีชื่อนี้อยู่แล้ว จึงใช้ชื่อ “'+dup[0].name+'”':' ชื่อซ้ำ '+dup.length+' รายการ เติมเลขต่อท้ายให้แล้ว'),()=>moveBack(s,m,to))}catch(x){say(x.message,null,true)}
+ if(me)await load()}
+async function moveBack(s,m,to){say('กำลังย้ายกลับ…');const home=parent(m[0].from);
+ try{const r=(await api('files/move',{share:to.share,paths:m.map(x=>join(to.dir,x.name)),to:s,path:home})).moved;
+  for(let i=0;i<m.length;i++)if(r[i].name!==base(m[i].from))await api('files/rename',{share:s,path:join(home,r[i].name),name:base(m[i].from)});say('ย้ายกลับที่เดิมแล้ว')}catch(x){say(x.message,null,true)}
+ if(me)await load()}
+function moveBox(paths){const s=share;let at,n=0;const nav=h('nav',{class:'path','aria-label':'ปลายทาง'}),list=h('div',{class:'menu pickdir'}),err=h('div',{role:'alert'}),by=new Intl.Collator('th',{numeric:true}).compare;
+ const ok=h('button',{type:'button',class:'go',onclick:()=>{dlg.close();move(s,paths,at)}},'ย้ายมาที่นี่'),row=(t,s,d)=>h('button',{type:'button',onclick:()=>visit(s,d)},ico('dir'),h('span',{},t));
+ async function visit(to,d){at={share:to,dir:d};const k=++n;nav.replaceChildren(...crumbs(to,d,visit));nav.scrollLeft=1e6;ok.disabled=!canMove(s,paths,at);err.className='';err.textContent='';
+  if(!to){list.replaceChildren(...me.shares.filter(x=>!me.view.includes(x)).map(x=>row(x,x,'')));return}
+  list.replaceChildren(h('p',{class:'dim'},'กำลังเปิด…'));
+  try{const r=await api('files/list?'+new URLSearchParams({share:to,path:d,dirs:1}));if(k!==n)return;const l=r.entries.filter(e=>to!==s||!paths.includes(join(d,e.name))).sort((a,b)=>by(a.name,b.name));
+   list.replaceChildren(...l.length?l.map(e=>row(e.name,to,join(d,e.name))):[h('p',{class:'dim'},'ไม่มีโฟลเดอร์ย่อยในนี้')])}catch(x){if(k===n){list.replaceChildren();err.className='warn';err.textContent=x.message}}}
+ box('ย้าย '+what(paths),nav,list,err,h('div',{class:'end'},closeBtn('ยกเลิก'),ok));visit(share,dir)}
+
+// ---- ลากเพื่อย้าย ใช้ pointer event เอง: Firefox ลากปุ่มด้วยวิธีปกติไม่ได้ และไม่ปนกับการลากไฟล์จากคอมพิวเตอร์มาวาง ----
+// เมาส์ลากได้ทันที นิ้วต้องกดค้างก่อน ไม่เช่นนั้นจะเลื่อนหน้าไม่ได้ กดค้างแล้วปล่อยคือเลือกรายการ ลากไปค้างบนโฟลเดอร์คือเปิดโฟลเดอร์นั้น
+let drag=null,noClick=0;
+const holdStill=e=>{if(drag?.touch&&drag.ready)e.preventDefault()};
+function grab(ev,p){if(ev.button||drag||locked()||ev.target.closest('.icon'))return;const li=ev.currentTarget,touch=ev.pointerType!=='mouse';
+ const d=drag={id:ev.pointerId,x:ev.clientX,y:ev.clientY,share,p,paths:chosen?.has(p)?[...chosen]:[p],touch,ready:!touch};
+ if(touch)d.hold=setTimeout(()=>{d.ready=true;li.classList.add('held');navigator.vibrate?.(10)},450)}
+function endDrag(){const d=drag;drag=null;if(!d)return;clearTimeout(d.hold);clearInterval(d.tick);d.ghost?.remove();d.over?.classList.remove('drop');document.body.classList.remove('drag');$('.held')?.classList.remove('held')}
+function aim(){const d=drag,top=$('.top').getBoundingClientRect().bottom,low=$('.bar')?.getBoundingClientRect().top??innerHeight;
+ d.ghost.style.transform='translate('+Math.max(4,Math.min(d.cx+12,innerWidth-d.ghost.offsetWidth-8))+'px,'+(d.cy+(d.touch?-64:14))+'px)';
+ if(d.cy>low-36)scrollBy(0,14);else if(d.cy>=top&&d.cy<top+36)scrollBy(0,-14);
+ const el=document.elementFromPoint(d.cx,d.cy),t=el?.closest('[data-dir]')||share&&el&&!el.closest('.top,.bar')&&$('main')||null,here=t?.tagName==='MAIN',to=t&&(here?{share,dir}:{share:t.dataset.share,dir:t.dataset.dir}),ok=!!to&&canMove(d.share,d.paths,to);
+ if(t!==d.over){d.over?.classList.remove('drop');d.over=t;d.since=Date.now()}t?.classList.toggle('drop',ok);d.to=ok?to:null;
+ if(to&&!here&&Date.now()-d.since>900&&(to.share!==share||to.dir!==dir)&&!(to.share===d.share&&d.paths.some(p=>to.dir===p||to.dir.startsWith(p+'/')))){d.since=Infinity;go(to.share,to.dir)}}
+addEventListener('pointermove',e=>{const d=drag;if(!d||e.pointerId!==d.id)return;d.cx=e.clientX;d.cy=e.clientY;
+ if(!d.ghost){if(Math.hypot(d.cx-d.x,d.cy-d.y)<8)return;if(!d.ready)return endDrag();
+  d.ghost=h('div',{class:'ghost'},d.paths.length>1?d.paths.length+' รายการ':base(d.p));document.body.append(d.ghost);document.body.classList.add('drag');d.tick=setInterval(aim,30)}aim()});
+addEventListener('pointerup',e=>{const d=drag;if(!d||e.pointerId!==d.id)return;endDrag();if(d.ghost||d.touch&&d.ready)noClick=performance.now()+(d.touch?400:30);if(d.ghost){if(d.to)move(d.share,d.paths,d.to)}else if(d.touch&&d.ready)toggle(d.p)});
+addEventListener('pointercancel',e=>{if(e.pointerId===drag?.id)endDrag()});addEventListener('blur',endDrag);
+addEventListener('click',e=>{if(performance.now()<noClick){e.preventDefault();e.stopPropagation()}noClick=0},true); // ปล่อยเมาส์แล้วต้องไม่กลายเป็นการกดเปิด
 
 // ---- ติดตั้งเป็นแอป และแจ้งเตือน: ทำได้เฉพาะที่อยู่ https ----
 const tipBox=h('div',{class:'tip',hidden:true}),store={get:k=>{try{return localStorage[k]||''}catch{return ''}},set:(k,v)=>{try{localStorage[k]=v}catch{}}};
@@ -158,10 +220,10 @@ function show(e){const k=kind(e.name),p=join(dir,e.name);
  else if(k==='audio')stage.append(h('audio',{src:link(p),controls:true,autoplay:true,onerror:fail}));
  else if(e.size>1e6)fail();else fetch(link(p)).then(r=>r.ok?r.text():Promise.reject()).then(t=>stage.replaceChildren(h('pre',{},t))).catch(fail);
  let x0=null;if(k==='image'){stage.ontouchstart=t=>{x0=t.touches.length===1&&(visualViewport?.scale||1)<1.05?t.touches[0].clientX:null};stage.ontouchend=t=>{if(x0!==null){const d=t.changedTouches[0].clientX-x0;if(Math.abs(d)>60)step(d<0?1:-1)}x0=null}}
- view.replaceChildren(h('header',{},iconBtn('close','ปิด',()=>history.back()),h('span',{},e.name),h('a',{class:'icon',href:link(p,1),download:e.name,'aria-label':'ดาวน์โหลด',style:'display:grid;place-items:center;width:44px;height:44px'},ico('down'))),stage,
+ view.replaceChildren(h('header',{},iconBtn('close','ปิด',()=>history.back()),h('span',{},e.name),iconBtn('info','รายละเอียด',()=>details(p)),h('a',{class:'icon',href:link(p,1),download:e.name,'aria-label':'ดาวน์โหลด',style:'display:grid;place-items:center;width:44px;height:44px'},ico('down'))),stage,
   i>=0&&media.length>1?h('footer',{},h('button',{class:'icon','aria-label':'ก่อนหน้า',disabled:i===0,onclick:()=>step(-1)},ico('back')),h('span',{},(i+1)+' / '+media.length),h('button',{class:'icon','aria-label':'ถัดไป',disabled:i===media.length-1,onclick:()=>step(1)},ico('next'))):'')}
 addEventListener('popstate',()=>{if(view)closeView()});addEventListener('hashchange',route);
-addEventListener('keydown',e=>{if(view&&!dlg.open){if(e.key==='Escape')history.back();if(e.key==='ArrowLeft')view.querySelector('footer button')?.click();if(e.key==='ArrowRight')view.querySelector('footer button:last-child')?.click()}});
+addEventListener('keydown',e=>{if(drag&&e.key==='Escape')endDrag();if(view&&!dlg.open){if(e.key==='Escape')history.back();if(e.key==='ArrowLeft')view.querySelector('footer button')?.click();if(e.key==='ArrowRight')view.querySelector('footer button:last-child')?.click()}});
 
 // ---- อัปโหลดทีละไฟล์ จำปลายทางตอนที่เลือก จึงเปลี่ยนโฟลเดอร์ระหว่างส่งได้ ----
 const upBox=h('div',{class:'up',hidden:true});let queue=[],failed=[],busy=null,doneN=0,xhr=null;
@@ -171,14 +233,14 @@ function send(j){return new Promise((ok,no)=>{const x=xhr=new XMLHttpRequest();x
  x.upload.onprogress=e=>{j.sent=e.loaded;drawUp()};x.onerror=()=>no(Object.assign(Error('การเชื่อมต่อขาด'),{cut:true}));x.onabort=()=>no(Error('ยกเลิกแล้ว'));
  x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch{}if(x.status===200)ok(r);else{if(x.status===401){queue=[];login()}no(Error(r.error||'ส่งไม่สำเร็จ'))}};x.send(j.f)})}
 // ไฟล์ใหญ่ที่ถูกปฏิเสธกลางทางอาจเห็นแค่สายขาด จึงถามสถานะเพื่อบอกเหตุผลจริง
-async function whyCut(j,m){try{const s=me=await api('files/me');return s.readonly?'ตอนนี้ NAS อ่านได้อย่างเดียว':!s.ready?'ที่เก็บข้อมูลยังไม่พร้อม':!s.shares.includes(j.share)?'คุณไม่มีสิทธิ์ในแชร์นี้แล้ว':j.f.size+64e6>s.free?'พื้นที่ใน NAS ไม่พอ':m}catch{return m}}
+async function whyCut(j,m){try{const s=me=await api('files/me');return s.readonly?'ตอนนี้ NAS อ่านได้อย่างเดียว':!s.ready?'ที่เก็บข้อมูลยังไม่พร้อม':!s.shares.includes(j.share)?'คุณไม่มีสิทธิ์ในแชร์นี้แล้ว':s.view.includes(j.share)?'คุณดูแชร์นี้ได้อย่างเดียว':j.f.size+64e6>s.free?'พื้นที่ใน NAS ไม่พอ':m}catch{return m}}
 async function pump(){doneN=0;while(busy=queue.shift()){drawUp();try{if(me&&busy.f.size+64e6>me.free)throw Error('พื้นที่ใน NAS ไม่พอ');await send(busy);doneN++;if(me)me.free-=busy.f.size}catch(x){busy.why=x.cut?await whyCut(busy,x.message):x.message;if(!busy.stop)failed.push(busy)}if(me&&busy.share===share&&busy.dir===dir&&!chosen&&!view&&(!queue.length||doneN%5===0))await load()}
  busy=null;xhr=null;drawUp();if(me)api('files/me').then(m=>{me=m}).catch(()=>{})}
 function drawUp(){upBox.hidden=!busy&&!failed.length;upBox.replaceChildren(
  ...(busy?[h('div',{class:'fail'},h('span',{style:'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'},'กำลังส่ง '+busy.f.name),h('button',{type:'button',onclick:()=>{queue=[];busy.stop=true;xhr?.abort()}},'ยกเลิก')),h('progress',{max:busy.f.size||1,value:busy.sent||0}),h('div',{class:'dim'},(queue.length?'เหลืออีก '+queue.length+' ไฟล์ · ':'')+'อย่าเพิ่งล็อกจอหรือสลับแอป')]:[]),
  ...(failed.length&&!busy?[h('div',{class:'warn fail'},h('span',{},failed.length===1?failed[0].f.name+': '+failed[0].why:'ส่งไม่สำเร็จ '+failed.length+' ไฟล์: '+failed[0].why),h('button',{type:'button',onclick:()=>{queue=failed;failed=[];pump()}},'ลองใหม่'),iconBtn('close','ปิด',()=>{failed=[];drawUp()}))]:[]))}
 addEventListener('beforeunload',e=>{if(busy)e.preventDefault()});
-addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();if(me&&share&&!me.readonly)add([...e.dataTransfer.files].filter(f=>f.size||f.type))});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me)getAlerts().catch(()=>{});if(!document.hidden&&me&&share&&!busy&&!chosen&&!dlg.open&&!view)load()});
-open().catch(x=>{if(!x.message.includes('เข้าสู่ระบบ'))login()});
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();if(me&&share&&!locked())add([...e.dataTransfer.files].filter(f=>f.size||f.type))});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me)getAlerts().catch(()=>{});if(!document.hidden&&me&&share&&!busy&&!chosen&&!dlg.open&&!view&&!drag)load()});
+enter().catch(x=>{if(!x.message.includes('เข้าสู่ระบบ'))login()});
 </script></body></html>

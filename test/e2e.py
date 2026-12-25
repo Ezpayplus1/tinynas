@@ -471,7 +471,7 @@ def isocdefi(v): iso_cd(v, True)
 def isousb(v): iso_usb(v, False)
 def isousbefi(v): iso_usb(v, True)
 
-def shipped(v, old="0.4.0"):
+def shipped(v, old="0.4.0", more=None):
     """อัปเดตจากอิมเมจที่ส่งให้ผู้ใช้จริง"""
     v.usb = os.path.join(v.work, "old.img")
     img = next(p for p in (os.path.join(ROOT, "dist", d, f"tinynas-{old}.img.gz") for d in ("", "v" + old)) if os.path.exists(p))
@@ -479,12 +479,26 @@ def shipped(v, old="0.4.0"):
     a = v.disk("a"); make(v, [a], ["sda"]); f, h = blob(v.work, 5); put(v, "docs", f"put {f} big.bin"); ok(v.get("status")["version"] == old, "เริ่มจาก " + old)
     new = v.upload(open(os.path.join(OUT, "tinynas.update"), "rb").read()); switch(v); settled(v, new); smb_ready(v)
     ok(fetch(v, "docs", "big.bin") == h, f"อัปเดตเป็น {new} ผ่านหน้าเว็บ ไฟล์และผู้ใช้ครบ")
+    if more: more(new, old)
     switch(v); settled(v, old); ok(True, f"ย้อนกลับ {old} ได้")
 
 def shipped5(v): shipped(v, "0.5.0")
 def shipped6(v): shipped(v, "0.6.0")
 def shipped7(v): shipped(v, "0.7.0")
 def shipped8(v): shipped(v, "0.8.0")
+def shipped9(v): shipped(v, "0.9.0", lambda new, old: perms.rollback(v, ok, until, switch, settled, new, old, U))
+
+def access2(v):
+    """สิทธิ์รายคนและการย้ายไฟล์"""
+    make(v, [v.disk("a", 900)], ["sda"]); perms.check(v, ok, refuses, until, blob)
+
+def filesui(v):
+    """ลากย้ายไฟล์ รายละเอียด และหน้าของคนดูอย่างเดียว ในเบราว์เซอร์จริง"""
+    make(v, [v.disk("a", 900)], ["sda"]); v.post("user", name="bob", password=U + "b")
+    v.post("share", name="งาน", users=["ann"], readers=["bob"]); v.post("share", name="รูปครอบครัว", users=["ann", "bob"]); v.post("share", name="หนัง", users=["bob"], readers=["ann"]); v.post("share/delete", name="docs")
+    r = subprocess.run(["node", os.path.join(ROOT, "test/files_ui.js")], input=json.dumps(dict(url=f"http://127.0.0.1:{v.web}/", pw=dict(ann=U, bob=U + "b"), shots=os.environ.get("SHOTS", v.work))), capture_output=True, text=True, timeout=300)
+    for l in r.stdout.splitlines(): print("  [เบราว์เซอร์]", l, flush=True)
+    ok(r.returncode == 0, "หน้าเว็บไฟล์ในเบราว์เซอร์ " + r.stderr[-800:])
 
 def files(v):
     a, b = v.disk("a", 900), v.disk("b", 900); make(v, [a, b], ["sda", "sdb"])
@@ -604,8 +618,8 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [เบราว์เซอร์]", l, flush=True)
     ok(r.returncode == 0, "แอปในเบราว์เซอร์ " + r.stderr[-800:])
 
-ALL = dict(app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
-import plugins, term, hosted
+ALL = dict(app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, access2=access2, filesui=filesui, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+import plugins, term, hosted, perms
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))
 ALL.update(hosted.suites(ok, refuses, make, put, fetch, blob, until, PW, U))

@@ -3,7 +3,7 @@ import hashlib, http.client, json, os, re, subprocess, time, urllib.parse, urlli
 from vm import VM, OUT, ROOT, free_port
 from linux import Linux, RUN
 from term import Term
-import plugins
+import perms, plugins
 
 HOST = "ip -4 -o addr | grep -v tailscale | sed 's/ *valid_lft.*//'; ip route; readlink -f /etc/resolv.conf; cat /etc/resolv.conf; hostname; swapon --noheadings; findmnt -rno TARGET,SOURCE / /boot; systemctl is-active ssh systemd-resolved systemd-timesyncd systemd-networkd"
 ETC = "cd /etc && find . -type f ! -name '*-' ! -path './ssl/*' ! -name ld.so.cache ! -name .pwd.lock -print0 | sort -z | xargs -0 sha256sum"
@@ -66,6 +66,7 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U):
         v.sh("mkdir -p '/home/somchai/รูป/ย่อย'; echo a > '/home/somchai/รูป/ย่อย/a.txt'; cp -r /home/somchai/รูป /srv/tinynas/docs/ && chown -R tinynas:tinynas /srv/tinynas/docs/รูป")
         r = smb(v, "cd รูป/ย่อย; del a.txt; cd ..; rmdir ย่อย; cd ..; rmdir รูป; ls"); ok("NT_STATUS" not in r and "รูป" not in r, "ของที่คัดลอกเข้าไปด้วย cp และ chown แก้และลบผ่าน SMB ได้" + ("" if "NT_STATUS" not in r else r))
         ok(v.smbc("docs", "bob", U, "ls")[0] != 0 and v.smbc("docs", "ann", "wrong-pass", "ls")[0] != 0, "สิทธิ์ของแชร์และรหัสผ่านมีผล")
+        perms.check(v, ok, refuses, until, blob); smb(v, "ls")
         v.post("snapshot/create"); ok(v.get("snapshots"), "สร้างจุดกู้คืนได้")
         smb(v, "del big.bin"); s = v.get("snapshots")[0]["id"]; v.post("snapshot/restore", snap=s, share="docs", path="big.bin", label="2026-12-24 22.00")
         until(lambda: not v.get("status")["snaps"]["restore"].get("running"), "กู้คืน"); got = v.out("find /srv/tinynas/docs -name 'big*' -type f -exec sha256sum {} + ; find /srv/tinynas/docs -name 'big*' -type f -exec stat -c %u {} +")

@@ -282,6 +282,7 @@ type req struct {
 	Old      string    `json:"old"`
 	Name     string    `json:"name"`
 	Users    []string  `json:"users"`
+	Readers  []string  `json:"readers"`
 	Disks    []Disk    `json:"disks"`
 	Confirm  string    `json:"confirm"`
 	UUID     string    `json:"uuid"`
@@ -444,7 +445,7 @@ func (a *App) handler() http.Handler {
 		}
 		narrower := false
 		return a.update2(&narrower, func(c *Config) (err error) {
-			narrower, err = c.putShare(Share{Name: q.Name, Users: q.Users})
+			narrower, err = c.putShare(Share{Name: q.Name, Users: q.Users, Readers: q.Readers})
 			return err
 		})
 	}))
@@ -621,7 +622,7 @@ func (c *Config) setUserVPN(name string, on bool) error {
 	return nil
 }
 
-// deleteUser ไม่ยอมให้รายชื่อของแชร์ว่าง เพราะรายชื่อว่างแปลว่าเปิดให้ทุกคน
+// deleteUser ไม่ยอมให้รายชื่อของแชร์ว่างทั้งหมด เพราะแปลว่าเปิดให้ทุกคน
 func (c *Config) deleteUser(name string) error {
 	n := len(c.Users)
 	c.Users = slices.DeleteFunc(c.Users, func(u User) bool { return u.Name == name })
@@ -629,13 +630,15 @@ func (c *Config) deleteUser(name string) error {
 		return errors.New("ไม่พบผู้ใช้นี้")
 	}
 	for i, s := range c.Shares {
-		if !slices.Contains(s.Users, name) {
+		if s.open() {
 			continue
 		}
-		if len(s.Users) == 1 {
+		gone := func(u string) bool { return u == name }
+		s.Users, s.Readers = slices.DeleteFunc(slices.Clone(s.Users), gone), slices.DeleteFunc(slices.Clone(s.Readers), gone)
+		if s.open() {
 			return fmt.Errorf("%s เป็นคนเดียวที่เข้าแชร์ “%s” ได้ แก้สิทธิ์หรือลบแชร์นั้นก่อน", name, s.Name)
 		}
-		c.Shares[i].Users = slices.DeleteFunc(slices.Clone(s.Users), func(u string) bool { return u == name })
+		c.Shares[i] = s
 	}
 	return nil
 }
@@ -645,9 +648,12 @@ func (c *Config) putShare(s Share) (bool, error) {
 	if err := checkShareName(s.Name); err != nil {
 		return false, err
 	}
-	for _, u := range s.Users {
-		if !slices.ContainsFunc(c.Users, func(x User) bool { return x.Name == u }) {
+	for _, u := range slices.Concat(s.Users, s.Readers) {
+		if _, ok := c.user(u); !ok {
 			return false, fmt.Errorf("ไม่พบผู้ใช้ %q", u)
+		}
+		if slices.Contains(s.Users, u) && slices.Contains(s.Readers, u) {
+			return false, fmt.Errorf("%s มีได้สิทธิ์เดียวในแชร์นี้", u)
 		}
 	}
 	for i, x := range c.Shares {
@@ -730,8 +736,9 @@ type userView struct {
 }
 
 type shareView struct {
-	Name  string   `json:"name"`
-	Users []string `json:"users"`
+	Name    string   `json:"name"`
+	Users   []string `json:"users"`
+	Readers []string `json:"readers"`
 }
 
 func (a *App) status() map[string]any {
@@ -743,7 +750,7 @@ func (a *App) status() map[string]any {
 	}
 	shares := []shareView{}
 	for _, s := range c.Shares {
-		shares = append(shares, shareView{s.Name, append([]string{}, s.Users...)})
+		shares = append(shares, shareView{s.Name, append([]string{}, s.Users...), append([]string{}, s.Readers...)})
 	}
 	found := map[string]string{} // พูล Btrfs อื่นที่นำมาใช้ต่อได้
 	for _, d := range disks {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -40,10 +41,14 @@ func smbConf(c Config) string {
 	server min protocol = SMB2_10
 `)
 	for _, s := range c.Shares {
+		readOnly := "no"
+		if len(s.Readers) > 0 {
+			readOnly = "yes" // แล้วเปิดเขียนให้ทีละคนด้วย write list
+		}
 		fmt.Fprintf(&b, `
 [%s]
 	path = %s/%s
-	read only = no
+	read only = %s
 	guest ok = no
 	force user = nas
 	force group = nas
@@ -51,9 +56,12 @@ func smbConf(c Config) string {
 	directory mask = 0770
 	follow symlinks = no
 	vfs objects = streams_xattr
-`, s.Name, smbRoot(), s.Name)
-		if len(s.Users) > 0 {
-			fmt.Fprintf(&b, "\tvalid users = %s\n", strings.Join(s.Users, ", "))
+`, s.Name, smbRoot(), s.Name, readOnly)
+		if !s.open() {
+			fmt.Fprintf(&b, "\tvalid users = %s\n", strings.Join(slices.Concat(s.Users, s.Readers), ", "))
+		}
+		if len(s.Readers) > 0 && len(s.Users) > 0 {
+			fmt.Fprintf(&b, "\twrite list = %s\n", strings.Join(s.Users, ", "))
 		}
 	}
 	return b.String()

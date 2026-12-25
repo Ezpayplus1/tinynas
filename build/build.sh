@@ -9,10 +9,11 @@ OUT=${OUT:-$ROOT/.cache/out}
 JOBS=${JOBS:-$(nproc)}
 KERNEL_VER=v6.18.71 KSMBD_VER=3.5.7 BTRFS_VER=v7.3 TS_VER=1.106.8 SMART_VER=RELEASE_7_5 BUSYBOX_VER=1_36_1 FW_VER=20261124
 RESTIC_VER=0.20.0 SYNCTHING_VER=2.2.0 DMS_VER=1.9.1
-VERSION=${VERSION:-0.9.0}
+VERSION=${VERSION:-0.10.0}
 TS_FEATURES=osrouter,nattraversal,udptransport,portmapper,gro,bakedroots,health,dnsresolvecache,unixsocketidentity,acme
 TSD=$OUT/tailscaled # tailscaled ที่จะใส่ในช่อง
 export KBUILD_BUILD_USER=tinynas KBUILD_BUILD_HOST=tinynas # ไม่ใส่ชื่อเครื่องที่บิลด์ลงในเคอร์เนล
+export GOFLAGS=-buildvcs=false # ไม่ใส่ข้อมูล git ลงในโปรแกรม บิลด์จากไฟล์ zip หรือจาก git ได้ไฟล์เหมือนกัน
 mkdir -p "$SRC" "$OUT"
 
 fetch() { # repo tag dir
