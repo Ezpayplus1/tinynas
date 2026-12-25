@@ -1,0 +1,31 @@
+# กดเองในแท็บ Actions: บิลด์ทุกไฟล์จากซอร์ส แล้วสร้าง Release แบบร่างไว้ให้ตรวจก่อนเผยแพร่
+name: Build release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 0.7.1"
+        required: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check version
+        run: '[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: false
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y $(cat build/packages.txt)
+      - name: Build
+        run: bash build/build.sh all
+      - name: Draft release
+        run: gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "TinyNAS $VERSION" --generate-notes "dist/v$VERSION"/*

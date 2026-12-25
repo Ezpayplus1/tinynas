@@ -1,0 +1,10 @@
+{
+ "api": 1, "id": "web", "name": "โฮสต์เว็บ", "version": "1.0.0", "arch": "amd64", "license": "MIT",
+ "description": "เปิดเว็บสำเร็จรูป (HTML, CSS, JavaScript, รูป) จากแชร์ที่เลือก วางไฟล์ลงแชร์แล้วเว็บเปลี่ยนทันที",
+ "exec": ["bin/web"], "memory_mb": 64,
+ "web": {"port": 8080, "auth": "none", "open": "เปิดเว็บ"},
+ "settings": [
+  {"key": "site", "label": "แชร์ที่เก็บไฟล์เว็บ", "type": "share", "mode": "ro", "required": true, "help": "ทุกไฟล์ในแชร์นี้จะเปิดดูได้โดยไม่ต้องเข้าสู่ระบบ ใช้แชร์แยกสำหรับเว็บเท่านั้น"},
+  {"key": "spa", "label": "เว็บแบบหน้าเดียว (React, Vue)", "type": "bool", "default": "false", "help": "เปิดที่อยู่ที่ไม่มีไฟล์จริงแล้วให้ไปที่ index.html"}
+ ]
+}

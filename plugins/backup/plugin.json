@@ -1,0 +1,20 @@
+{
+ "api": 1, "id": "backup", "name": "สำรองนอกบ้าน", "version": "1.0.0", "arch": "amd64", "license": "MIT, BSD-2-Clause (restic)",
+ "description": "สำรองแชร์แบบเข้ารหัสไปคลาวด์หรือเครื่องอื่นทุกวัน กันกรณีดิสก์พังหมด เครื่องหาย หรือไฟไหม้ ส่งเฉพาะส่วนที่เปลี่ยน",
+ "exec": ["bin/backup"], "memory_mb": 768, "network": true, "shares": "ro",
+ "web": {"port": 8082, "auth": "admin", "open": "เปิดหน้าสำรองข้อมูล"},
+ "settings": [
+  {"key": "kind", "label": "ปลายทาง", "type": "select", "required": true, "default": "s3", "options": [
+   {"value": "s3", "label": "คลาวด์แบบ S3 (Backblaze B2, Cloudflare R2, Wasabi, AWS)"},
+   {"value": "rest", "label": "เครื่องอื่นที่รัน restic REST server"}]},
+  {"key": "url", "label": "ที่อยู่ปลายทาง", "type": "text", "required": true, "help": "S3: https://s3.us-west-004.backblazeb2.com/ชื่อ-bucket · REST: http://100.100.1.2:8000/"},
+  {"key": "user", "label": "Key ID หรือชื่อผู้ใช้", "type": "text"},
+  {"key": "secret", "label": "Secret key หรือรหัสผ่าน", "type": "password"},
+  {"key": "password", "label": "รหัสเข้ารหัสข้อมูลสำรอง", "type": "password", "required": true, "help": "จดเก็บไว้นอก NAS ด้วย ถ้ารหัสนี้หาย ข้อมูลสำรองจะเปิดไม่ได้อีกเลย ไม่มีใครกู้ให้ได้"},
+  {"key": "at", "label": "เวลาที่สำรองทุกวัน", "type": "time", "required": true, "default": "19:00"},
+  {"key": "daily", "label": "เก็บรายวันกี่ชุด", "type": "number", "default": "7"},
+  {"key": "weekly", "label": "เก็บรายสัปดาห์กี่ชุด", "type": "number", "default": "4"},
+  {"key": "monthly", "label": "เก็บรายเดือนกี่ชุด", "type": "number", "default": "12"},
+  {"key": "restore", "label": "แชร์ที่ใช้วางไฟล์ตอนกู้คืน", "type": "share", "mode": "rw", "help": "ไฟล์ที่กู้จะอยู่ในโฟลเดอร์ใหม่ ไม่ทับของเดิม ไม่เลือกก็สำรองได้ แต่ต้องเลือกก่อนกู้"}
+ ]
+}

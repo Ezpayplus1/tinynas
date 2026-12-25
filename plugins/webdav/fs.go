@@ -1,0 +1,348 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/xml"
+	"errors"
+	"io"
+	"io/fs"
+	"mime"
+	"net/http"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/net/webdav"
+)
+
+// ชั้นบนสุดคือรายชื่อแชร์ที่ผู้ใช้คนนั้นมีสิทธิ์ ใต้นั้นคือไฟล์จริงผ่าน os.Root จึงออกนอกแชร์ไม่ได้
+
+const uploadPrefix = ".tinynas-upload-" // ชื่อเดียวกับที่ TinyNAS ใช้ ทุกส่วนจึงซ่อนเหมือนกัน
+
+type shares map[string]*os.Root
+
+type reqKey struct{}
+
+// request คือข้อมูลของคำขอเดียว ส่งผ่าน context เพราะ webdav ไม่ส่งคำขอมาให้ชั้นไฟล์
+type request struct {
+	shares []string
+	body   *checkedBody
+	mtime  time.Time
+}
+
+func reqOf(ctx context.Context) *request {
+	if r, ok := ctx.Value(reqKey{}).(*request); ok {
+		return r
+	}
+	return &request{}
+}
+
+// checkedBody จำว่ารับไฟล์มาครบหรือไม่ เพราะ webdav ปิดไฟล์เหมือนกันทั้งกรณีครบและสายหลุด
+type checkedBody struct {
+	io.ReadCloser
+	done bool
+}
+
+func (b *checkedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err == io.EOF {
+		b.done = true
+	}
+	return n, err
+}
+
+// split แยกชื่อแชร์กับที่อยู่ข้างใน rel ว่าง = ตัวแชร์เอง
+func (s shares) split(ctx context.Context, name string) (root *os.Root, share, rel string, err error) {
+	name = strings.Trim(path.Clean("/"+name), "/")
+	share, rel, _ = strings.Cut(name, "/")
+	if share == "" {
+		return nil, "", "", nil
+	}
+	if root = s[share]; root == nil || !slices.Contains(reqOf(ctx).shares, share) {
+		return nil, "", "", fs.ErrNotExist
+	}
+	if strings.HasPrefix(path.Base(rel), uploadPrefix) {
+		return nil, "", "", fs.ErrPermission
+	}
+	if rel == "" {
+		rel = "."
+	}
+	return
+}
+
+func (s shares) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
+	root, _, rel, err := s.split(ctx, name)
+	if err != nil {
+		return err
+	}
+	if root == nil || rel == "." {
+		return fs.ErrExist
+	}
+	return root.Mkdir(rel, 0770)
+}
+
+func (s shares) RemoveAll(ctx context.Context, name string) error {
+	root, _, rel, err := s.split(ctx, name)
+	if err != nil {
+		return err
+	}
+	if root == nil || rel == "." { // ห้ามลบตัวแชร์
+		return fs.ErrPermission
+	}
+	return root.RemoveAll(rel)
+}
+
+func (s shares) Rename(ctx context.Context, from, to string) error {
+	r1, s1, p1, err := s.split(ctx, from)
+	r2, s2, p2, err2 := s.split(ctx, to)
+	if err = errors.Join(err, err2); err != nil {
+		return err
+	}
+	if r1 == nil || r2 == nil || p1 == "." || p2 == "." || s1 != s2 {
+		return fs.ErrPermission
+	}
+	return r1.Rename(p1, p2)
+}
+
+func (s shares) Stat(ctx context.Context, name string) (os.FileInfo, error) {
+	root, share, rel, err := s.split(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if root == nil {
+		return topInfo("/"), nil
+	}
+	fi, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if rel == "." {
+		return named{fi, share}, nil
+	}
+	return named{fi, fi.Name()}, nil
+}
+
+func (s shares) OpenFile(ctx context.Context, name string, flag int, _ os.FileMode) (webdav.File, error) {
+	root, share, rel, err := s.split(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if root == nil {
+		if flag&(os.O_WRONLY|os.O_RDWR|os.O_CREATE|os.O_TRUNC) != 0 {
+			return nil, fs.ErrPermission
+		}
+		return &topDir{s: s, ctx: ctx}, nil
+	}
+	if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
+		return newUpload(ctx, root, rel)
+	}
+	fi, err := root.Stat(rel)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() && !fi.Mode().IsRegular() { // เปิด FIFO แล้วจะค้าง
+		return nil, fs.ErrPermission
+	}
+	f, err := root.OpenFile(rel, flag&(os.O_WRONLY|os.O_RDWR), 0)
+	if err != nil {
+		return nil, err
+	}
+	if rel != "." {
+		share = fi.Name()
+	}
+	return &file{File: f, name: share, dir: fi.IsDir()}, nil
+}
+
+// ---- ไฟล์และโฟลเดอร์ ----
+
+type named struct {
+	fs.FileInfo
+	name string
+}
+
+func (n named) Name() string { return n.name }
+
+// ContentType เดาจากนามสกุลอย่างเดียว ค่าเริ่มต้นของ webdav จะเปิดอ่านทุกไฟล์ในรายการ
+func (n named) ContentType(context.Context) (string, error) {
+	if t := mime.TypeByExtension(path.Ext(n.name)); t != "" {
+		return t, nil
+	}
+	return "application/octet-stream", nil
+}
+
+type file struct {
+	*os.File
+	name string
+	dir  bool
+}
+
+func (f *file) Stat() (os.FileInfo, error) {
+	fi, err := f.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return named{fi, f.name}, nil
+}
+
+func (f *file) Readdir(n int) ([]os.FileInfo, error) {
+	l, err := f.File.Readdir(n)
+	out := l[:0]
+	for _, fi := range l {
+		if (fi.IsDir() || fi.Mode().IsRegular()) && !strings.HasPrefix(fi.Name(), uploadPrefix) {
+			out = append(out, named{fi, fi.Name()})
+		}
+	}
+	return out, err
+}
+
+// DeadProps บอกพื้นที่ว่าง ไม่เช่นนั้น Windows และ Mac จะแสดงขนาดไดรฟ์ผิด
+func (f *file) DeadProps() (map[xml.Name]webdav.Property, error) {
+	if !f.dir {
+		return nil, nil
+	}
+	return quota(f.File), nil
+}
+
+func (f *file) Patch(p []webdav.Proppatch) ([]webdav.Propstat, error) { return denyPatch(p) }
+
+func quota(f *os.File) map[xml.Name]webdav.Property {
+	var st syscall.Statfs_t
+	if syscall.Fstatfs(int(f.Fd()), &st) != nil {
+		return nil
+	}
+	out := map[xml.Name]webdav.Property{}
+	for n, v := range map[string]uint64{"quota-available-bytes": st.Bavail * uint64(st.Bsize), "quota-used-bytes": (st.Blocks - st.Bfree) * uint64(st.Bsize)} {
+		x := xml.Name{Space: "DAV:", Local: n}
+		out[x] = webdav.Property{XMLName: x, InnerXML: []byte(strconv.FormatUint(v, 10))}
+	}
+	return out
+}
+
+// denyPatch ปฏิเสธการเก็บคุณสมบัติเพิ่ม โดยบอกครบทุกชื่อที่ขอมา ไม่เช่นนั้นโปรแกรมจะคิดว่าเก็บสำเร็จ
+func denyPatch(patches []webdav.Proppatch) ([]webdav.Propstat, error) {
+	out := webdav.Propstat{Status: http.StatusForbidden}
+	for _, p := range patches {
+		out.Props = append(out.Props, p.Props...)
+	}
+	return []webdav.Propstat{out}, nil
+}
+
+type topInfo string
+
+func (t topInfo) Name() string       { return string(t) }
+func (t topInfo) Size() int64        { return 0 }
+func (t topInfo) Mode() os.FileMode  { return os.ModeDir | 0550 }
+func (t topInfo) ModTime() time.Time { return time.Unix(0, 0) }
+func (t topInfo) IsDir() bool        { return true }
+func (t topInfo) Sys() any           { return nil }
+
+type topDir struct {
+	s   shares
+	ctx context.Context
+}
+
+func (t *topDir) Close() error                   { return nil }
+func (t *topDir) Read([]byte) (int, error)       { return 0, fs.ErrInvalid }
+func (t *topDir) Write([]byte) (int, error)      { return 0, fs.ErrPermission }
+func (t *topDir) Seek(int64, int) (int64, error) { return 0, fs.ErrInvalid }
+func (t *topDir) Stat() (os.FileInfo, error)     { return topInfo("/"), nil }
+func (t *topDir) DeadProps() (map[xml.Name]webdav.Property, error) {
+	for _, n := range reqOf(t.ctx).shares { // ทุกแชร์อยู่ในพูลเดียวกัน
+		if root := t.s[n]; root != nil {
+			if f, err := root.Open("."); err == nil {
+				defer f.Close()
+				return quota(f), nil
+			}
+		}
+	}
+	return nil, nil
+}
+func (t *topDir) Patch(p []webdav.Proppatch) ([]webdav.Propstat, error) { return denyPatch(p) }
+
+func (t *topDir) Readdir(int) (out []os.FileInfo, err error) {
+	for _, n := range reqOf(t.ctx).shares {
+		if fi, err := t.s.Stat(t.ctx, "/"+n); err == nil {
+			out = append(out, fi)
+		}
+	}
+	return
+}
+
+// ---- รับไฟล์ ----
+
+// upload เขียนชื่อชั่วคราวก่อน แล้วสลับเข้าชื่อจริงเมื่อครบ สายหลุดกลางทางไฟล์เดิมจึงไม่เสีย
+type upload struct {
+	*os.File
+	ctx     context.Context
+	root    *os.Root
+	tmp, to string
+	err     error
+}
+
+func newUpload(ctx context.Context, root *os.Root, rel string) (webdav.File, error) {
+	if fi, err := root.Lstat(rel); err == nil && !fi.Mode().IsRegular() {
+		return nil, fs.ErrPermission
+	}
+	tmp := path.Join(path.Dir(rel), uploadPrefix+rand.Text())
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0660)
+	if err != nil {
+		return nil, err
+	}
+	return &upload{File: f, ctx: ctx, root: root, tmp: tmp, to: rel}, nil
+}
+
+func (u *upload) Write(b []byte) (int, error) {
+	n, err := u.File.Write(b)
+	if err != nil {
+		u.err = err
+	}
+	return n, err
+}
+
+func (u *upload) ReadFrom(r io.Reader) (int64, error) {
+	n, err := u.File.ReadFrom(r)
+	if err != nil {
+		u.err = err
+	}
+	return n, err
+}
+
+func (u *upload) Stat() (os.FileInfo, error) {
+	fi, err := u.File.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return named{fi, path.Base(u.to)}, nil
+}
+
+func (u *upload) DeadProps() (map[xml.Name]webdav.Property, error)      { return nil, nil }
+func (u *upload) Patch(p []webdav.Proppatch) ([]webdav.Propstat, error) { return denyPatch(p) }
+
+func (u *upload) Close() error {
+	r := reqOf(u.ctx)
+	err := u.err
+	if err == nil && r.body != nil && !r.body.done {
+		err = io.ErrUnexpectedEOF
+	}
+	if err == nil {
+		err = u.File.Sync()
+	}
+	if cerr := u.File.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && !r.mtime.IsZero() {
+		err = u.root.Chtimes(u.tmp, r.mtime, r.mtime)
+	}
+	if err == nil {
+		err = u.root.Rename(u.tmp, u.to)
+	}
+	if err != nil {
+		u.root.Remove(u.tmp)
+	}
+	return err
+}

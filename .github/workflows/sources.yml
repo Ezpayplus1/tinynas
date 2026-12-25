@@ -1,0 +1,25 @@
+# เมื่อเผยแพร่ Release: แนบซอร์สของโปรแกรม GPL/LGPL/MPL ที่อยู่ในไฟล์ที่แจก (ข้อบังคับของใบอนุญาต)
+name: Attach GPL sources
+on:
+  release:
+    types: [published]
+permissions:
+  contents: write
+jobs:
+  sources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - name: Collect and attach
+        run: |
+          export VERSION="${TAG#v}"
+          mkdir -p .cache/out
+          gh release download "$TAG" --pattern ubuntu-sources.txt --dir .cache/out
+          sudo -E bash build/build.sh sources
+          gh release upload "$TAG" ".cache/out/tinynas-$VERSION-gpl-sources.tar" --clobber

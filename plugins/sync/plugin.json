@@ -1,0 +1,10 @@
+{
+ "api": 1, "id": "sync", "name": "ซิงก์ไฟล์ (Syncthing)", "version": "1.0.0", "arch": "amd64", "license": "MIT, MPL-2.0 (Syncthing)",
+ "description": "ทำให้โฟลเดอร์ในคอม มือถือ และ NAS ตรงกันเองตลอดเวลา ลงแอป Syncthing ในอีกเครื่อง แล้วเพิ่มเครื่องกันในหน้าของปลั๊กอิน",
+ "exec": ["bin/sync"], "memory_mb": 512, "network": true, "shares": "rw",
+ "web": {"port": 8384, "auth": "admin", "open": "เปิดหน้า Syncthing"},
+ "ports": [{"port": 22000, "proto": "tcp", "vpn": true}, {"port": 22000, "proto": "udp", "vpn": true}, {"port": 21027, "proto": "udp", "vpn": false}],
+ "settings": [
+  {"key": "private", "label": "ใช้เฉพาะในบ้านและ VPN", "type": "bool", "default": "false", "help": "ไม่ประกาศ IP ให้เซิร์ฟเวอร์ค้นหาของ Syncthing และไม่ส่งข้อมูลผ่านตัวกลาง เครื่องที่อยู่นอกบ้านต้องต่อ VPN และใส่ที่อยู่ของ NAS เอง"}
+ ]
+}

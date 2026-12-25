@@ -1,0 +1,9 @@
+{
+ "api": 1, "id": "media", "name": "ดูหนังบนทีวี (DLNA)", "version": "1.0.0", "arch": "amd64", "license": "MIT, BSD-3-Clause (dms)",
+ "description": "ให้ทีวี กล่องทีวี และแอปอย่าง VLC ในบ้านเห็น NAS แล้วเปิดหนัง เพลง และรูปได้เลย ไม่แปลงไฟล์ ทีวีจึงต้องรองรับไฟล์นั้นเอง",
+ "exec": ["bin/media"], "memory_mb": 128, "network": true, "shares": "ro",
+ "ports": [{"port": 1338, "proto": "tcp", "vpn": false}, {"port": 1900, "proto": "udp", "vpn": false}],
+ "settings": [
+  {"key": "name", "label": "ชื่อที่แสดงบนทีวี", "type": "text", "default": "TinyNAS", "help": "DLNA ไม่มีรหัสผ่าน ทุกเครื่องในวงแลนเปิดดูไฟล์ในแชร์ที่เลือกได้"}
+ ]
+}
