@@ -1,0 +1,260 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// การแยกปลั๊กอินออกจากระบบ
+//
+// nasd เปิดตัวเองซ้ำใน namespace ใหม่ จัดโฟลเดอร์ให้เหลือเฉพาะที่อนุญาต ทิ้งสิทธิ์ root แล้วจึงกลายเป็นโปรแกรมของปลั๊กอิน
+//   - เห็นไฟล์แค่ /app (แพ็กเกจ อ่านอย่างเดียว), /data (ของตัวเอง), /shares และ /share ที่ได้รับ
+//   - เห็นโปรเซสแค่ของตัวเอง และไม่มีเครือข่ายเลยถ้าไม่ได้ขอ
+//   - แรมและจำนวนโปรเซสมีเพดาน เกินแล้วตัวมันเองถูกฆ่า ไม่กระทบการเก็บไฟล์
+
+const (
+	sandboxArg0 = "tinynas-plugin"
+	sandboxRoot = "/tmp" // ใน mount namespace ของปลั๊กอินเท่านั้น
+	cgroupRoot  = "/sys/fs/cgroup"
+	nasID       = 1000
+)
+
+type sandboxBind struct {
+	Src, Dst string
+	Write    bool
+}
+
+type sandboxSpec struct {
+	ID       string
+	Dir      string // ในพูล: pkg, data, tmp
+	Exec     []string
+	Network  bool
+	MemoryMB int
+	Binds    []sandboxBind
+	Config   json.RawMessage
+}
+
+func (s sandboxSpec) cgroup() string { return cgroupRoot + "/plugin." + s.ID }
+func (s sandboxSpec) runDir() string { return filepath.Join(pluginRunDir, s.ID, "run") }
+
+// memory ไม่ให้ปลั๊กอินตัวเดียวกินเกินครึ่งเครื่อง แม้แพ็กเกจจะขอมากกว่านั้น
+func (s sandboxSpec) memory() uint64 {
+	want := uint64(s.MemoryMB) << 20
+	if _, total := memory(); total > 0 {
+		want = min(want, total/2)
+	}
+	return want
+}
+
+func setupCgroups() {
+	if err := syscall.Mount("cgroup2", cgroupRoot, "cgroup2", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
+		logf("cgroup: %v", err)
+		return
+	}
+	if err := os.WriteFile(cgroupRoot+"/cgroup.subtree_control", []byte("+memory +pids"), 0644); err != nil {
+		logf("cgroup: %v", err)
+	}
+}
+
+func cgroupOOM(dir string) bool {
+	for _, l := range strings.Split(sysStr(dir, "memory.events"), "\n") {
+		if n, ok := strings.CutPrefix(l, "oom_kill "); ok && n != "0" {
+			return true
+		}
+	}
+	return false
+}
+
+// command เตรียมทุกอย่างฝั่งระบบ ถ้าตั้งเพดานแรมไม่ได้จะไม่เปิดปลั๊กอิน
+func (s sandboxSpec) command() (cmd *exec.Cmd, cleanup func(), err error) {
+	cg := s.cgroup()
+	os.WriteFile(cg+"/cgroup.kill", []byte("1"), 0644)
+	os.Remove(cg)
+	if err := os.Mkdir(cg, 0755); err != nil {
+		return nil, nil, err
+	}
+	for f, v := range map[string]string{"memory.max": strconv.FormatUint(s.memory(), 10), "memory.oom.group": "1", "pids.max": "512"} {
+		if err := os.WriteFile(filepath.Join(cg, f), []byte(v), 0644); err != nil {
+			return nil, nil, err
+		}
+	}
+	dir, err := os.Open(cg)
+	if err != nil {
+		return nil, nil, err
+	}
+	os.RemoveAll(s.Dir + "/tmp")
+	os.RemoveAll(s.runDir())
+	os.MkdirAll(filepath.Dir(s.runDir()), 0700)
+	for _, d := range []string{s.Dir + "/tmp", s.runDir()} {
+		err = errors.Join(err, os.Mkdir(d, 0700), os.Chown(d, nasID, nasID))
+	}
+	if f, e := os.OpenFile("/etc/resolv.conf", os.O_CREATE|os.O_RDONLY, 0644); e == nil {
+		f.Chmod(0644)
+		f.Close()
+	}
+	b, e := json.Marshal(s)
+	r, w, e2 := os.Pipe()
+	if err = errors.Join(err, e, e2); err != nil {
+		dir.Close()
+		return nil, nil, err
+	}
+	go func() { w.Write(b); w.Close() }()
+	cmd = exec.Command("/proc/self/exe")
+	cmd.Args = []string{sandboxArg0}
+	cmd.ExtraFiles = []*os.File{r}
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/app/bin", "HOME=/data", "TMPDIR=/tmp", "LANG=C.UTF-8", "TINYNAS_CONFIG=/etc/tinynas.json",
+		"TINYNAS_SOCKET=/run/http.sock", "TINYNAS_STATUS=/run/status.json",
+		"GOGC=50", fmt.Sprintf("GOMEMLIMIT=%dMiB", s.memory()>>20*8/10)}
+	flags := uintptr(syscall.CLONE_NEWNS | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC)
+	if !s.Network {
+		flags |= syscall.CLONE_NEWNET
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: flags, UseCgroupFD: true, CgroupFD: int(dir.Fd()), Setsid: true}
+	return cmd, func() {
+		r.Close()
+		dir.Close()
+		os.WriteFile(cg+"/cgroup.kill", []byte("1"), 0644)
+	}, nil
+}
+
+// ---- ส่วนที่รันในโปรเซสลูก ----
+
+func sandboxMain() {
+	runtime.LockOSThread() // สิทธิ์เป็นของเธรด ต้องทิ้งและ exec จากเธรดเดียวกัน
+	fmt.Fprintln(os.Stderr, "sandbox:", enterSandbox())
+	os.Exit(70)
+}
+
+func bindInto(src, dst string, flags uintptr) error {
+	fd, err := unix.Open(src, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("%s: %w", src, err)
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFDIR:
+		err = os.MkdirAll(dst, 0755)
+	case unix.S_IFLNK:
+		return fmt.Errorf("%s: เป็นลิงก์", src)
+	default:
+		err = os.WriteFile(dst, nil, 0644)
+	}
+	if err != nil {
+		return err
+	}
+	if err := unix.Mount("/proc/self/fd/"+strconv.Itoa(fd), dst, "", unix.MS_BIND, ""); err != nil {
+		return fmt.Errorf("bind %s: %w", dst, err)
+	}
+	if err := unix.Mount("", dst, "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_NOSUID|flags, ""); err != nil {
+		return fmt.Errorf("remount %s: %w", dst, err)
+	}
+	return nil
+}
+
+func mountPoints(info string) (out []string) {
+	for _, l := range strings.Split(info, "\n") {
+		if f := strings.Fields(l); len(f) > 4 {
+			out = append(out, f[4])
+		}
+	}
+	return
+}
+
+func enterSandbox() error {
+	var s sandboxSpec
+	f := os.NewFile(3, "spec")
+	if err := json.NewDecoder(f).Decode(&s); err != nil {
+		return err
+	}
+	f.Close()
+	syscall.Umask(0022)
+	const ro, noexec, nodev = unix.MS_RDONLY, unix.MS_NOEXEC, unix.MS_NODEV
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		return err
+	}
+	if err := unix.Mount("plugin", sandboxRoot, "tmpfs", unix.MS_NOSUID|nodev|noexec, "size=1m,mode=755"); err != nil {
+		return err
+	}
+	in := func(p string) string { return sandboxRoot + p }
+	for _, d := range []string{"/dev", "/etc/ssl/certs", "/proc", "/shares", "/share"} {
+		if err := os.MkdirAll(in(d), 0755); err != nil {
+			return err
+		}
+	}
+	for p, b := range map[string][]byte{"/etc/tinynas.json": s.Config, "/etc/hosts": []byte("127.0.0.1 localhost tinynas\n"),
+		"/etc/passwd": []byte("nas:x:1000:1000::/data:/bin/false\n"), "/etc/group": []byte("nas:x:1000:\n")} {
+		if err := os.WriteFile(in(p), b, 0644); err != nil {
+			return err
+		}
+	}
+	err := errors.Join(
+		bindInto(s.Dir+"/pkg", in("/app"), ro|nodev),
+		bindInto(s.Dir+"/data", in("/data"), nodev|noexec),
+		bindInto(s.Dir+"/tmp", in("/tmp"), nodev|noexec),
+		bindInto(s.runDir(), in("/run"), nodev|noexec),
+		bindInto("/etc/resolv.conf", in("/etc/resolv.conf"), ro|nodev|noexec),
+		bindInto("/etc/ssl/certs/ca-certificates.crt", in("/etc/ssl/certs/ca-certificates.crt"), ro|nodev|noexec),
+		unix.Mount("proc", in("/proc"), "proc", unix.MS_NOSUID|nodev|noexec, ""))
+	for _, d := range []string{"null", "zero", "random", "urandom"} {
+		err = errors.Join(err, bindInto("/dev/"+d, in("/dev/"+d), noexec))
+	}
+	for _, b := range s.Binds {
+		flags := uintptr(nodev | noexec)
+		if !b.Write {
+			flags |= ro
+		}
+		err = errors.Join(err, bindInto(b.Src, in(b.Dst), flags))
+	}
+	if err != nil {
+		return err
+	}
+
+	// ถอดทุกอย่างของระบบออกจากมุมมองนี้ แล้วสลับราก (pivot_root ใช้กับ initramfs ไม่ได้)
+	info, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return err
+	}
+	points := mountPoints(string(info))
+	slices.Reverse(points)
+	for _, p := range points {
+		if p == "/" || p == sandboxRoot || strings.HasPrefix(p, sandboxRoot+"/") {
+			continue
+		}
+		if err := unix.Unmount(p, unix.MNT_DETACH); err != nil && !errors.Is(err, unix.EINVAL) {
+			return fmt.Errorf("unmount %s: %w", p, err)
+		}
+	}
+	if err := errors.Join(unix.Chdir(sandboxRoot), unix.Mount(".", "/", "", unix.MS_MOVE, ""), unix.Chroot("."), unix.Chdir("/"),
+		unix.Mount("", "/", "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_NOSUID|ro|nodev|noexec, "")); err != nil {
+		return fmt.Errorf("root: %w", err)
+	}
+
+	os.WriteFile("/proc/self/oom_score_adj", []byte("500"), 0644) // แรมไม่พอเมื่อไร ปลั๊กอินไปก่อน
+	unix.Setpriority(unix.PRIO_PROCESS, 0, 5)
+	unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{})
+	for c := uintptr(0); c < 64; c++ {
+		unix.Prctl(unix.PR_CAPBSET_DROP, c, 0, 0, 0)
+	}
+	if err := errors.Join(unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), syscall.Setgroups([]int{}), syscall.Setgid(nasID), syscall.Setuid(nasID)); err != nil {
+		return err
+	}
+	syscall.Umask(0007) // ไฟล์ในแชร์ต้องมีสิทธิ์แบบเดียวกับที่ SMB สร้าง
+	p := "/app/" + s.Exec[0]
+	return fmt.Errorf("%s: %w", p, syscall.Exec(p, append([]string{p}, s.Exec[1:]...), os.Environ()))
+}

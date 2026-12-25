@@ -1,0 +1,33 @@
+ปรับขนาดหน้าต่างระหว่างพิมพ์แล้วบรรทัดที่พิมพ์ค้างต้องไม่หาย (บนมือถือเกิดทุกครั้งที่แป้นพิมพ์ขึ้น)
+
+--- a/libbb/lineedit.c
++++ b/libbb/lineedit.c
+@@ -2149,8 +2149,11 @@
+ 	redraw((new_y >= cmdedit_y ? new_y : cmdedit_y), command_len - cursor);
+ }
+ 
++static volatile smallint winch_seen;
++
+ static void win_changed(int nsig UNUSED_PARAM)
+ {
++	winch_seen = 1;
+ 	if (S.ok_to_redraw) {
+ 		/* We are in read_key(), safe to redraw immediately */
+ 		int sv_errno = errno;
+@@ -2197,6 +2200,16 @@
+ 			IF_FEATURE_EDITING_WINCH(S.ok_to_redraw = 0;)
+ 			if (errno != EINTR)
+ 				break;
++#if ENABLE_FEATURE_EDITING_WINCH
++			/* Only the window size changed: the line is already
++			 * redrawn, do not throw away what was typed so far.
++			 */
++			if (winch_seen) {
++				winch_seen = 0;
++				if (bb_got_signal == 0)
++					continue;
++			}
++#endif
+ 			if (state->flags & LI_INTERRUPTIBLE) {
+ 				/* LI_INTERRUPTIBLE bails out on EINTR,
+ 				 * but nothing really guarantees that bb_got_signal

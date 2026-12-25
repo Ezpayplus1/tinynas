@@ -1,0 +1,69 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"net"
+	"syscall"
+	"time"
+)
+
+const ntpEpoch = 2208988800 // วินาทีจาก 1900 ถึง 1970
+
+func parseNTP(b, nonce []byte) (time.Time, error) {
+	if len(b) < 48 || b[0]&7 != 4 || b[0]>>6 == 3 || b[1] == 0 || b[1] > 15 || string(b[24:32]) != string(nonce) {
+		return time.Time{}, errors.New("คำตอบ NTP ไม่ถูกต้อง")
+	}
+	sec, frac := int64(binary.BigEndian.Uint32(b[40:])), int64(binary.BigEndian.Uint32(b[44:]))
+	t := time.Unix(sec-ntpEpoch, frac*1e9>>32)
+	if t.Year() < 2026 || t.Year() > 2035 {
+		return t, errors.New("เวลาจาก NTP ไม่สมเหตุผล")
+	}
+	return t, nil
+}
+
+func syncTime(server string) error {
+	c, err := net.DialTimeout("udp", net.JoinHostPort(server, "123"), 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	q := make([]byte, 48)
+	q[0] = 4<<3 | 3
+	rand.Read(q[40:48]) // เลขสุ่มแทนเวลาของเรา เซิร์ฟเวอร์ต้องส่งกลับมาตรงกัน
+	sent := time.Now()
+	c.SetDeadline(sent.Add(3 * time.Second))
+	if _, err := c.Write(q); err != nil {
+		return err
+	}
+	b := make([]byte, 128)
+	n, err := c.Read(b)
+	if err != nil {
+		return err
+	}
+	t, err := parseNTP(b[:n], q[40:48])
+	if err != nil {
+		return err
+	}
+	t = t.Add(time.Since(sent) / 2)
+	if d := time.Until(t); d.Abs() < 500*time.Millisecond {
+		return nil
+	}
+	tv := syscall.NsecToTimeval(t.UnixNano())
+	return syscall.Settimeofday(&tv)
+}
+
+// keepTime ตั้งนาฬิกาให้ตรง เพราะ TLS ของ VPN จะล้มเหลวถ้าถ่านนาฬิกาของเครื่องหมด
+func keepTime() {
+	for {
+		wait := 20 * time.Second
+		for _, s := range []string{"time.cloudflare.com", "pool.ntp.org"} {
+			if len(myIPs()) > 0 && syncTime(s) == nil {
+				wait = 6 * time.Hour
+				break
+			}
+		}
+		time.Sleep(wait)
+	}
+}

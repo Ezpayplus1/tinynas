@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TinyNAS</title><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-180.png"><link rel="manifest" href="/app.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="TinyNAS">
+<meta name="theme-color" content="#f4f5f3" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#141816" media="(prefers-color-scheme:dark)">
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--ink:#1d2420;--dim:#5e6963;--line:#dce0dc;--go:#1c6b4a;--bad:#a92a20;--badbg:#fbeae8;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2320;--ink:#e6ebe7;--dim:#9aa69f;--line:#323b36;--go:#58b48a;--bad:#ff8d80;--badbg:#3a201d}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Noto Sans Thai",Thonburi,sans-serif;-webkit-text-size-adjust:100%}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 16px;border-radius:9px;border:1px solid var(--line);background:none;cursor:pointer;touch-action:manipulation}
+button.go{background:var(--go);border-color:var(--go);color:var(--card);font-weight:600}button.bad{color:var(--bad)}button:disabled{opacity:.5}
+button.icon{border:0;padding:0;width:44px;flex:none;display:grid;place-items:center;color:var(--dim)}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+a{color:var(--go)}h1,h2{margin:0;font-size:18px;overflow-wrap:anywhere}.dim{color:var(--dim);font-size:14px}
+input{width:100%;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--bg)}label{display:block;margin:12px 0}
+.warn{background:var(--badbg);color:var(--bad);border-radius:9px;padding:10px 12px;margin:10px 0}
+.login{max-width:380px;margin:12vh auto 0;padding:0 20px}.login img{width:64px;border-radius:14px;display:block;margin-bottom:14px}.login .go{width:100%;margin-top:6px}
+.top{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:env(safe-area-inset-top) 0 0}
+.top>div,.tools,ul,.note{max-width:820px;margin:auto}.top>div{display:flex;align-items:center;gap:4px;min-height:56px;padding:0 8px}.top h1{flex:1;min-width:0;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tools{display:flex;align-items:center;gap:8px;padding:10px 16px 4px}.tools span{flex:1}.tools select{min-height:44px;padding:0 8px;border:1px solid var(--line);border-radius:9px;background:var(--card)}
+ul{list-style:none;padding:0 0 110px}li{display:flex;align-items:center;border-bottom:1px solid var(--line);padding-right:6px}
+li .open{flex:1;min-width:0;display:flex;align-items:center;gap:14px;border:0;border-radius:0;text-align:left;padding:10px 4px 10px 16px;min-height:62px}li .open svg{color:var(--dim)}li .dir svg{color:var(--go);fill:color-mix(in srgb,var(--go) 18%,transparent)}
+li .open>span{min-width:0;flex:1}li b{display:block;font-weight:500;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+li.on{background:color-mix(in srgb,var(--go) 12%,transparent)}.tip{max-width:788px;margin:10px auto 0;padding:0 16px}.tip>div{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 6px 12px 14px}.tip span{flex:1;min-width:0}.tip .go,.tip a{flex:none}.tip a{display:grid;place-items:center;min-height:44px;padding:0 14px;border-radius:9px;background:var(--go);color:var(--card);font-weight:600;text-decoration:none}
+.bell{position:relative}.bell.new::after{content:"";position:absolute;top:9px;right:9px;width:10px;height:10px;border-radius:50%;background:var(--bad);border:2px solid var(--bg)}
+.alerts{max-height:42vh;overflow:auto;margin:10px 0}.alerts p{margin:0;padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.alerts b{display:block}ol{padding-left:22px}ol li{display:list-item;border:0;padding:4px 0}
+.menu .go{color:var(--card);text-align:center}
+.note{padding:40px 24px;text-align:center;color:var(--dim)}
+.bar{position:fixed;z-index:3;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.bar>div{max-width:788px;margin:auto;display:flex;gap:10px;align-items:center}.bar .go{flex:1}
+.bar>.up{display:block;margin:0 auto 10px}.bar>.up[hidden]{display:none}.up progress{width:100%;height:8px;accent-color:var(--go)}.up .fail{display:flex;gap:8px;align-items:center;justify-content:space-between}
+dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;width:min(420px,calc(100vw - 32px));padding:20px}dialog::backdrop{background:#0008}
+.end{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.menu{display:grid;gap:8px;margin-top:14px}.menu button,.menu a{display:flex;align-items:center;min-height:48px;text-align:left;border:1px solid var(--line);border-radius:9px;padding:8px 16px;color:inherit;text-decoration:none}.menu .bad{color:var(--bad)}
+.view{position:fixed;inset:0;z-index:5;background:#0b0d0c;color:#f2f5f3;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.view header{display:flex;align-items:center;gap:4px;padding:4px 8px}.view header span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.view .icon{color:inherit}
+.view .stage{flex:1;min-height:0;display:grid;place-items:center;overflow:auto;touch-action:pan-x pan-y pinch-zoom}.view img,.view video{max-width:100%;max-height:100%;min-height:0}.view .stage pre{align-self:start;justify-self:stretch;margin:0;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 ui-monospace,monospace}
+.view audio{width:min(420px,90vw)}.view footer{display:flex;justify-content:space-between;align-items:center;padding:4px 8px}.view a{color:inherit}
+</style></head><body><div id="app"></div><dialog id="dlg"></dialog><input id="pick" type="file" multiple hidden>
+<script>
+const $=s=>document.querySelector(s),app=$('#app'),dlg=$('#dlg'),pick=$('#pick');
+// ชื่อไฟล์มาจากผู้ใช้คนอื่นได้ จึงใส่ผ่าน textContent เท่านั้น
+function h(tag,p={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(p)){if(k.startsWith('on'))e[k]=v;else if(k==='class')e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...kids.flat(Infinity).filter(x=>x!=null&&x!==false));return e}
+const P={dir:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z',file:'M6 3h8l4 4v14H6zM14 3v4h4',image:'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.500 9h.01',video:'M4 5h16v14H4zM10 9l5 3-5 3z',audio:'M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0z',back:'M15 5l-7 7 7 7',next:'M9 5l7 7-7 7',more:'M5 12h.01M12 12h.01M19 12h.01',close:'M6 6l12 12M18 6L6 18',down:'M12 4v11M7 11l5 5 5-5M5 20h14',user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.500-6 8-6s8 2 8 6',bell:'M6 16v-5a6 6 0 1 1 12 0v5l1.500 2h-15zM10 21h4',plus:'M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500zM12 10.500v5M9.500 13h5'};
+const ico=n=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(s.namespaceURI,'path');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');p.setAttribute('d',P[n]);s.append(p);if(n==='more')s.style.strokeWidth=3;return s};
+const iconBtn=(n,label,onclick,cls='')=>h('button',{type:'button',class:'icon '+cls,'aria-label':label,title:label,onclick},ico(n));
+const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+' '+u[i]};
+const day=t=>new Date(t*1000).toLocaleDateString('th-TH',{day:'numeric',month:'short',year:'numeric'});
+async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch{throw Error('ติดต่อ NAS ไม่ได้ ตรวจ Wi-Fi หรือ VPN แล้วลองใหม่')}
+ const j=await r.json().catch(()=>({error:'คำตอบผิดปกติ'}));if(r.status===401){login();throw Error('กรุณาเข้าสู่ระบบ')}if(!r.ok)throw Error(j.error);return j}
+
+let me=null,share='',dir='',items=[],more=false,chosen=null,sort='name',seq=0;
+try{sort=localStorage.sort||'name'}catch{}
+const join=(d,n)=>d?d+'/'+n:n,q=(p,x='')=>new URLSearchParams({share,path:p}).toString()+x,link=(p,dl)=>'/api/files/get?'+q(p,dl?'&dl=1':'');
+const go=(s,d)=>{location.hash='#/'+[s,...(d?d.split('/'):[])].filter(Boolean).map(encodeURIComponent).join('/')};
+const kind=n=>{const e=(n.match(/\.([a-z0-9]+)$/i)||[])[1]?.toLowerCase();return !e?'file':'jpg jpeg png gif webp avif heic heif bmp'.split(' ').includes(e)?'image':'mp4 m4v mov webm'.split(' ').includes(e)?'video':'mp3 m4a aac wav ogg flac'.split(' ').includes(e)?'audio':'txt log md csv'.split(' ').includes(e)?'text':e==='pdf'?'pdf':'file'};
+
+async function login(){me=null;closeView();if(dlg.open)dlg.close();let s={};try{s=await(await fetch('/api/state')).json()}catch{s.fatal='ติดต่อ NAS ไม่ได้ กำลังลองใหม่…'}
+ if(s.setup){location.replace('/admin');return}
+ if(s.fatal){app.replaceChildren(h('div',{class:'login'},h('h1',{},'TinyNAS'),h('p',{},s.fatal)));setTimeout(()=>me||login(),3000);return}
+ const err=h('div',{role:'alert'}),ok=h('button',{class:'go',type:'submit'},'เข้าสู่ระบบ');
+ app.replaceChildren(h('form',{class:'login',onsubmit:async e=>{e.preventDefault();const f=e.target;ok.disabled=true;err.className='';err.textContent='';try{await api('files/login',{name:f.elements.user.value,password:f.elements.pw.value});await open()}catch(x){err.className='warn';err.textContent=x.message}ok.disabled=false}},
+  h('img',{src:'/icon-180.png',alt:''}),h('h1',{},'เข้าดูไฟล์ใน NAS'),
+  h('label',{},'ชื่อผู้ใช้',h('input',{name:'user',required:true,autocomplete:'username',autocapitalize:'none',autocorrect:'off',spellcheck:false})),
+  h('label',{},'รหัสผ่าน',h('input',{name:'pw',type:'password',required:true,autocomplete:'current-password'})),err,ok,
+  h('p',{class:'dim'},'ยังไม่มีชื่อผู้ใช้? สร้างได้ที่ ',h('a',{href:'/admin'},'หน้าผู้ดูแล'))))}
+async function open(){me=await api('files/me');appStart();if(location.hash==='#alerts'){history.replaceState(null,'','/');alertsBox()}await route()}
+
+async function route(){if(!me)return;closeView();chosen=null;let parts=[];try{parts=location.hash.slice(2).split('/').filter(Boolean).map(decodeURIComponent)}catch{}
+ share=parts[0]||'';dir=parts.slice(1).join('/');items=[];more=false;
+ if(!share&&me.shares.length===1&&!location.hash){history.replaceState(null,'','#/'+encodeURIComponent(me.shares[0]));share=me.shares[0]}
+ await load(true)}
+async function load(fresh){if(!share){draw();return}const n=++seq;if(fresh)draw('กำลังเปิด…');
+ try{const r=await api('files/list?'+q(dir));if(n!==seq)return;items=r.entries;more=r.more;draw()}catch(x){if(n===seq&&me){items=[];draw(x.message)}}}
+function sorted(){const by=new Intl.Collator('th',{numeric:true}).compare;return items.slice().sort((a,b)=>b.dir-a.dir||(sort==='new'?b.mtime-a.mtime:0)||by(a.name,b.name))}
+
+function draw(note){const list=sorted(),title=dir?dir.split('/').pop():share||'TinyNAS',ro=me.readonly;
+ const top=h('div',{class:'top'},h('div',{},chosen?iconBtn('close','เลิกเลือก',()=>{chosen=null;draw()}):share&&(dir||me.shares.length>1)?iconBtn('back','ย้อนกลับ',()=>go(dir?share:'',dir.split('/').slice(0,-1).join('/'))):'',
+  h('h1',{},chosen?'เลือกแล้ว '+chosen.size:title),iconBtn('bell',unread()?'แจ้งเตือน มีเรื่องใหม่':'แจ้งเตือน',alertsBox,'bell'+(unread()?' new':'')),iconBtn('user','บัญชี',account)));
+ let body;
+ if(!share)body=me.shares.length?h('ul',{},me.shares.map(s=>h('li',{},h('button',{class:'open dir',onclick:()=>go(s,'')},ico('dir'),h('span',{},h('b',{},s)))))):h('div',{class:'note'},'ยังไม่มีแชร์ที่คุณเข้าได้ ให้ผู้ดูแลเพิ่มแชร์หรือสิทธิ์ให้');
+ else if(note)body=h('div',{class:'note'},note);
+ else if(!list.length)body=h('div',{class:'note'},'โฟลเดอร์นี้ยังว่าง');
+ else body=[h('ul',{},list.map(e=>{const p=join(dir,e.name),on=chosen?.has(p);return h('li',{class:on?'on':''},h('button',{class:'open'+(e.dir?' dir':''),...(chosen?{'aria-pressed':String(!!on)}:{}),onclick:()=>{if(chosen){on?chosen.delete(p):chosen.add(p);if(!chosen.size)chosen=null;draw()}else if(e.dir)go(share,p);else show(e)}},ico(e.dir?'dir':P[kind(e.name)]?kind(e.name):'file'),h('span',{},h('b',{},e.name),h('span',{class:'dim'},e.dir?day(e.mtime):size(e.size)+' · '+day(e.mtime)))),
+   !chosen&&iconBtn('more','ตัวเลือกของ '+e.name,()=>menu(e)))})),more&&h('div',{class:'note'},'แสดง 5,000 รายการแรก')];
+ const y=scrollY;
+ app.replaceChildren(top,chosen?'':tipBox,me.readonly?h('div',{class:'warn',style:'max-width:788px;margin:10px auto'},'ดิสก์หายไปหนึ่งลูก ตอนนี้เปิดดูได้อย่างเดียว'):'',
+  share&&!note&&!chosen?h('div',{class:'tools'},h('span',{class:'dim'},list.length+' รายการ'),h('select',{'aria-label':'เรียงตาม',onchange:e=>{sort=e.target.value;try{localStorage.sort=sort}catch{}draw()}},h('option',{value:'name',selected:sort==='name'},'เรียงตามชื่อ'),h('option',{value:'new',selected:sort==='new'},'ใหม่สุดก่อน'))):'',
+  h('main',{},body),share?h('div',{class:'bar'},upBox,h('div',{},chosen?h('button',{class:'bad',style:'flex:1',disabled:ro,onclick:()=>askDelete([...chosen])},'ลบ '+chosen.size+' รายการ'):[h('button',{class:'go',disabled:ro,onclick:()=>pick.click()},'อัปโหลด'),h('button',{disabled:ro,onclick:newDir},'โฟลเดอร์ใหม่')])):'');
+ if(!note)scrollTo(0,y)}
+
+function box(title,...body){dlg.replaceChildren(...h('div',{},h('h2',{},title),body).childNodes);if(!dlg.open)dlg.showModal()}
+const closeBtn=t=>h('button',{type:'button',onclick:()=>dlg.close()},t);
+function ask(title,body,okText,run,danger){const err=h('div',{role:'alert'}),ok=h('button',{class:danger?'bad':'go',type:'submit'},okText);
+ box(title,h('form',{onsubmit:async e=>{e.preventDefault();ok.disabled=true;err.className='';err.textContent='';try{await run(e.target.elements);dlg.close();chosen=null;await load()}catch(x){err.className='warn';err.textContent=x.message}ok.disabled=false}},body,err,h('div',{class:'end'},closeBtn('ยกเลิก'),ok)))}
+const nameField=v=>h('label',{},'ชื่อ',h('input',{name:'n',required:true,value:v||'',autocomplete:'off',maxLength:200}));
+const newDir=()=>ask('โฟลเดอร์ใหม่',nameField(),'สร้าง',f=>api('files/mkdir',{share,path:dir,name:f.n.value.trim()}));
+const rename=e=>ask('เปลี่ยนชื่อ',nameField(e.name),'บันทึก',f=>api('files/rename',{share,path:join(dir,e.name),name:f.n.value.trim()}));
+const askDelete=ps=>ask(ps.length===1?'ลบ “'+ps[0].split('/').pop()+'”?':'ลบ '+ps.length+' รายการ?',h('p',{},'ถ้าเป็นโฟลเดอร์ ทุกอย่างข้างในจะถูกลบด้วย ผู้ดูแลกู้คืนได้เฉพาะสิ่งที่มีอยู่ตอนสร้างจุดกู้คืนล่าสุด (ปกติทุกชั่วโมง)'),'ลบ',()=>api('files/delete',{share,paths:ps}),true);
+function menu(e){const p=join(dir,e.name),b=(t,f,c)=>h('button',{type:'button',class:c||'',onclick:f},t);
+ box(e.name,h('p',{class:'dim'},e.dir?'โฟลเดอร์':size(e.size)+' · '+day(e.mtime)),h('div',{class:'menu'},!e.dir&&h('a',{href:link(p,1),download:e.name,onclick:()=>dlg.close()},'ดาวน์โหลด'),!me.readonly&&[b('เปลี่ยนชื่อ',()=>rename(e)),b('เลือกหลายรายการ',()=>{dlg.close();chosen=new Set([p]);draw()}),b('ลบ',()=>askDelete([p]),'bad')]),h('div',{class:'end'},closeBtn('ปิด')))}
+function account(){box(me.name,h('p',{class:'dim'},'พื้นที่ว่างใน NAS '+size(me.free)),h('div',{class:'menu'},!installed()&&h('button',{type:'button',onclick:installBox},'ติดตั้งเป็นแอป'),h('a',{href:'/admin'},'หน้าผู้ดูแล'),h('button',{type:'button',onclick:()=>{if(busy&&!confirm('ยังอัปโหลดไม่เสร็จ ออกจากระบบเลยไหม'))return;pushOff().catch(()=>{}).then(()=>api('files/logout',{})).catch(()=>{}).then(()=>{queue=[];failed=[];drawUp();login()})}},'ออกจากระบบ')),h('div',{class:'end'},closeBtn('ปิด')))}
+
+// ---- ติดตั้งเป็นแอป และแจ้งเตือน: ทำได้เฉพาะที่อยู่ https ----
+const tipBox=h('div',{class:'tip',hidden:true}),store={get:k=>{try{return localStorage[k]||''}catch{return ''}},set:(k,v)=>{try{localStorage[k]=v}catch{}}};
+const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1,installed=()=>matchMedia('(display-mode:standalone)').matches||navigator.standalone===true;
+const pushable=()=>isSecureContext&&'serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;
+let alerts=null,sub=null,installEvt=null;
+const unread=()=>!!alerts&&(alerts.history[0]?.at||0)>+store.get('seen');
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvt=e;drawTip()});addEventListener('appinstalled',()=>{installEvt=null;drawTip()});
+if('serviceWorker'in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(!me)return;if(e.data==='open-alerts')alertsBox();else getAlerts()});
+async function getAlerts(){const before=unread();alerts=await api('app/alerts');if(!unread())navigator.clearAppBadge?.().catch(()=>{});if(before!==unread())$('.bell')?.classList.toggle('new',unread())}
+async function appStart(){if(isSecureContext&&'serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+ try{await getAlerts();if(pushable()){sub=await(await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if(store.get('push')&&Notification.permission==='granted')await pushOn()}}catch{} // ลงทะเบียนซ้ำเงียบ ๆ เผื่อเปลี่ยนรหัสหรือเขียน USB ใหม่
+ drawTip()}
+const device=()=>{const u=navigator.userAgent,os=ios?(/iPad/.test(u)||navigator.maxTouchPoints>1&&!/iPhone/.test(u)?'iPad':'iPhone'):/Android/.test(u)?'Android':/Windows/.test(u)?'Windows':/Mac/.test(u)?'Mac':'คอมพิวเตอร์';return os+' · '+(/Edg/.test(u)?'Edge':/SamsungBrowser/.test(u)?'Samsung Internet':/Firefox/.test(u)?'Firefox':/Chrome|CriOS/.test(u)?'Chrome':'Safari')};
+const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function pushOn(){if(await Notification.requestPermission()!=='granted')throw Error('เครื่องนี้ไม่อนุญาตให้แจ้งเตือน เปิดได้ในการตั้งค่าของโทรศัพท์ ที่แอป TinyNAS หรือเบราว์เซอร์');
+ if(!alerts)await getAlerts();const pm=(await navigator.serviceWorker.ready).pushManager,key=bytes(alerts.key);let s=await pm.getSubscription();const old=s&&new Uint8Array(s.options.applicationServerKey||[]);
+ if(s&&(old.length!==key.length||old.some((b,i)=>b!==key[i]))){await s.unsubscribe();s=null}
+ try{s=s||await pm.subscribe({userVisibleOnly:true,applicationServerKey:key})}catch{throw Error('ลงทะเบียนแจ้งเตือนกับโทรศัพท์ไม่สำเร็จ ตรวจว่ามีเน็ต แล้วลองใหม่')}
+ sub=s;store.set('push','1');await api('app/subscribe',{sub:s.toJSON(),label:device()})}
+async function pushOff(){store.set('push','');if(!sub)return;const e=sub.endpoint;await sub.unsubscribe().catch(()=>{});sub=null;await api('app/unsubscribe',{sub:{endpoint:e}})}
+function alertsBox(){const err=h('div',{role:'alert'}),say=h('p',{role:'status',hidden:true});
+ const act=(t,f,done,c)=>h('button',{type:'button',class:c||'',onclick:async e=>{const b=e.currentTarget;b.disabled=true;err.className='';err.textContent='';say.hidden=true;try{await f();if(done){say.textContent=done;say.hidden=false;b.disabled=false}else show()}catch(x){err.className='warn';err.textContent=x.message;b.disabled=false}drawTip()}},t);
+ const line=a=>h('p',{},h('b',{},a.title),a.text,a.at?h('span',{class:'dim',style:'display:block'},new Date(a.at*1000).toLocaleString('th-TH',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})):'');
+ const show=()=>{const on=pushable()&&sub&&store.get('push')&&Notification.permission==='granted',a=alerts;
+  box('แจ้งเตือน',err,say,!a?h('p',{class:'dim'},'กำลังโหลด…'):[a.active.length?h('div',{class:'warn'},h('b',{},'ต้องดูตอนนี้'),a.active.map(x=>h('div',{},x.title+(x.text?': '+x.text:'')))):h('p',{},'ตอนนี้ไม่มีเรื่องที่ต้องดู'),
+   a.history.length?h('div',{class:'alerts',tabIndex:0},a.history.map(line)):'',
+   h('div',{class:'menu'},on?[h('p',{class:'dim',style:'margin:0'},'เครื่องนี้รับแจ้งเตือนอยู่ แม้ปิดแอปหรือไม่ได้ต่อ Tailscale'),act('ส่งข้อความทดสอบ',()=>api('app/test',{sub:{endpoint:sub.endpoint}}),'ส่งแล้ว ควรเด้งขึ้นภายในไม่กี่วินาที'),act('ปิดแจ้งเตือนในเครื่องนี้',pushOff)]:
+    pushable()?act('เปิดแจ้งเตือนในเครื่องนี้',pushOn,'','go'):[h('p',{class:'dim',style:'margin:0'},'ถ้าอยากให้เด้งขึ้นที่โทรศัพท์ ต้องติดตั้งเป็นแอปก่อน'),h('button',{type:'button',class:'go',onclick:installBox},'วิธีติดตั้ง')])],h('div',{class:'end'},closeBtn('ปิด')))};
+ show();getAlerts().then(()=>{store.set('seen',String(Math.max(alerts.history[0]?.at||0,+store.get('seen'))));navigator.clearAppBadge?.().catch(()=>{});$('.bell')?.classList.remove('new');if(dlg.open)show()}).catch(x=>{err.className='warn';err.textContent=x.message})}
+function installBox(){const go=h('div',{class:'end'},closeBtn('ปิด'));
+ if(!isSecureContext)return me.app?box('ติดตั้งเป็นแอป',h('ol',{},h('li',{},'ติดตั้งแอป Tailscale ในเครื่องนี้ เข้าบัญชีเดียวกับ NAS แล้วเปิดสวิตช์'),h('li',{},'เปิดที่อยู่นี้ เข้าสู่ระบบ แล้วกด “ติดตั้ง”',h('br'),h('a',{href:me.app},me.app))),h('p',{class:'dim'},'ผู้ดูแลต้องเปิดสิทธิ์ VPN ให้ผู้ใช้ '+me.name+' ด้วย'),go):
+  box('ติดตั้งเป็นแอป',h('p',{},'ผู้ดูแลต้องเปิด “แอปบนมือถือ” ใน ',h('a',{href:'/admin'},'หน้าผู้ดูแล'),' ก่อน เพราะโทรศัพท์ยอมให้ติดตั้งเฉพาะหน้าที่เข้ารหัสแล้ว'),go);
+ if(installEvt){const e=installEvt;installEvt=null;if(dlg.open)dlg.close();e.prompt();e.userChoice?.then(drawTip);return}
+ box('ติดตั้งเป็นแอป',ios?h('ol',{},h('li',{},'เปิดหน้านี้ใน Safari แล้วกดปุ่มแชร์ (สี่เหลี่ยมมีลูกศรขึ้น)'),h('li',{},'เลือก “เพิ่มไปยังหน้าจอโฮม” แล้วกดเพิ่ม'),h('li',{},'เปิด TinyNAS จากหน้าจอโฮม เข้าสู่ระบบ แล้วกดกระดิ่งเพื่อเปิดแจ้งเตือน')):
+  h('ol',{},h('li',{},'กดเมนู ⋮ ของเบราว์เซอร์'),h('li',{},'เลือก “ติดตั้งแอป” หรือ “เพิ่มลงในหน้าจอหลัก” แล้วเลือกติดตั้ง'),h('li',{},'เปิด TinyNAS จากหน้าจอแอป แล้วกดกระดิ่งเพื่อเปิดแจ้งเตือน')),go)}
+function drawTip(){let k='',t,b;if(me&&!isSecureContext&&me.app){k='open';t='ติดตั้งเป็นแอปและรับแจ้งเตือนได้';b=h('button',{type:'button',class:'go',onclick:installBox},'ดูวิธี')}
+ else if(me&&isSecureContext&&!installed()&&(installEvt||ios)){k='install';t='ใช้ TinyNAS เป็นแอปในเครื่องนี้';b=h('button',{type:'button',class:'go',onclick:installBox},'ติดตั้ง')}
+ else if(me&&pushable()&&Notification.permission==='default'&&!store.get('push')){k='push';t='ให้เตือนเมื่อดิสก์หรือข้อมูลมีปัญหา';b=h('button',{type:'button',class:'go',onclick:async()=>{try{await pushOn();drawTip()}catch(x){alertsBox();const e=dlg.querySelector('[role=alert]');e.className='warn';e.textContent=x.message}}},'เปิดแจ้งเตือน')}
+ tipBox.hidden=!k||store.get('tip-'+k)==='1';tipBox.replaceChildren(k?h('div',{},h('span',{},t),b,iconBtn('close','ไม่ต้องแสดงอีก',()=>{store.set('tip-'+k,'1');drawTip()})):'')}
+
+// ---- ดูไฟล์ ปุ่มย้อนกลับของโทรศัพท์ปิดหน้านี้ก่อนออกจากโฟลเดอร์ ----
+let view=null;
+function closeView(){if(view){view.remove();view=null;document.body.style.overflow=''}}
+function show(e){const k=kind(e.name),p=join(dir,e.name);
+ if(k==='pdf'){window.open(link(p),'_blank');return}
+ if(k==='file'){menu(e);return}
+ if(!view){history.pushState({view:1},'');view=h('div',{class:'view',role:'dialog','aria-modal':'true'});document.body.append(view);document.body.style.overflow='hidden'}
+ const media=sorted().filter(x=>!x.dir&&['image','video'].includes(kind(x.name))),i=media.findIndex(x=>x.name===e.name),step=d=>media[i+d]&&show(media[i+d]);
+ const fail=()=>stage.replaceChildren(h('div',{class:'note'},'เบราว์เซอร์นี้เปิดไฟล์แบบนี้ไม่ได้ ',h('a',{href:link(p,1),download:e.name},'ดาวน์โหลดแทน')));
+ const stage=h('div',{class:'stage'});
+ if(k==='image')stage.append(h('img',{src:link(p),alt:e.name,onerror:fail}));
+ else if(k==='video')stage.append(h('video',{src:link(p),controls:true,autoplay:true,playsInline:true,onerror:fail}));
+ else if(k==='audio')stage.append(h('audio',{src:link(p),controls:true,autoplay:true,onerror:fail}));
+ else if(e.size>1e6)fail();else fetch(link(p)).then(r=>r.ok?r.text():Promise.reject()).then(t=>stage.replaceChildren(h('pre',{},t))).catch(fail);
+ let x0=null;if(k==='image'){stage.ontouchstart=t=>{x0=t.touches.length===1&&(visualViewport?.scale||1)<1.05?t.touches[0].clientX:null};stage.ontouchend=t=>{if(x0!==null){const d=t.changedTouches[0].clientX-x0;if(Math.abs(d)>60)step(d<0?1:-1)}x0=null}}
+ view.replaceChildren(h('header',{},iconBtn('close','ปิด',()=>history.back()),h('span',{},e.name),h('a',{class:'icon',href:link(p,1),download:e.name,'aria-label':'ดาวน์โหลด',style:'display:grid;place-items:center;width:44px;height:44px'},ico('down'))),stage,
+  i>=0&&media.length>1?h('footer',{},h('button',{class:'icon','aria-label':'ก่อนหน้า',disabled:i===0,onclick:()=>step(-1)},ico('back')),h('span',{},(i+1)+' / '+media.length),h('button',{class:'icon','aria-label':'ถัดไป',disabled:i===media.length-1,onclick:()=>step(1)},ico('next'))):'')}
+addEventListener('popstate',()=>{if(view)closeView()});addEventListener('hashchange',route);
+addEventListener('keydown',e=>{if(view&&!dlg.open){if(e.key==='Escape')history.back();if(e.key==='ArrowLeft')view.querySelector('footer button')?.click();if(e.key==='ArrowRight')view.querySelector('footer button:last-child')?.click()}});
+
+// ---- อัปโหลดทีละไฟล์ จำปลายทางตอนที่เลือก จึงเปลี่ยนโฟลเดอร์ระหว่างส่งได้ ----
+const upBox=h('div',{class:'up',hidden:true});let queue=[],failed=[],busy=null,doneN=0,xhr=null;
+pick.onchange=()=>{add([...pick.files]);pick.value=''};
+function add(files){for(const f of files)queue.push({f,share,dir});if(!busy)pump();else drawUp()}
+function send(j){return new Promise((ok,no)=>{const x=xhr=new XMLHttpRequest();x.open('POST','/api/files/put?'+new URLSearchParams({share:j.share,path:j.dir,name:j.f.name,mtime:j.f.lastModified||''}));x.setRequestHeader('Content-Type','application/octet-stream');
+ x.upload.onprogress=e=>{j.sent=e.loaded;drawUp()};x.onerror=()=>no(Object.assign(Error('การเชื่อมต่อขาด'),{cut:true}));x.onabort=()=>no(Error('ยกเลิกแล้ว'));
+ x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch{}if(x.status===200)ok(r);else{if(x.status===401){queue=[];login()}no(Error(r.error||'ส่งไม่สำเร็จ'))}};x.send(j.f)})}
+// ไฟล์ใหญ่ที่ถูกปฏิเสธกลางทางอาจเห็นแค่สายขาด จึงถามสถานะเพื่อบอกเหตุผลจริง
+async function whyCut(j,m){try{const s=me=await api('files/me');return s.readonly?'ตอนนี้ NAS อ่านได้อย่างเดียว':!s.ready?'ที่เก็บข้อมูลยังไม่พร้อม':!s.shares.includes(j.share)?'คุณไม่มีสิทธิ์ในแชร์นี้แล้ว':j.f.size+64e6>s.free?'พื้นที่ใน NAS ไม่พอ':m}catch{return m}}
+async function pump(){doneN=0;while(busy=queue.shift()){drawUp();try{if(me&&busy.f.size+64e6>me.free)throw Error('พื้นที่ใน NAS ไม่พอ');await send(busy);doneN++;if(me)me.free-=busy.f.size}catch(x){busy.why=x.cut?await whyCut(busy,x.message):x.message;if(!busy.stop)failed.push(busy)}if(me&&busy.share===share&&busy.dir===dir&&!chosen&&!view&&(!queue.length||doneN%5===0))await load()}
+ busy=null;xhr=null;drawUp();if(me)api('files/me').then(m=>{me=m}).catch(()=>{})}
+function drawUp(){upBox.hidden=!busy&&!failed.length;upBox.replaceChildren(
+ ...(busy?[h('div',{class:'fail'},h('span',{style:'min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'},'กำลังส่ง '+busy.f.name),h('button',{type:'button',onclick:()=>{queue=[];busy.stop=true;xhr?.abort()}},'ยกเลิก')),h('progress',{max:busy.f.size||1,value:busy.sent||0}),h('div',{class:'dim'},(queue.length?'เหลืออีก '+queue.length+' ไฟล์ · ':'')+'อย่าเพิ่งล็อกจอหรือสลับแอป')]:[]),
+ ...(failed.length&&!busy?[h('div',{class:'warn fail'},h('span',{},failed.length===1?failed[0].f.name+': '+failed[0].why:'ส่งไม่สำเร็จ '+failed.length+' ไฟล์: '+failed[0].why),h('button',{type:'button',onclick:()=>{queue=failed;failed=[];pump()}},'ลองใหม่'),iconBtn('close','ปิด',()=>{failed=[];drawUp()}))]:[]))}
+addEventListener('beforeunload',e=>{if(busy)e.preventDefault()});
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();if(me&&share&&!me.readonly)add([...e.dataTransfer.files].filter(f=>f.size||f.type))});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me)getAlerts().catch(()=>{});if(!document.hidden&&me&&share&&!busy&&!chosen&&!dlg.open&&!view)load()});
+open().catch(x=>{if(!x.message.includes('เข้าสู่ระบบ'))login()});
+</script></body></html>

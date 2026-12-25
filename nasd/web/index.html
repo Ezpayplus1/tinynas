@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TinyNAS</title><link rel="icon" href="data:,">
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--ink:#1d2420;--dim:#5e6963;--line:#dce0dc;--go:#1c6b4a;--bad:#a92a20;--badbg:#fbeae8;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2320;--ink:#e6ebe7;--dim:#9aa69f;--line:#323b36;--go:#58b48a;--bad:#ff8d80;--badbg:#3a201d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,"Noto Sans Thai",Thonburi,sans-serif}
+main{max-width:760px;margin:auto;padding:20px 16px 60px}header{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:16px}
+h1{font-size:22px;margin:0;flex:1}h2{font-size:17px;margin:0 0 10px}header span,.dim{color:var(--dim);font-size:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}.row>div{flex:1;min-width:180px;overflow-wrap:anywhere}
+button{font:inherit;padding:7px 14px;border-radius:7px;border:1px solid var(--line);background:none;color:inherit;cursor:pointer}
+button.go{background:var(--go);border-color:var(--go);color:var(--card);font-weight:600}button.bad{color:var(--bad)}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+input:not([type=checkbox]):not([type=radio]){font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}
+label{display:block;margin:10px 0}label.pick{display:flex;gap:10px;align-items:baseline;margin:6px 0}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:var(--go)}
+.warn{background:var(--badbg);color:var(--bad);border-radius:7px;padding:10px 12px;margin:8px 0}code{background:var(--bg);padding:2px 6px;border-radius:4px}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:inherit;width:min(460px,calc(100vw - 32px));padding:20px}dialog::backdrop{background:#0008}
+.end{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.qr{display:block;width:200px;max-width:100%;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px}a{color:var(--go)}ul{margin:6px 0;padding-left:22px}pre{max-height:50vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:10px;border-radius:7px;font-size:13px}select{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}.files{max-height:45vh;overflow:auto;margin:8px 0}.mark{color:var(--go);font-size:14px}button.link{border:0;padding:0;color:var(--go);text-align:left}
+@media(max-width:480px){.row>div{flex-basis:100%}}
+</style></head><body><main id="app"></main><dialog id="dlg"></dialog>
+<script>
+const $=s=>document.querySelector(s), app=$('#app'), dlg=$('#dlg');
+// สร้าง element ด้วย textContent เสมอ ชื่อดิสก์หรือแชร์จึงแทรก HTML ไม่ได้
+function h(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k.startsWith('on'))e[k]=v;else if(k==='class')e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...kids.flat(Infinity).filter(x=>x!=null&&x!==false));return e}
+async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch{throw Error('ติดต่อ NAS ไม่ได้')}
+ const j=await r.json().catch(()=>({error:'คำตอบผิดปกติ'}));if(r.status===401){start();throw Error('กรุณาเข้าสู่ระบบ')}if(!r.ok)throw Error(j.error);return j}
+const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+' '+u[i]};
+const diskName=d=>[h('b',{},d.name),' ',size(d.size),h('div',{class:'dim'},[d.model,d.serial&&'S/N '+d.serial].filter(Boolean).join(' · ')||'ไม่ทราบรุ่น')];
+let timer,S,qrOpen=false;
+
+function form(title,fields,okText,submit,{danger,cancel=true,target,keep}={}){
+ const err=h('div',{role:'alert'}),ok=h('button',{class:danger?'bad':'go',type:'submit'},okText);
+ const f=h('form',{onsubmit:async e=>{e.preventDefault();ok.disabled=true;err.className='';err.textContent='';try{await submit(f);if(cancel&&!keep)dlg.close();await refresh()}catch(x){err.className='warn';err.textContent=x.message}ok.disabled=false}},
+  h('h2',{},title),fields,err,h('div',{class:'end'},cancel&&h('button',{type:'button',onclick:()=>dlg.close()},'ยกเลิก'),ok));
+ if(target)target.replaceChildren(h('section',{},f));else{dlg.replaceChildren(f);if(!dlg.open)dlg.showModal()}}
+const field=(label,name,type='text',extra={})=>h('label',{},label,h('input',{name,type,required:true,...extra}));
+const newPw=(label='รหัสผ่าน (อย่างน้อย 8 ตัว)')=>[field(label,'pw','password',{minLength:8,autocomplete:'new-password'}),field('พิมพ์รหัสผ่านอีกครั้ง','pw2','password',{autocomplete:'new-password'})];
+const samePw=f=>{if(f.pw.value!==f.pw2.value)throw Error('รหัสผ่านสองช่องไม่ตรงกัน');return f.pw.value};
+const confirmBox=(title,text,okText,path,body)=>form(title,h('p',{},text),okText,()=>api(path,body),{danger:true});
+
+async function start(){clearTimeout(timer);let s;try{s=await api('state')}catch{s={fatal:'ติดต่อ NAS ไม่ได้ กำลังลองใหม่…'}}
+ if(s.fatal){app.replaceChildren(h('section',{},h('h2',{},'TinyNAS'),h('p',{},s.fatal)));timer=setTimeout(start,3000);return}
+ if(closeOnReturn){closeOnReturn=false;dlg.close()}
+ if(s.auth)return refresh();
+ if(s.setup)form('ตั้งรหัสผ่านผู้ดูแล',[h('p',{class:'dim'},'ใช้เข้าหน้านี้ครั้งต่อไป'),newPw()],'เริ่มใช้งาน',f=>api('setup',{password:samePw(f)}),{cancel:false,target:app});
+ else form('TinyNAS สำหรับผู้ดูแล',[h('p',{class:'dim'},'ถ้ามีชื่อผู้ใช้และต้องการเปิดไฟล์ ',h('a',{href:'/'},'เข้าที่หน้านี้')),field('รหัสผ่านผู้ดูแล','pw','password',{autocomplete:'current-password'})],'เข้าสู่ระบบ',f=>api('login',{password:f.pw.value}),{cancel:false,target:app})}
+async function refresh(){clearTimeout(timer);try{S=await api('status');draw()}catch(e){if(e.message.includes('ติดต่อ'))return start();return}timer=setTimeout(refresh,5000)}
+
+function pickDisks(title,free,max,okText,path,note){
+ const conf=h('input',{name:'c',autocomplete:'off',autocapitalize:'off',spellcheck:false,required:true}),need=h('code',{},'—'),chosen=f=>free.filter(d=>f.elements['d_'+d.name].checked);
+ form(title,[h('p',{class:'dim'},note),free.map(d=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'d_'+d.name,onchange:e=>{need.textContent=chosen(e.target.form).map(d=>d.name).join(' ')||'—'}}),h('div',{},diskName(d),d.holds&&h('div',{class:'warn'},'จะถูกลบ: '+d.holds)))),
+  h('label',{},'ข้อมูลทั้งหมดในดิสก์ที่เลือกจะหายถาวร พิมพ์ ',need,' เพื่อยืนยัน',conf)],okText,
+  f=>{const c=chosen(f);if(!c.length||c.length>max)throw Error(max===1?'เลือกดิสก์หนึ่งลูก':'เลือกดิสก์ 1 หรือ 2 ลูก');return api(path,{disks:c.map(d=>({name:d.name,seq:d.seq})),confirm:conf.value})},{danger:true})}
+
+function shareForm(s){form(s?'สิทธิ์ของแชร์ '+s.name:'เพิ่มแชร์',[!s&&field('ชื่อแชร์','n','text',{autocomplete:'off'}),
+  h('p',{class:'dim'},'เลือกคนที่เข้าได้ ถ้าไม่เลือกเลย ผู้ใช้ทุกคนที่มีรหัสผ่านจะเข้าได้'),
+  S.users.map(({name:u})=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'u_'+u,checked:!!s&&s.users.includes(u)}),u))],'บันทึก',
+  f=>api('share',{name:s?s.name:f.n.value.trim(),users:S.users.map(u=>u.name).filter(u=>f.elements['u_'+u].checked)}))}
+function userForm(u){form(u?'เปลี่ยนรหัสผ่านของ '+u:'เพิ่มผู้ใช้',[!u&&field('ชื่อผู้ใช้ (a-z, 0-9)','n','text',{autocomplete:'off',autocapitalize:'off'}),newPw()],'บันทึก',f=>api('user',{name:u||f.n.value,password:samePw(f)}))}
+
+const when=t=>{const d=new Date(t*1000),z=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+'.'+z(d.getMinutes())};
+async function filesDialog(){dlg.replaceChildren(h('p',{},'กำลังเปิด…'));dlg.showModal();
+ try{const snaps=await api('snapshots');if(!snaps.length||!S.shares.length)throw Error(S.shares.length?'ยังไม่มีจุดกู้คืน':'ยังไม่มีแชร์');
+  let share=S.shares[0].name,snap=snaps[0],path='';
+  const list=h('div',{}),err=h('div',{role:'alert'}),crumbs=h('div',{});
+  const fail=x=>{err.className='warn';err.textContent=x.message};
+  const restore=async(p,btn)=>{btn.disabled=true;try{await api('snapshot/restore',{snap:snap.id,share,path:p,label:when(snap.time)});dlg.close();refresh()}catch(x){fail(x);btn.disabled=false}};
+  const load=async()=>{err.className='';err.textContent='';list.replaceChildren(h('p',{class:'dim'},'กำลังอ่าน…'));
+   const parts=path?path.split('/'):[];crumbs.replaceChildren(h('button',{type:'button',onclick:()=>{path='';load()}},share),...parts.flatMap((x,i)=>[' / ',h('button',{type:'button',onclick:()=>{path=parts.slice(0,i+1).join('/');load()}},x)]));
+   try{const r=await api('snapshots/browse?'+new URLSearchParams({snap:snap.id,share,path}));
+    list.replaceChildren(...r.entries.map(e=>{const p=path?path+'/'+e.name:e.name;return h('div',{class:'row'},h('div',{},e.dir?h('button',{type:'button',class:'link',onclick:()=>{path=p;load()}},e.name+'/'):e.name,h('div',{class:e.state==='same'?'dim':'mark'},[{same:e.dir?'โฟลเดอร์ยังอยู่':'เหมือนปัจจุบัน',changed:'ต่างจากปัจจุบัน',deleted:'ถูกลบไปแล้ว'}[e.state],!e.dir&&size(e.size),when(e.mtime)].filter(Boolean).join(' · '))),h('button',{type:'button',onclick:ev=>restore(p,ev.target)},'กู้คืน'))}),
+     !r.entries.length?h('p',{class:'dim'},'โฟลเดอร์ว่าง'):'',r.more?h('p',{class:'dim'},'แสดง 2,000 รายการแรก กู้ทั้งโฟลเดอร์ได้ด้วยปุ่มด้านล่าง'):'')}catch(x){list.replaceChildren();fail(x)}};
+  dlg.replaceChildren(h('h2',{},'กู้ไฟล์'),
+   h('label',{},'แชร์',h('select',{onchange:e=>{share=e.target.value;path='';load()}},S.shares.map(s=>h('option',{value:s.name},s.name)))),
+   h('label',{},'ย้อนไปเมื่อ',h('select',{onchange:e=>{snap=snaps[e.target.selectedIndex];load()}},snaps.map(s=>h('option',{value:s.id},when(s.time))))),
+   crumbs,err,h('div',{class:'files'},list),h('p',{class:'dim'},'ไฟล์ที่ถูกลบจะกลับไปที่เดิม ไฟล์ที่ยังมีอยู่จะได้เป็นสำเนาข้าง ๆ ไม่เขียนทับ'),
+   h('div',{class:'end'},h('button',{type:'button',onclick:e=>restore(path,e.target)},'กู้ทั้งโฟลเดอร์นี้'),h('button',{type:'button',onclick:()=>dlg.close()},'ปิด')));load()}
+ catch(x){dlg.replaceChildren(h('h2',{},'กู้ไฟล์'),h('p',{},x.message),h('div',{class:'end'},h('button',{type:'button',onclick:()=>dlg.close()},'ปิด')))}}
+function snapBox(){const s=S.snaps,r=s.restore,ready=S.pool.state==='ok';return h('section',{},h('h2',{},'กู้ไฟล์ที่ลบหรือแก้ผิด'),
+ h('p',{class:'dim'},s.count?'มี '+s.count+' จุดกู้คืน ล่าสุด '+when(s.last):'จุดกู้คืนแรกจะสร้างเองภายในไม่กี่นาทีหลังมีที่เก็บข้อมูล'),
+ r.running&&h('p',{},'กำลังกู้คืน… '+r.files+' ไฟล์'),!r.running&&r.error&&h('div',{class:'warn'},'กู้คืนไม่สำเร็จ: '+r.error),!r.running&&r.result&&!r.error&&h('p',{},'กู้คืนแล้ว '+r.files+' ไฟล์ ไว้ที่ '+r.result),
+ h('div',{class:'end',style:'flex-wrap:wrap'},s.count>0&&h('button',{class:'bad',disabled:!ready,onclick:()=>confirmBox('ลบจุดกู้คืนทั้งหมด?','ใช้เมื่อต้องการพื้นที่คืนจากไฟล์ที่ลบไปแล้ว หลังจากนี้จะย้อนกลับไปก่อนหน้านี้ไม่ได้','ลบทั้งหมด','snapshot/delete',{snap:'all'})},'ลบทั้งหมด'),
+  h('button',{disabled:!ready,onclick:e=>{e.target.disabled=true;api('snapshot/create',{}).catch(x=>alert(x.message)).then(refresh)}},'สร้างจุดตอนนี้'),h('button',{class:'go',disabled:!s.count,onclick:filesDialog},'เลือกไฟล์'))) }
+function notifyBox(){const n=S.notify;return h('section',{},h('h2',{},'แจ้งเตือนผ่าน ntfy (ทางเลือก)'),
+ !n.enabled?h('p',{class:'dim'},S.app.devices.length?'ปิดอยู่ มีเครื่องที่รับแจ้งเตือนในแอป TinyNAS แล้ว':'ปิดอยู่ ใช้เมื่อติดตั้งแอป TinyNAS บนมือถือไม่ได้ ถ้าไม่เปิดแจ้งเตือนทางใดเลย คุณจะรู้ว่าดิสก์พังก็ต่อเมื่อเปิดหน้านี้'):h('div',{},h('p',{},'ติดตั้งแอป ntfy แล้วกดเพิ่มหัวข้อ (Subscribe) ชื่อ '),h('p',{},h('code',{},n.topic)),n.server&&h('p',{class:'dim'},'เซิร์ฟเวอร์ '+n.server),h('details',{open:qrOpen,ontoggle:e=>{qrOpen=e.target.open}},h('summary',{class:'dim'},'แสดง QR'),h('img',{src:n.qr,alt:'QR ของหัวข้อแจ้งเตือน',class:'qr'})),h('p',{class:'dim'},'ใครรู้ชื่อหัวข้อนี้จะอ่านแจ้งเตือนได้ อย่าเผยแพร่')),
+ n.error&&h('div',{class:'warn'},n.error),
+ h('div',{class:'end'},n.enabled?[h('button',{onclick:()=>confirmBox('ปิดแจ้งเตือน?','จะไม่มีข้อความเตือนเมื่อดิสก์มีปัญหา','ปิดแจ้งเตือน','notify',{enabled:false})},'ปิด'),h('button',{onclick:()=>form('ทดสอบแจ้งเตือน',h('p',{},'ส่งข้อความทดสอบไปที่มือถือ'),'ส่ง',()=>api('notify/test',{}))},'ทดสอบ')]:h('button',{class:'go',onclick:()=>form('เปิดแจ้งเตือน',[h('p',{},'ข้อความจะส่งผ่าน ntfy.sh ซึ่งไม่ต้องสมัครบัญชี เนื้อหามีแค่ชื่อรุ่นดิสก์และปัญหาที่พบ ไม่มีชื่อไฟล์'),h('details',{},h('summary',{class:'dim'},'ใช้เซิร์ฟเวอร์ ntfy ของตัวเอง'),h('label',{},'ที่อยู่เซิร์ฟเวอร์',h('input',{name:'srv',type:'url',placeholder:'https://',autocomplete:'off'})))],'เปิดแจ้งเตือน',f=>api('notify',{enabled:true,server:f.srv.value.trim()}))},'เปิดแจ้งเตือน')))}
+const healthText=d=>{const x=S.health[d.name];if(!x||d.use==='boot')return null;const t=[x.temp&&x.temp+'°C',x.hours&&'ใช้งานมา '+x.hours.toLocaleString()+' ชม.'].filter(Boolean).join(' · ');
+ return x.level==='warn'||x.level==='fail'?h('div',{class:'warn'},x.issues.join(', ')):h('div',{class:'dim'},(x.level==='ok'?'สุขภาพปกติ':'ดิสก์นี้ไม่รายงานสุขภาพ')+(t?' · '+t:''))};
+function scrubLine(){const c=S.scrub;if(S.pool.state!=='ok')return null;
+ return h('div',{class:'row'},h('div',{},'ตรวจข้อมูลทั้งหมด',h('div',{class:'dim'},c.running?'กำลังตรวจ '+(c.progress||''):c.checked?'ครั้งล่าสุด '+when(Date.parse(c.last)/1000)+(c.uncorrectable?'':c.corrected?' · ซ่อม '+c.corrected+' จุด':' · ไม่พบปัญหา'):'ตรวจเองทุก 30 วัน'),
+  c.checked&&c.uncorrectable>0&&h('div',{class:'warn'},'พบข้อมูลเสียที่ซ่อมไม่ได้ '+c.uncorrectable+' จุด'),c.error&&h('div',{class:'dim'},c.error)),
+  h('button',{onclick:()=>api('scrub',{action:c.running?'cancel':'start'}).catch(x=>alert(x.message)).then(refresh)},c.running?'หยุด':'ตรวจตอนนี้'))}
+function waitDialog(title,...body){dlg.replaceChildren(h('h2',{},title),...body,h('div',{class:'end'},h('button',{type:'button',onclick:()=>dlg.close()},'ปิด')));if(!dlg.open)dlg.showModal()}
+let closeOnReturn=false;
+const bare=x=>(x||'').split('/')[0];
+function netForm(){const n=S.net,ps=n.ports,cur=ps.find(p=>p.mac===n.config.mac)||ps.find(p=>p.ip)||ps[0],fixed=!!n.config.ip;
+ const f4=(l,n,v,x={})=>field(l,n,'text',{value:v||'',inputMode:'decimal',autocomplete:'off',spellcheck:false,...x});
+ const manual=h('div',{hidden:!fixed},ps.length>1&&h('label',{},'พอร์ตแลน',h('select',{name:'mac'},ps.map(p=>h('option',{value:p.mac,selected:p===cur},p.name+' · '+p.mac+(p.up?'':' (ไม่ได้ต่อสาย)'))))),
+  f4('IP ของ NAS','ip',bare(cur.ip)),f4('ขนาดวงแลน (บ้านทั่วไปใช้ 24)','bits',(cur.ip||'/24').split('/')[1]),f4('IP ของเราเตอร์','gw',n.config.gateway||cur.gateway),f4('DNS (เว้นว่าง = ใช้เราเตอร์)','dns',(n.config.dns||[]).join(' '),{required:false}),
+  h('p',{class:'dim'},'เลือกเลขที่อยู่นอกช่วงที่เราเตอร์แจก หรือจองเลขนี้ไว้ในเราเตอร์ด้วย'));
+ const sync=()=>{manual.hidden=mode.value==='auto';for(const e of manual.querySelectorAll('input'))e.disabled=manual.hidden};
+ const mode=h('select',{name:'mode',onchange:sync},h('option',{value:'auto',selected:!fixed},'รับจากเราเตอร์ (DHCP)'),h('option',{value:'fixed',selected:fixed},'กำหนดเอง (IP คงที่)'));
+ const f=form('ตั้งค่า IP',[h('label',{},'วิธีรับ IP',mode),manual],'ใช้ค่านี้',async f=>{
+  const net=mode.value==='auto'?{}:{mac:f.mac?f.mac.value:cur.mac,ip:f.ip.value.trim()+'/'+f.bits.value.trim(),gateway:f.gw.value.trim(),dns:f.dns.value.split(/[ ,]+/).filter(Boolean)};
+  const here=S.ips.includes(location.hostname),r=await api('net',{net});netGo(r.ip,here)},{keep:true});sync()}
+function netGo(ip,here){const url='http://'+ip+'/admin',same=location.hostname===ip;
+ waitDialog('กำลังเปลี่ยน IP',h('p',{},same||!here?'เข้าสู่หน้านี้ให้ได้ภายใน 2 นาทีเพื่อยืนยัน':'เปิดที่อยู่ใหม่แล้วเข้าสู่ระบบภายใน 2 นาทีเพื่อยืนยัน'),h('p',{},h('a',{href:url},url)),h('p',{class:'dim'},'ถ้าเข้าไม่ได้ ไม่ต้องทำอะไร NAS จะกลับไปใช้ค่าเดิมเอง'));
+ if(here&&!same)setTimeout(()=>{location.href=url},6000)}
+function netBox(){const n=S.net,fixed=n.config.ip;return h('section',{},h('h2',{},'เครือข่าย'),n.notice&&h('div',{class:'warn'},n.notice),n.trial&&h('div',{class:'warn'},'กำลังลองใช้ IP '+n.trial.ip+' เหลือ '+n.trial.left+' วินาที'),
+ n.ports.map(p=>h('div',{class:'row'},h('div',{},h('b',{},p.ip?bare(p.ip):p.name),h('div',{class:'dim'},[p.name,!p.up?'ไม่ได้ต่อสาย':p.speed?(p.speed>=1000?p.speed/1000+' Gb/s':p.speed+' Mb/s'):'ต่อสายแล้ว',p.up&&(fixed&&p.mac===n.config.mac?'IP คงที่':'รับ IP จากเราเตอร์'),p.driver,p.mac].filter(Boolean).join(' · '))))),
+ h('div',{class:'end'},h('button',{disabled:!!n.trial||!n.ports.length,onclick:netForm},'ตั้งค่า IP')))}
+function sendFile(path,file,show,writing){return new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('POST','/api/'+path);x.setRequestHeader('Content-Type','application/octet-stream');
+ x.upload.onprogress=e=>show(e.loaded<e.total?'กำลังส่ง '+Math.floor(100*e.loaded/e.total)+'%':writing);
+ x.onerror=()=>no(Error('การเชื่อมต่อขาด ของเดิมยังใช้งานได้ ลองใหม่อีกครั้ง'));
+ x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch{}if(x.status===200)ok(j);else no(Error(j.error||'ส่งไฟล์ไม่สำเร็จ'))};x.send(file)})}
+function updateForm(){const say=h('p',{class:'dim',role:'status'});form('อัปเดต TinyNAS',[h('p',{},'เลือกไฟล์ .update ที่ได้จากแหล่งที่เชื่อถือเท่านั้น'),h('input',{type:'file',name:'file',accept:'.update',required:true}),say],'ส่งไฟล์',
+  async f=>{const{version:v}=await sendFile('update',f.file.files[0],t=>{say.textContent=t},'กำลังเขียนลง USB และตรวจซ้ำ อาจใช้เวลา 1-2 นาที').finally(()=>{say.textContent=''});await refresh();setTimeout(()=>switchBox(v),0)})}
+function switchBox(v){form('เปลี่ยนเป็นรุ่น '+v+'?',h('p',{},'NAS จะรีบูต ใช้เวลา 1-3 นาที ถ้ารุ่นนี้ทำงานไม่ครบ เครื่องจะกลับมารุ่น '+S.version+' เอง'),'รีบูตไปรุ่น '+v,async()=>{await api('update/switch',{});waitDialog('กำลังเปลี่ยนรุ่น',h('p',{},'หน้านี้จะกลับมาเองเมื่อเครื่องพร้อม แล้วให้เข้าสู่ระบบใหม่'));closeOnReturn=true},{keep:true})}
+function updateBox(){const u=S.update;return h('section',{},h('h2',{},'รุ่นของระบบ'),u.notice&&h('p',{},u.notice),
+ h('div',{class:'row'},h('div',{},'ใช้อยู่: ',h('b',{},S.version),u.trial&&h('div',{class:'dim'},'กำลังตรวจว่ารุ่นนี้ทำงานครบ'))),u.other&&h('div',{class:'row'},h('div',{},'สำรองไว้: ',h('b',{},u.other)),h('button',{disabled:u.trial||u.busy,onclick:()=>switchBox(u.other)},'เปลี่ยนไปรุ่นนี้')),
+ h('div',{class:'end'},h('button',{class:'go',disabled:u.trial||u.busy,onclick:updateForm},'อัปเดตจากไฟล์')))}
+// ---- ปลั๊กอิน ----
+const permText=(p,x)=>{const[k,a,b]=x.split(':'),lab=key=>(p.settings.find(s=>s.key===key)||{}).label;
+ return k==='shares'?(a==='rw'?'อ่าน แก้ และลบไฟล์ในแชร์ที่เลือก':'อ่านไฟล์ในแชร์ที่เลือก แก้ไม่ได้'):k==='share'?(b==='rw'?'เขียนไฟล์ลงแชร์ในช่อง “':'อ่านไฟล์จากแชร์ในช่อง “')+lab(a)+'”':
+  k==='network'?'ต่ออินเทอร์เน็ตและเครื่องอื่นในบ้านได้':k==='web'?'เปิดหน้าเว็บที่พอร์ต '+a+' '+{none:'ใครในวงแลนก็เปิดได้ ไม่ต้องเข้าสู่ระบบ',user:'ต้องเข้าด้วยชื่อผู้ใช้ของ NAS',admin:'เปิดได้เฉพาะผู้ดูแล'}[b]:'รับการเชื่อมต่อที่พอร์ต '+a.toUpperCase().replace('/',' ')};
+const shiftTime=(v,back)=>{if(!v)return'';const[a,b]=v.split(':').map(Number),z=n=>String(n).padStart(2,'0');let m=(a*60+b+(back?1:-1)*new Date().getTimezoneOffset()+2880)%1440;return z(Math.floor(m/60))+':'+z(m%60)}; // เก็บเป็นเวลา UTC
+const pluginURL=p=>location.protocol+'//'+location.hostname+':'+p.web.port;
+function pluginInput(p,s){const v=p.values[s.key]||'',name='s_'+s.key,help=s.help&&h('div',{class:'dim'},s.help),set=p.secrets.includes(s.key),x={autocomplete:'off',spellcheck:false,required:!!s.required&&!set};
+ if(s.type==='bool')return h('label',{class:'pick'},h('input',{type:'checkbox',name,checked:v==='true'}),h('div',{},s.label,help));
+ if(s.type==='select'||s.type==='share')return h('label',{},s.label,h('select',{name,required:!!s.required},(!s.required||!v)&&h('option',{value:''},s.type==='share'?'— ไม่เลือก —':'—'),(s.type==='share'?S.shares.map(q=>({value:q.name,label:q.name})):s.options).map(o=>h('option',{value:o.value,selected:o.value===v},o.label))),help);
+ return h('label',{},s.label,h('input',{name,type:s.type==='password'?'password':s.type==='time'?'time':s.type==='number'?'number':'text',value:s.type==='time'?shiftTime(v):v,...x,...(s.type==='password'?{autocomplete:'new-password',placeholder:set?'ตั้งไว้แล้ว เว้นว่างเพื่อใช้ค่าเดิม':''}:s.type==='number'?{min:0}:{})}),help)}
+function pluginForm(p){form(p.name,[p.description&&h('p',{},p.description),p.new_perms&&h('div',{class:'warn'},'รุ่นนี้ขอสิทธิ์เพิ่มจากเดิม ตรวจดูก่อนเปิดใช้'),
+  h('div',{class:'dim'},'ปลั๊กอินนี้จะทำได้เพียง',h('ul',{},p.perms.map(x=>h('li',{},permText(p,x))),h('li',{},'ใช้แรมไม่เกิน '+p.memory_mb+' MB'))),
+  p.shares&&h('div',{},h('b',{},'แชร์ที่ให้ใช้'),S.shares.length?S.shares.map(s=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'g_'+s.name,checked:p.granted.includes(s.name)}),s.name)):h('p',{class:'dim'},'ยังไม่มีแชร์')),
+  p.settings.map(s=>pluginInput(p,s)),
+  p.uses_vpn&&h('label',{class:'pick'},h('input',{type:'checkbox',name:'vpn',checked:p.vpn}),h('div',{},'ใช้ผ่าน VPN ได้ด้วย',h('div',{class:'dim'},'ปิดแล้วใช้ได้เฉพาะในบ้าน')))],p.enabled?'บันทึก':'เปิดใช้',
+  f=>{const settings={};for(const s of p.settings){const e=f.elements['s_'+s.key];settings[s.key]=s.type==='bool'?String(e.checked):s.type==='time'?shiftTime(e.value,true):s.type==='password'?e.value:e.value.trim()}
+   return api('plugin/save',{name:p.id,enabled:true,vpn:!!f.elements.vpn&&f.elements.vpn.checked,shares:p.shares?S.shares.map(s=>s.name).filter(n=>f.elements['g_'+n].checked):[],settings})})}
+function pluginUpload(){const say=h('p',{class:'dim',role:'status'});form('ติดตั้งหรืออัปเดตปลั๊กอิน',[h('p',{},'เลือกไฟล์ .tnp จากแหล่งที่เชื่อถือ หลังส่งไฟล์แล้วปลั๊กอินยังไม่ทำงานจนกว่าคุณจะดูสิทธิ์และกดเปิดใช้'),h('input',{type:'file',name:'file',accept:'.tnp',required:true}),say],'ส่งไฟล์',
+  async f=>{const{id}=await sendFile('plugin/upload',f.file.files[0],t=>{say.textContent=t},'กำลังติดตั้ง…').finally(()=>{say.textContent=''});await refresh();const p=S.plugins.find(p=>p.id===id);if(p&&!p.enabled)setTimeout(()=>pluginForm(p),0)})}
+async function pluginLog(p){try{const{log}=await api('plugin/log?id='+p.id);waitDialog('บันทึกของ '+p.name,h('pre',{},log||'ยังไม่มีบันทึก'))}catch(x){alert(x.message)}}
+function pluginBox(){const ready=S.pool.state==='ok',names={off:'ปิดอยู่',waiting:'ยังไม่ทำงาน',starting:'กำลังเริ่ม…',running:'ทำงานอยู่',error:'มีปัญหา'};
+ return h('section',{},h('h2',{},'ปลั๊กอิน'),!S.plugins.length&&h('p',{class:'dim'},ready?'เพิ่มความสามารถเฉพาะที่ใช้ เช่น โฮสต์เว็บ สำรองข้อมูลนอกบ้าน หรือเปิดหนังบนทีวี':'สร้างที่เก็บข้อมูลก่อน'),
+  S.plugins.map(p=>{const r=p.report,bad=p.state==='error'||p.state==='waiting';return h('div',{class:'row'},h('div',{},h('b',{},p.name),' ',h('span',{class:'dim'},p.version+' · '+names[p.state]),
+    p.new_perms&&!p.enabled&&h('div',{class:'warn'},'รุ่นใหม่ขอสิทธิ์เพิ่ม กดตั้งค่าเพื่อตรวจดูและเปิดใช้'),p.detail&&h('div',{class:bad?'warn':'dim'},p.detail),r&&h('div',{class:r.level==='ok'?'dim':'warn'},r.text),
+    p.state==='running'&&p.web&&h('div',{class:'dim'},h('a',{href:pluginURL(p),target:'_blank'},p.web.open||pluginURL(p)))),
+   h('button',{disabled:!ready,onclick:()=>pluginForm(p)},'ตั้งค่า'),p.enabled&&h('button',{onclick:()=>pluginLog(p)},'บันทึก'),
+   p.enabled?h('button',{disabled:!ready,onclick:()=>confirmBox('ปิด '+p.name+'?','การตั้งค่ายังอยู่ เปิดใหม่ได้ทุกเมื่อ','ปิด','plugin/save',{name:p.id,enabled:false,vpn:p.vpn,shares:p.granted,settings:{}})},'ปิด'):
+    h('button',{class:'bad',disabled:!ready,onclick:()=>confirmBox('ลบ '+p.name+'?','การตั้งค่าและข้อมูลของปลั๊กอินนี้จะหายถาวร รวมถึงรหัสที่เก็บไว้ในนั้น ไฟล์ในแชร์ไม่ถูกแตะ','ลบ','plugin/remove',{name:p.id})},'ลบ'))}),
+  h('div',{class:'end'},h('button',{class:'go',disabled:!ready,onclick:pluginUpload},'ติดตั้งปลั๊กอิน')))}
+function vpnForm(){form('เปิด VPN',[h('p',{},'เข้าไฟล์และหน้านี้จากนอกบ้านผ่านบัญชี Tailscale ของคุณ โดยไม่ต้องตั้งค่าเราเตอร์'),
+  h('details',{},h('summary',{class:'dim'},'ใช้เซิร์ฟเวอร์ Headscale ของตัวเอง'),h('label',{},'ที่อยู่เซิร์ฟเวอร์',h('input',{name:'srv',type:'url',placeholder:'https://',autocomplete:'off'})))],
+  'เปิด VPN',f=>api('vpn',{enabled:true,server:f.srv.value.trim()}))}
+function vpnBox(){const v=S.vpn,off=v.state==='off',days=v.expires?Math.floor((new Date(v.expires)-Date.now())/864e5):null;
+ return h('section',{},h('h2',{},'เข้าจากนอกบ้าน (VPN)'),
+  off&&h('p',{class:'dim'},'ปิดอยู่ ใช้ได้เฉพาะในวงแลน'),
+  v.state==='starting'&&h('p',{class:'dim'},'กำลังเชื่อมต่อ…'),
+  v.state==='approval'&&h('p',{},'รอเจ้าของบัญชี Tailscale อนุมัติเครื่องนี้'),
+  v.state==='login'&&(v.url?h('div',{},h('p',{},'สแกนด้วยมือถือ หรือ ',h('a',{href:v.url,target:'_blank',rel:'noreferrer'},'เปิดลิงก์เข้าสู่ระบบ')),v.qr&&h('img',{src:v.qr,alt:'QR สำหรับเข้าสู่ระบบ VPN',class:'qr'})):h('p',{class:'dim'},'กำลังขอลิงก์เข้าสู่ระบบ…')),
+  v.state==='on'&&h('div',{},h('b',{},'เชื่อมต่อแล้ว'),h('div',{class:'dim'},'\\\\'+v.ip+' · http://'+(v.name||v.ip)),
+   !S.users.some(u=>u.vpn)&&h('p',{class:'dim'},'ยังไม่มีผู้ใช้คนไหนเข้าไฟล์ผ่าน VPN ได้ เปิดให้รายคนในส่วนผู้ใช้'),
+   days!==null&&h('div',{class:days<30?'warn':'dim'},'กุญแจหมดอายุใน '+days+' วัน แล้ว NAS จะหลุดจาก VPN ปิดวันหมดอายุได้ที่หน้า Machines ของ Tailscale (Disable key expiry)')),
+  v.detail&&h('div',{class:v.state==='error'?'warn':'dim'},v.detail),
+  h('div',{class:'end'},off?h('button',{class:'go',onclick:vpnForm},'เปิด VPN'):[
+   h('button',{class:'bad',onclick:()=>confirmBox('ออกจากบัญชี VPN?','เครื่องนี้จะถูกถอดออก เปิดอีกครั้งต้องเข้าสู่ระบบใหม่ ถ้าคุณกำลังเข้าผ่าน VPN จะหลุดทันที','ออกจากบัญชี','vpn/logout',{})},'ออกจากบัญชี'),
+   h('button',{onclick:()=>confirmBox('ปิด VPN?','จะเข้าได้เฉพาะในวงแลน ถ้าคุณกำลังเข้าผ่าน VPN จะหลุดทันที','ปิด VPN','vpn',{enabled:false})},'ปิด VPN')]))}
+function appBox(){const s=S.app.https,ds=S.app.devices,name=s.name||'tinynas.….ts.net';
+ return h('section',{},h('h2',{},'แอปบนมือถือ'),
+  s.state==='off'&&h('p',{class:'dim'},S.vpn.state==='off'?'ติดตั้ง TinyNAS เป็นแอปในโทรศัพท์และรับแจ้งเตือนในแอปได้ ต้องเปิด VPN ก่อน':'ติดตั้ง TinyNAS เป็นแอปในโทรศัพท์และรับแจ้งเตือนในแอปได้'),
+  s.state==='vpn'&&h('p',{class:'dim'},'รอ VPN เชื่อมต่อ'),
+  s.state==='enable'&&h('div',{},h('p',{},h('b',{},'เหลืออีกขั้นเดียว'),' บัญชี Tailscale ยังไม่ได้เปิดใบรับรอง'),h('ol',{},h('li',{},'เปิด ',h('a',{href:'https://login.tailscale.com/admin/dns',target:'_blank',rel:'noreferrer'},'หน้า DNS ของ Tailscale')),h('li',{},'เลื่อนลงไปที่ HTTPS Certificates แล้วกด Enable HTTPS'),h('li',{},'กลับมารอที่หน้านี้ ระบบทำต่อเอง'))),
+  s.state==='issuing'&&h('p',{class:'dim'},'กำลังขอใบรับรองให้ '+name+' ใช้เวลาประมาณ 1-2 นาที'),
+  s.state==='error'&&h('div',{class:'warn'},s.detail),
+  s.state==='on'&&h('div',{},h('ol',{},h('li',{},'โทรศัพท์ต้องมีแอป Tailscale เข้าบัญชีเดียวกัน และเปิดอยู่'),h('li',{},'สแกน QR หรือเปิด ',h('a',{href:s.url},s.url)),h('li',{},'เข้าสู่ระบบด้วยชื่อผู้ใช้ กด “ติดตั้ง” แล้วกดกระดิ่งเพื่อเปิดแจ้งเตือน')),h('img',{src:s.qr,alt:'QR ของที่อยู่แอป',class:'qr'}),
+   !S.users.some(u=>u.vpn)&&h('div',{class:'warn'},'ยังไม่มีผู้ใช้คนไหนเข้าผ่าน VPN ได้ กด “เปิด VPN” ให้ผู้ใช้ในส่วนผู้ใช้ก่อน')),
+  ds.map(d=>h('div',{class:'row'},h('div',{},h('b',{},d.user),' '+d.label,h('div',{class:'dim'},'รับแจ้งเตือนตั้งแต่ '+when(d.since)),d.error&&h('div',{class:'warn'},d.error)),h('button',{class:'bad',onclick:()=>confirmBox('เลิกส่งแจ้งเตือนไปเครื่องนี้?',d.user+' · '+d.label+' จะไม่ได้รับแจ้งเตือน จนกว่าจะเปิดใหม่ในแอป','เลิกส่ง','app/remove',{name:d.id})},'เลิกส่ง'))),
+  h('div',{class:'end'},s.state==='off'?h('button',{class:'go',disabled:S.vpn.state==='off',onclick:()=>confirmBox('เปิดแอปบนมือถือ?','ระบบจะขอใบรับรองจาก Let\'s Encrypt ในชื่อ '+name+' ชื่อนี้จะอยู่ในบันทึกสาธารณะของใบรับรองถาวร แต่เปิด NAS ได้เฉพาะเครื่องในบัญชี Tailscale ของคุณเหมือนเดิม','เปิดใช้','vpn/https',{enabled:true})},'เปิดใช้'):
+   h('button',{onclick:()=>confirmBox('ปิดแอปบนมือถือ?','แอปที่ติดตั้งไว้จะเปิดไม่ได้ แต่ยังรับแจ้งเตือนอยู่ ไฟล์และผู้ใช้ไม่เปลี่ยน','ปิด','vpn/https',{enabled:false})},'ปิด')))}
+const states={none:'ยังไม่มีที่เก็บข้อมูล',opening:'กำลังเปิดดิสก์…',ok:'ปกติ',degraded:'ดิสก์ขาด',rebuilding:'กำลังคัดลอกไปดิสก์ใหม่',missing:'ไม่พบดิสก์',error:'ผิดพลาด'};
+function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,ip=S.ips[0]||location.hostname,found=Object.entries(S.found);
+ app.replaceChildren(
+ h('header',{},h('h1',{},'TinyNAS'),h('a',{href:'/'},'เปิดไฟล์'),h('span',{},'แรม '+size(S.mem_used)+' / '+size(S.mem_total)),h('span',{},'เปิดมา '+Math.floor(S.uptime/3600)+' ชม. '+Math.floor(S.uptime%3600/60)+' นาที')),
+ h('section',{},h('h2',{},'พื้นที่เก็บข้อมูล'),
+  mounted?[h('div',{},size(p.total-p.free)+' จาก '+size(p.total)+' · '+(p.mirror?'สำเนาคู่':'ดิสก์เดียว ไม่มีสำเนา')),h('div',{class:'bar'},h('i',{style:'width:'+Math.max(1,100*(1-p.free/p.total))+'%'}))]:h('p',{class:'dim'},states[p.state]),
+  p.state==='rebuilding'&&h('p',{},states.rebuilding+' '+(p.progress||'')),
+  p.detail&&h('div',{class:'warn'},p.detail),
+  p.errors>0&&h('div',{class:'warn'},'พบข้อผิดพลาดจากดิสก์ '+p.errors+' ครั้ง ควรสำรองข้อมูลและเตรียมเปลี่ยนดิสก์ ',h('button',{onclick:()=>confirmBox('ล้างตัวนับ?','ใช้หลังจากแก้สาเหตุแล้ว เช่น เปลี่ยนสาย','ล้างตัวนับ','pool/clearerrors',{})},'ล้างตัวนับ')),
+  p.total>0&&p.free*10<p.total&&h('div',{class:'warn'},'พื้นที่ใกล้เต็ม ถ้าลบไฟล์แล้วพื้นที่ยังไม่คืน ให้ลบจุดกู้คืน'),
+  S.disks.map(d=>h('div',{class:'row'},h('div',{},diskName(d),healthText(d)),h('span',{class:'dim'},d.use==='pool'?'ใช้เก็บข้อมูล':d.holds||'ว่าง'))),scrubLine(),
+  h('div',{class:'end'},
+   p.state==='degraded'&&free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('เปลี่ยนดิสก์ที่หายไป',free,1,'ล้างแล้วคัดลอก','pool/replace','ข้อมูลจากลูกที่เหลือจะถูกคัดลอกมาลูกใหม่ ซึ่งต้องใหญ่ไม่น้อยกว่าลูกเดิม')},'เปลี่ยนดิสก์'),
+   !mounted&&p.state!=='opening'&&[found.map(([id,l])=>h('button',{onclick:()=>form('ใช้ข้อมูลเดิม',h('p',{},'เปิด '+l+' ที่พบในดิสก์โดยไม่ลบข้อมูล จากนั้นเพิ่มแชร์ด้วยชื่อโฟลเดอร์เดิมเพื่อเห็นไฟล์'),'เปิดใช้',()=>api('pool/import',{uuid:id}))},'ใช้ '+l+' เดิม')),
+    free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('สร้างที่เก็บข้อมูล',free,2,'ล้างดิสก์แล้วสร้าง','pool','1 ลูก = ได้พื้นที่เต็มแต่ดิสก์พังข้อมูลหาย · 2 ลูก = เก็บสำเนาคู่ พังได้หนึ่งลูก')},'สร้างที่เก็บข้อมูล')])),
+ h('section',{},h('h2',{},'แชร์'),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+(s.users.length?s.users.join(', '):'ผู้ใช้ทุกคน'))),
+   h('button',{onclick:()=>shareForm(s)},'สิทธิ์'),h('button',{class:'bad',onclick:()=>confirmBox('เลิกแชร์ '+s.name+'?','ไฟล์ยังอยู่ในดิสก์ เพิ่มแชร์ชื่อเดิมเพื่อเปิดอีกครั้ง คนที่กำลังเชื่อมต่อจะหลุดชั่วครู่','เลิกแชร์','share/delete',{name:s.name})},'เลิกแชร์'))),
+  !S.shares.length&&h('p',{class:'dim'},!mounted?'สร้างที่เก็บข้อมูลก่อน':S.users.length?'ยังไม่มีแชร์':'เพิ่มผู้ใช้ก่อน แล้วค่อยเพิ่มแชร์'),
+  h('div',{class:'end'},h('button',{class:'go',disabled:!mounted||p.state==='degraded',onclick:()=>shareForm()},'เพิ่มแชร์'))),
+ snapBox(), vpnBox(), appBox(), pluginBox(), notifyBox(),
+ h('section',{},h('h2',{},'ผู้ใช้'),S.users.map(({name:u,vpn})=>h('div',{class:'row'},h('div',{},h('b',{},u),h('div',{class:'dim'},vpn?'ในบ้านและผ่าน VPN':'เฉพาะในบ้าน')),h('button',{onclick:()=>confirmBox((vpn?'ปิด':'เปิด')+' VPN ให้ '+u+'?',vpn?u+' จะเข้าไฟล์ได้เฉพาะในบ้าน คนที่กำลังเชื่อมต่อจะหลุดชั่วครู่':u+' จะเข้าไฟล์จากนอกบ้านผ่าน VPN ได้ ด้วยรหัสผ่านเดิม',vpn?'ปิด VPN':'เปิด VPN','user/vpn',{name:u,enabled:!vpn})},vpn?'ปิด VPN':'เปิด VPN'),h('button',{onclick:()=>userForm(u)},'เปลี่ยนรหัส'),h('button',{class:'bad',onclick:()=>confirmBox('ลบผู้ใช้ '+u+'?','ไฟล์ในแชร์ไม่ถูกลบ','ลบผู้ใช้','user/delete',{name:u})},'ลบ'))),
+  h('div',{class:'end'},h('button',{class:'go',onclick:()=>userForm()},'เพิ่มผู้ใช้'))),
+ netBox(), updateBox(),
+ h('section',{},h('h2',{},'เครื่อง'),h('div',{class:'end',style:'justify-content:flex-start;flex-wrap:wrap;margin:0'},
+   h('button',{onclick:()=>{location.href='/admin/terminal'}},'Terminal'),
+  h('button',{onclick:()=>confirmBox('ปิดเครื่อง?','การเชื่อมต่อทั้งหมดจะหลุด','ปิดเครื่อง','power',{action:'off'})},'ปิดเครื่อง'),
+  h('button',{onclick:()=>confirmBox('รีบูต?','การเชื่อมต่อทั้งหมดจะหลุดชั่วครู่','รีบูต','power',{action:'reboot'})},'รีบูต'),
+  h('button',{onclick:()=>form('เปลี่ยนรหัสผู้ดูแล',[field('รหัสผ่านเดิม','old','password',{autocomplete:'current-password'}),newPw('รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)')],'เปลี่ยน',f=>api('admin',{old:f.old.value,password:samePw(f)}))},'เปลี่ยนรหัสผู้ดูแล'),
+  h('button',{onclick:()=>api('logout',{}).then(start)},'ออกจากระบบ')),h('p',{class:'dim'},'TinyNAS '+S.version+' · '+S.ips.join(', '))))}
+start();
+</script></body></html>

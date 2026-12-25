@@ -1,0 +1,252 @@
+package main
+
+import (
+	"compress/gzip"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// โหมดตัวติดตั้ง: ISO โหลดเคอร์เนลและอิมเมจเต็มเข้าแรม จึงไม่ต้องอ่านสื่อติดตั้งอีก
+// และเขียนทับ USB ที่ใช้บูตอยู่ได้ โหมดนี้ไม่เปิดพูล ไม่เปิด SMB และไม่มี API อื่นของ NAS
+
+const installImage = "/install/tinynas.img.gz"
+
+//go:embed web/install.html
+var installHTML []byte
+
+type Installer struct {
+	mu     sync.Mutex
+	State  string `json:"state"` // "", writing, checking, done, error
+	Pct    int    `json:"pct"`
+	Target string `json:"target,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+type imageInfo struct {
+	Size int64  `json:"size"`
+	SHA  string `json:"sha256"`
+}
+
+func (in *Installer) set(state string, pct int) {
+	in.mu.Lock()
+	in.State, in.Pct = state, pct
+	in.mu.Unlock()
+}
+
+type installDisk struct {
+	Disk
+	Blocked string `json:"blocked,omitempty"`
+}
+
+// installDisks เรียงลูกเล็กก่อน เพราะไดรฟ์ระบบใช้เก็บข้อมูลไม่ได้อีก
+func installDisks(ds []Disk, need uint64) []installDisk {
+	out := []installDisk{}
+	for _, d := range ds {
+		x := installDisk{Disk: d}
+		if d.super != nil && d.super.Label == poolLabel {
+			x.Blocked = "ดิสก์ข้อมูลของ TinyNAS ตัวติดตั้งจะไม่แตะ"
+		} else if d.Size < need {
+			x.Blocked = fmt.Sprintf("เล็กเกินไป ต้องมีอย่างน้อย %d MB", need/1e6+1)
+		}
+		out = append(out, x)
+	}
+	slices.SortStableFunc(out, func(a, b installDisk) int {
+		if (a.Blocked == "") != (b.Blocked == "") {
+			if a.Blocked == "" {
+				return -1
+			}
+			return 1
+		}
+		if a.Size < b.Size {
+			return -1
+		} else if a.Size > b.Size {
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+func pickInstallTarget(ds []Disk, need uint64, want []Disk, confirm string) (string, error) {
+	names, err := checkTargets(ds, want, confirm)
+	if err != nil {
+		return "", err
+	}
+	if len(names) != 1 {
+		return "", errors.New("เลือกไดรฟ์เดียว")
+	}
+	for _, d := range installDisks(ds, need) {
+		if d.Name == names[0] && d.Blocked != "" {
+			return "", errors.New(d.Name + ": " + d.Blocked)
+		}
+	}
+	return names[0], nil
+}
+
+// writeImage เขียนเซกเตอร์แรกเป็นลำดับสุดท้าย ไดรฟ์ที่เขียนไม่จบจึงไม่ถูกมองว่าบูตได้
+func writeImage(src io.Reader, dst *os.File, im imageInfo, progress func(state string, pct int)) error {
+	if _, err := dst.WriteAt(make([]byte, 512), 0); err != nil {
+		return err
+	}
+	z, err := gzip.NewReader(src)
+	if err != nil {
+		return err
+	}
+	const chunk = 1 << 20
+	buf, first := make([]byte, chunk), make([]byte, 512)
+	sum := sha256.New()
+	for off := int64(0); ; {
+		n, err := io.ReadFull(z, buf)
+		if n > 0 {
+			if off+int64(n) > im.Size {
+				return errors.New("อิมเมจในตัวติดตั้งเสีย")
+			}
+			sum.Write(buf[:n])
+			b, at := buf[:n], off
+			if off == 0 {
+				copy(first, b)
+				b, at = b[512:], 512
+			}
+			if _, err := dst.WriteAt(b, at); err != nil {
+				return err
+			}
+			off += int64(n)
+			progress("writing", int(100*off/im.Size))
+		}
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			if off != im.Size {
+				return errors.New("อิมเมจในตัวติดตั้งเสีย")
+			}
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != im.SHA {
+		return errors.New("อิมเมจในตัวติดตั้งเสีย ดาวน์โหลด ISO ใหม่")
+	}
+	if err := dst.Sync(); err != nil {
+		return err
+	}
+	// อ่านกลับจากไดรฟ์จริง ไม่ใช่จากแคช แล้วจึงเขียนเซกเตอร์แรก
+	syscall.Syscall6(syscall.SYS_FADVISE64, dst.Fd(), 0, 0, 4, 0, 0)
+	sum.Reset()
+	sum.Write(first)
+	r := io.NewSectionReader(dst, 512, im.Size-512)
+	for done := int64(512); done < im.Size; {
+		n, err := r.Read(buf)
+		if n == 0 && err != nil {
+			return err
+		}
+		sum.Write(buf[:n])
+		done += int64(n)
+		progress("checking", int(100*done/im.Size))
+	}
+	if hex.EncodeToString(sum.Sum(nil)) != im.SHA {
+		return errors.New("อ่านกลับไม่ตรงกับที่เขียน ไดรฟ์นี้อาจเสื่อม ลองลูกอื่น")
+	}
+	if _, err := dst.WriteAt(first, 0); err != nil {
+		return err
+	}
+	return dst.Sync()
+}
+
+func (in *Installer) run(name string, im imageInfo) {
+	err := func() error {
+		src, err := os.Open(installImage)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		dst, err := os.OpenFile("/dev/"+name, os.O_RDWR|syscall.O_EXCL, 0)
+		if err != nil {
+			return err
+		}
+		defer dst.Close()
+		return writeImage(src, dst, im, in.set)
+	}()
+	in.mu.Lock()
+	in.State = "done"
+	if err != nil {
+		in.State, in.Error = "error", err.Error()
+	}
+	in.mu.Unlock()
+	logf("install on %s finished (ok=%v)", name, err == nil)
+}
+
+func (a *App) installHandler() http.Handler {
+	var in Installer
+	var im imageInfo
+	b, err := os.ReadFile("/install/info.json")
+	if err != nil || json.Unmarshal(b, &im) != nil || im.Size < 1<<20 {
+		in.State, in.Error = "error", "ตัวติดตั้งไม่สมบูรณ์ ดาวน์โหลด ISO ใหม่"
+	}
+	m := http.NewServeMux()
+	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { servePage(w, installHTML, "; img-src data:") })
+	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
+		in.mu.Lock()
+		s := map[string]any{"fatal": "", "installer": version, "state": in.State, "pct": in.Pct, "target": in.Target, "error": in.Error}
+		busy := in.State == "writing" || in.State == "checking"
+		in.mu.Unlock()
+		if !busy {
+			s["disks"] = installDisks(listDisks("", ""), uint64(im.Size))
+		}
+		reply(w, s, nil)
+	})
+	post := func(path string, h func(q req) error) {
+		m.HandleFunc("POST /api/"+path, func(w http.ResponseWriter, r *http.Request) {
+			if q, ok := a.readBody(w, r, true); ok {
+				reply(w, map[string]bool{"ok": true}, h(q))
+			}
+		})
+	}
+	post("install", func(q req) error {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		if in.State == "writing" || in.State == "checking" {
+			return errors.New("กำลังติดตั้งอยู่แล้ว")
+		}
+		if im.Size == 0 {
+			return errors.New(in.Error)
+		}
+		name, err := pickInstallTarget(listDisks("", ""), uint64(im.Size), q.Disks, q.Confirm)
+		if err != nil {
+			return err
+		}
+		in.State, in.Pct, in.Target, in.Error = "writing", 0, name, ""
+		go in.run(name, im)
+		return nil
+	})
+	post("power", func(q req) error {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		if in.State == "writing" || in.State == "checking" {
+			return errors.New("กำลังติดตั้ง รอให้เสร็จก่อน")
+		}
+		how := syscall.LINUX_REBOOT_CMD_POWER_OFF
+		if q.Action == "reboot" {
+			how = syscall.LINUX_REBOOT_CMD_RESTART
+		}
+		in.State = "writing" // ไม่รับคำสั่งติดตั้งระหว่างกำลังปิดเครื่อง
+		time.AfterFunc(500*time.Millisecond, func() { a.shutdown(how) })
+		return nil
+	})
+	return a.guard(m)
+}
+
+func isInstaller(cmdline string) bool {
+	return slices.Contains(strings.Fields(cmdline), "tinynas.install")
+}

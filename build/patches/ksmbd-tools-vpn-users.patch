@@ -1,0 +1,53 @@
+TinyNAS: ผู้ที่ต่อมาจากช่วง IP ของ VPN (100.64.0.0/10) เข้าแชร์ได้เฉพาะผู้ใช้ที่มีชื่อใน
+/etc/ksmbd/vpn.users อ่านไฟล์ไม่ได้ = ไม่ให้เข้า
+--- a/tools/management/tree_conn.c
++++ b/tools/management/tree_conn.c
+@@ -16,6 +16,34 @@
+ #include "management/user.h"
+ #include "tools.h"
+ 
++#include <arpa/inet.h>
++#include <stdio.h>
++#include <strings.h>
++
++/* TinyNAS: peers inside the VPN range must be listed in vpn.users */
++static int tinynas_vpn_denied(const char *peer, const char *account)
++{
++	struct in_addr a;
++	char line[128];
++	int denied = 1;
++	FILE *f;
++
++	if (inet_pton(AF_INET, peer, &a) != 1)
++		return 1;
++	if ((ntohl(a.s_addr) & 0xffc00000) != 0x64400000)
++		return 0;
++	f = fopen("/etc/ksmbd/vpn.users", "re");
++	if (!f)
++		return 1;
++	while (denied && fgets(line, sizeof(line), f)) {
++		line[strcspn(line, "\n")] = 0;
++		if (line[0] && !strcasecmp(line, account))
++			denied = 0;
++	}
++	fclose(f);
++	return denied;
++}
++
+ static struct ksmbd_tree_conn *new_ksmbd_tree_conn(void)
+ {
+ 	struct ksmbd_tree_conn *conn;
+@@ -62,6 +90,13 @@
+ 		}
+ 	}
+ 
++	if (tinynas_vpn_denied((const char *)req->peer_addr,
++			       (const char *)req->account)) {
++		resp->status = KSMBD_TREE_CONN_STATUS_HOST_DENIED;
++		pr_info("treecon: VPN access denied: %s\n", req->account);
++		goto out_error;
++	}
++
+ 	share = shm_lookup_share(req->share);
+ 	if (!share) {
+ 		resp->status = KSMBD_TREE_CONN_STATUS_NO_SHARE;

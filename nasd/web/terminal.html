@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Terminal · TinyNAS</title><link rel="icon" href="data:,">
+<style>
+:root{--bg:#141816;--card:#1d2320;--ink:#e6ebe7;--dim:#9aa69f;--line:#323b36;--go:#58b48a;--bad:#ff8d80;--badbg:#3a201d;color-scheme:dark}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,"Noto Sans Thai",Thonburi,sans-serif;overflow:hidden}
+#page{height:100dvh;display:flex;flex-direction:column}
+header{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line)}header a{color:var(--go);text-decoration:none;white-space:nowrap}
+#state{flex:1;color:var(--dim);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button{font:inherit;padding:6px 12px;border-radius:7px;border:1px solid var(--line);background:none;color:inherit;cursor:pointer;white-space:nowrap}
+button.go{background:var(--go);border-color:var(--go);color:#141816;font-weight:600}button.bad{color:var(--bad)}button:disabled{opacity:.5}
+button[aria-pressed=true]{background:var(--go);border-color:var(--go);color:#141816}:focus-visible{outline:2px solid var(--go);outline-offset:1px}
+#term{flex:1;min-height:0;padding:6px 0 0 8px}#term .xterm{height:100%}#term .xterm-viewport{background:none}
+#keys{display:none;gap:6px;padding:6px 8px;border-top:1px solid var(--line);overflow-x:auto}#keys button{min-width:42px;padding:7px 10px;flex:none}
+@media(pointer:coarse){#keys{display:flex}}
+.card{margin:auto;width:min(460px,calc(100vw - 32px));background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px}
+h1{font-size:20px;margin:0 0 8px}p,ul{margin:8px 0}ul{padding-left:20px;color:var(--dim);font-size:14px}code{background:var(--bg);padding:1px 5px;border-radius:4px}
+label{display:block;margin:12px 0}input,textarea{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}
+textarea{font-family:ui-monospace,Menlo,Consolas,monospace;min-height:110px;resize:vertical}
+.warn{background:var(--badbg);color:var(--bad);border-radius:7px;padding:10px 12px;margin:8px 0}.end{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:inherit;width:min(460px,calc(100vw - 32px));padding:18px}dialog::backdrop{background:#0009}[hidden]{display:none!important}
+</style></head><body><div id="page">
+<header><a href="/admin">‹ ผู้ดูแล</a><span id="state" role="status"></span><button id="paste" hidden>พิมพ์หรือวาง</button><button id="quit" class="bad" hidden>ปิด terminal</button></header>
+<form id="login" class="card"><h1>Terminal</h1><div id="note" role="alert" hidden></div>
+<p>คำสั่งในนี้มีสิทธิ์ครบทุกอย่างในเครื่อง ไม่มีการถามยืนยัน พิมพ์ผิดอาจลบข้อมูลทั้งหมดได้</p>
+<ul><li>ไฟล์ของแต่ละแชร์อยู่ที่ <code>/data/ชื่อแชร์</code></li><li>พิมพ์ <code>busybox</code> เพื่อดูคำสั่งทั้งหมด</li><li>ปิดหน้านี้ระหว่างที่คำสั่งทำงานอยู่ได้ เปิดใหม่จะกลับมาที่เดิม</li></ul>
+<label>รหัสผ่านผู้ดูแล<input id="pw" type="password" autocomplete="current-password" required autofocus></label>
+<div class="end"><button class="go" id="open">เปิด terminal</button></div></form>
+<div id="term" hidden></div><div id="keys" hidden></div></div>
+<dialog id="dlg"><form method="dialog"><label>พิมพ์หรือวางคำสั่งที่นี่ แล้วกดส่ง<textarea id="text" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></label>
+<div class="end"><button value="no" formnovalidate>ยกเลิก</button><button value="text">ใส่โดยไม่รัน</button><button value="run" class="go">ส่งและรัน</button></div></form></dialog>
+<script type="module">
+import {Terminal,FitAddon,css} from '/admin/xterm.js';
+const $=s=>document.querySelector(s),state=$('#state'),enc=new TextEncoder();
+document.head.append(Object.assign(document.createElement('style'),{textContent:css}));
+let term,fit,ws,ticket='',live=false,replay=false,ctrl=false,tries=0,timer;
+
+async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch{throw Error('ติดต่อ NAS ไม่ได้')}
+ const j=await r.json().catch(()=>({error:'คำตอบผิดปกติ'}));if(r.status===401)location.href='/admin';if(!r.ok)throw Error(j.error);return j}
+
+function showLogin(text){clearTimeout(timer);ticket='';live=false;$('#dlg').close();for(const s of['#term','#keys','#paste','#quit'])$(s).hidden=true;
+ $('#login').hidden=false;state.textContent='';$('#note').hidden=!text;$('#note').className='warn';$('#note').textContent=text||'';$('#pw').value='';$('#pw').focus()}
+
+$('#login').onsubmit=async e=>{e.preventDefault();$('#open').disabled=true;
+ try{ticket=(await api('terminal',{password:$('#pw').value})).ticket;$('#pw').value='';$('#login').hidden=true;for(const s of['#term','#keys','#paste','#quit'])$(s).hidden=false;tries=0;setup();connect()}
+ catch(x){$('#note').hidden=false;$('#note').className='warn';$('#note').textContent=x.message}$('#open').disabled=false};
+
+const send=s=>{if(live)for(let b=enc.encode(s),i=0;i<b.length;i+=32768)ws.send(b.subarray(i,i+32768))};
+const tell=o=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))};
+function setCtrl(on){ctrl=on;$('#ctrl')?.setAttribute('aria-pressed',on)}
+function type(s){if(ctrl&&s.length===1&&/[a-z@[\]\\^_ ]/i.test(s)){s=String.fromCharCode(s.toUpperCase().charCodeAt(0)&31);setCtrl(false)}send(s)}
+
+function setup(){if(term)return;
+ term=new Terminal({cursorBlink:true,scrollback:5000,lineHeight:1.35, // วรรณยุกต์ไทยที่ซ้อนสองชั้นต้องไม่ถูกตัด
+  fontSize:matchMedia('(pointer:coarse)').matches?13:14,macOptionIsMeta:true,
+  fontFamily:'ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Noto Sans Thai",monospace',
+  theme:{background:'#141816',foreground:'#e6ebe7',cursor:'#58b48a',selectionBackground:'#3f5a4d'}});
+ fit=new FitAddon();term.loadAddon(fit);term.open($('#term'));
+ // ข้อความเก่าที่ส่งมาใหม่อาจมีคำถามถึง terminal ห้ามตอบซ้ำ เพราะคำตอบจะกลายเป็นตัวอักษรที่พิมพ์เข้า shell
+ term.onData(s=>{if(!replay)type(s)});
+ term.onResize(({cols,rows})=>tell({cols,rows}));
+ // Ctrl+C คัดลอกเมื่อเลือกข้อความไว้ ไม่เช่นนั้นคือหยุดคำสั่ง ส่วน Ctrl+V ให้เบราว์เซอร์วาง
+ term.attachCustomKeyEventHandler(e=>{if(e.type!=='keydown'||!e.ctrlKey||e.altKey||e.metaKey)return true;const k=e.key.toLowerCase();
+  if(k==='v')return false;if(k==='c'&&term.hasSelection()){setTimeout(()=>term.clearSelection(),50);return false}return true});
+ new ResizeObserver(()=>{if(!$('#term').hidden)fit.fit()}).observe($('#term'))}
+
+function connect(){clearTimeout(timer);fit.fit();state.textContent='กำลังต่อ…';
+ const c=ws=new WebSocket(location.origin.replace(/^http/,'ws')+'/api/terminal');c.binaryType='arraybuffer';let first=true;
+ c.onopen=()=>c.send(JSON.stringify({ticket,cols:term.cols,rows:term.rows}));
+ c.onmessage=e=>{const b=new Uint8Array(e.data),start=first;if(first){first=false;replay=live=true;tries=0;state.textContent='';term.focus()}
+  term.write(b,()=>{if(start)replay=false;if(c===ws)tell({shown:b.length})})};
+ c.onclose=async e=>{if(c!==ws)return;live=replay=false;
+  if(e.reason==='ended')return showLogin('Terminal ปิดแล้ว');
+  if(e.reason==='idle')return showLogin('Terminal ปิดเอง เพราะไม่มีคำสั่งทำงานและไม่ได้พิมพ์นาน 15 นาที');
+  if(e.reason==='moved')return showLogin('เปิด terminal นี้จากอีกหน้าต่างแล้ว ใส่รหัสผ่านเพื่อย้ายกลับมาที่นี่');
+  if(e.reason==='login'){location.href='/admin';return}
+  state.textContent='การเชื่อมต่อหลุด กำลังต่อใหม่…';
+  try{if(tries&&!(await api('state')).auth){location.href='/admin';return}}catch{}
+  if(c===ws&&ticket)timer=setTimeout(connect,Math.min(5000,500*2**tries++))}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ticket&&!live&&ws.readyState===3){tries=0;connect()}});
+
+$('#quit').onclick=async()=>{if(!confirm('ปิด terminal? คำสั่งที่กำลังทำงานจะถูกหยุด'))return;try{await api('terminal/close',{})}catch(x){state.textContent=x.message}};
+$('#paste').onclick=()=>{$('#text').value='';$('#dlg').returnValue='';$('#dlg').showModal()};
+$('#dlg').onclose=()=>{const s=$('#text').value.replace(/\s+$/,''),how=$('#dlg').returnValue;$('#text').value='';if(s&&(how==='run'||how==='text')){term.paste(s);if(how==='run')send('\r')}if(live)term.focus()};
+for(const[label,name,s]of[['Esc','Escape','\x1b'],['Tab','Tab','\t'],['Ctrl','Ctrl'],['Ctrl+C','หยุดคำสั่ง','\x03'],['↑','ขึ้น','A'],['↓','ลง','B'],['←','ซ้าย','D'],['→','ขวา','C'],['/','ทับ','/'],['-','ขีด','-'],['|','ไปป์','|'],['~','ตัวหนอน','~']]){
+ const b=document.createElement('button');b.textContent=label;b.ariaLabel=name;if(!s){b.id='ctrl';b.setAttribute('aria-pressed','false')}
+ b.onpointerdown=e=>e.preventDefault(); // ไม่ให้แป้นพิมพ์มือถือหุบ
+ b.onclick=()=>{if(!s)setCtrl(!ctrl);else send(/^[A-D]$/.test(s)?(term.modes.applicationCursorKeysMode?'\x1bO':'\x1b[')+s:s);term.focus()};$('#keys').append(b)}
+// iPhone ไม่ย่อหน้าเมื่อแป้นพิมพ์ขึ้น
+visualViewport?.addEventListener('resize',()=>{if(visualViewport.scale===1)$('#page').style.height=visualViewport.height+'px'});
+</script></body></html>

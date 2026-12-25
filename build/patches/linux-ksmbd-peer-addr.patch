@@ -1,0 +1,12 @@
+TinyNAS: Linux 6.18.71 ส่ง conn->peer_addr ให้ ksmbd.mountd ตอนขอเข้าแชร์ แต่ไม่เคยเติมค่า
+จึงตัดสินสิทธิ์ตาม IP ไม่ได้ ถ้าเติมไม่สำเร็จ ช่องจะว่างและ mountd จะไม่ให้เข้า
+--- a/fs/smb/server/transport_tcp.c
++++ b/fs/smb/server/transport_tcp.c
+@@ -85,6 +85,7 @@
+ 	conn->inet_addr = inet_sk(client_sk->sk)->inet_daddr;
+ 	conn->inet_hash = ipv4_addr_hash(inet_sk(client_sk->sk)->inet_daddr);
+ #endif
++	kernel_getpeername(client_sk, KSMBD_TCP_PEER_SOCKADDR(conn));
+ 	down_write(&conn_list_lock);
+ 	hash_add(conn_list, &conn->hlist, conn->inet_hash);
+ 	up_write(&conn_list_lock);

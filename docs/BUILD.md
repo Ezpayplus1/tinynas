@@ -1,0 +1,92 @@
+# บิลด์และทดสอบ
+
+## บิลด์
+
+ใช้ Ubuntu 24.04, Go 1.27.4 ขึ้นไป และที่ว่างประมาณ 10 GB ไม่ต้องใช้ root ยกเว้นตอนติดตั้งแพ็กเกจ
+
+```bash
+sudo apt-get install -y $(cat build/packages.txt)
+```
+```bash
+bash build/build.sh all
+```
+
+ไฟล์พร้อมแจกอยู่ใน `dist/v<รุ่น>/` ตั้งเลขรุ่นด้วยตัวแปร `VERSION` ค่าเริ่มต้นและรุ่นของซอร์สที่ดาวน์โหลดอยู่ต้นไฟล์ `build/build.sh`
+
+ทำทีละส่วนได้ เช่น หลังแก้เฉพาะ `nasd`:
+
+```bash
+bash build/build.sh nasd && bash build/build.sh image
+```
+
+| คำสั่ง | ได้อะไร |
+|---|---|
+| `tools`, `tailscale`, `nasd` | โปรแกรมแต่ละตัวในอิมเมจ |
+| `image` | `.img` และ `.update` (บิลด์เคอร์เนลด้วย) |
+| `iso` | ตัวติดตั้งแบบ ISO (ทดลอง) |
+| `plugins` | ไฟล์ `.tnp` ทุกตัว |
+| `notices`, `sources` | ข้อความใบอนุญาต และซอร์สของส่วนที่เป็น GPL |
+| `dist` | รวมไฟล์ที่แจก |
+
+## ออกรุ่นใหม่บน GitHub
+
+1. แท็บ Actions → Build release → Run workflow → ใส่เลขรุ่น
+2. เมื่อเสร็จจะมี Release แบบร่าง ลองไฟล์กับเครื่องทดสอบก่อน แล้วกด Publish
+3. เมื่อเผยแพร่แล้ว workflow "Attach GPL sources" จะแนบซอร์สของส่วนที่เป็น GPL ให้เอง
+
+ถ้าบิลด์เองแล้วแนบไฟล์ใน Release ด้วยมือ ให้แนบทุกไฟล์ใน `dist/v<รุ่น>/` รวมทั้ง `ubuntu-sources.txt` ซึ่ง workflow ใช้หาซอร์สให้ตรงรุ่น
+ควรเผยแพร่ภายในไม่กี่วันหลังบิลด์ เพราะคลังของ Ubuntu เก็บเฉพาะรุ่นล่าสุด ถ้า workflow แจ้งว่าไม่มีรุ่นนั้นแล้ว ให้บิลด์ใหม่
+
+## ทดสอบ
+
+```bash
+(cd nasd && go test ./...) && (cd plugins && go test ./...)
+```
+
+ชุดทดสอบทั้งระบบบูตอิมเมจจริงใน QEMU ไม่ใส่ชื่อชุดคือรันทั้งหมด
+
+```bash
+sudo apt-get install -y qemu-system-x86 ovmf smbclient
+```
+```bash
+python3 test/e2e.py access update plug
+```
+
+บางชุดต้องมีของเพิ่ม:
+
+| ชุด | ต้องมี |
+|---|---|
+| `update`, `updatebad` | `bash build/build.sh testupdates` ก่อน |
+| `isocd`, `isousb` และแบบ `efi` | `bash build/build.sh iso` ก่อน |
+| `vpn`, `app` | root, `.cache/hs/headscale`, `.cache/tsbin/{tailscale,tailscaled,derper}` ที่บิลด์จากซอร์ส Tailscale |
+| `app` | `.cache/hs/pebble` จาก `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
+| `plug` | `litmus` (ไม่มีก็ข้ามส่วนนั้น) |
+| `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
+| `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
+| `termui` | Node + Playwright |
+| `upgrade`, `shipped`, `shipped5`, `shipped6`, `shipped7` | อิมเมจรุ่นเก่า 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0 ใน `dist/` |
+
+## แผนที่โค้ด
+
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `nasd/main.go` | init, ปุ่มเปิดปิด |
+| `nasd/disk.go`, `pool.go` | ดิสก์และ Btrfs |
+| `nasd/smb.go` | คุม ksmbd |
+| `nasd/dhcp.go`, `net.go`, `netcfg.go` | เครือข่าย, IP คงที่ |
+| `nasd/update.go`, `build/grub.cfg` | อัปเดตสองช่องและย้อนรุ่น |
+| `nasd/vpn.go`, `firewall.go`, `ntp.go` | Tailscale, ไฟร์วอลล์, เวลา |
+| `nasd/plugin.go` | แพ็กเกจ สิทธิ์ และการเปิดปิดปลั๊กอิน |
+| `nasd/plugin_run.go` | กล่องแยกของปลั๊กอิน (namespace, cgroup) |
+| `nasd/plugin_web.go` | ตรวจสิทธิ์และส่งต่อหน้าเว็บของปลั๊กอิน |
+| `nasd/snapshot.go`, `health.go`, `notify.go`, `care.go` | จุดกู้คืน, SMART/scrub, แจ้งเตือน, รอบดูแลประจำ |
+| `nasd/terminal.go`, `web/terminal.html`, `build/busybox.fragment` | Terminal และคำสั่งที่มีให้ใช้ |
+| `nasd/config.go` | การตั้งค่าบน USB |
+| `nasd/files.go`, `web/files.html` | เว็บแอปไฟล์สำหรับผู้ใช้ |
+| `nasd/https.go`, `webapp.go`, `push.go`, `web/sw.js` | แอปบนมือถือ: ใบรับรอง, เซสชันถาวร, Web Push |
+| `nasd/install.go`, `web/install.html`, `build/grub-iso.cfg` | ตัวติดตั้งแบบ ISO |
+| `nasd/web.go`, `web/index.html` | API และหน้าผู้ดูแล |
+| `plugins/` | ปลั๊กอินที่มากับโปรเจกต์ |
+| `build/patches/` | แพตช์ให้ ksmbd ตัดสินสิทธิ์ตาม IP ของ VPN และ BusyBox ไม่ทิ้งบรรทัดที่พิมพ์ค้างเมื่อจอเปลี่ยนขนาด |
+| `build/xterm.sh` | สร้าง `nasd/web/xterm.js.gz` ใหม่เมื่อเปลี่ยนรุ่นของ xterm.js |
+| `test/` | ชุดทดสอบใน QEMU |

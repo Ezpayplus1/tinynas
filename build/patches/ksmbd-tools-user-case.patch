@@ -1,0 +1,21 @@
+TinyNAS: ชื่อผู้ใช้ SMB ไม่แยกตัวพิมพ์เล็กใหญ่ เพราะคีย์บอร์ดมือถือชอบเปลี่ยนตัวแรกเป็นตัวใหญ่
+(TinyNAS สร้างชื่อเป็นตัวเล็กเสมอ และแฮช NTLMv2 ใช้ชื่อตัวใหญ่อยู่แล้ว)
+--- a/tools/management/user.c
++++ b/tools/management/user.c
+@@ -183,12 +183,15 @@
+ struct ksmbd_user *usm_lookup_user(char *name)
+ {
+ 	struct ksmbd_user *user, *ret;
++	char *lower;
+ 
+ 	if (!name)
+ 		return NULL;
+ 
++	lower = g_ascii_strdown(name, -1);
+ 	g_rw_lock_reader_lock(&users_table_lock);
+-	user = __usm_lookup_user(name);
++	user = __usm_lookup_user(lower);
++	g_free(lower);
+ 	if (user) {
+ 		ret = get_ksmbd_user(user);
+ 		if (!ret)

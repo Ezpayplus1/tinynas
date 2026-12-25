@@ -1,0 +1,558 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/coder/websocket"
+	"golang.org/x/sys/unix"
+)
+
+// Terminal ในหน้าผู้ดูแล
+//
+// ทั้งเครื่องมีได้ทีละหนึ่ง ต้องใส่รหัสผู้ดูแลซ้ำทุกครั้งที่เปิดหน้า ปิดหน้าไปแล้วงานที่รันอยู่ยังทำต่อ เปิดใหม่จะกลับมาที่เดิม
+// ไม่มีงานและไม่ได้พิมพ์นานเกิน termIdle จะปิดเอง
+//
+// shell มีสิทธิ์ครบเหมือน root แต่ใช้ uid ของ NAS ไฟล์ที่สร้างในแชร์จึงเป็นของผู้ใช้ SMB แก้และลบต่อได้
+
+const (
+	shellArg0  = "tinynas-shell"
+	termCgroup = cgroupRoot + "/terminal"
+	termIdle   = 15 * time.Minute
+	termKeep   = 128 << 10 // ข้อความล่าสุดที่ส่งให้ใหม่เมื่อกลับมาต่อ
+	termWindow = 512 << 10 // ส่งล่วงหน้าได้เท่านี้ก่อนเบราว์เซอร์แสดงผลทัน กด Ctrl+C จึงหยุดได้ทันที
+	termStall  = 30 * time.Second
+)
+
+// เหตุผลที่บอกหน้าเว็บตอนปิดการเชื่อมต่อ
+const (
+	termEnded  = "ended"  // shell จบแล้ว
+	termUnused = "idle"   // ปิดเองเพราะไม่ได้ใช้
+	termMoved  = "moved"  // เปิดจากอีกหน้าต่าง
+	termBehind = "behind" // หน้าเว็บรับไม่ทัน ต่อใหม่ได้
+	termLogin  = "login"  // หมดเวลาเข้าสู่ระบบ
+)
+
+//go:embed web/terminal.html
+var terminalHTML []byte
+
+//go:embed web/xterm.js.gz
+var xtermJS []byte
+
+type termConn interface {
+	Write(ctx context.Context, t websocket.MessageType, p []byte) error
+	Close(code websocket.StatusCode, reason string) error
+	CloseNow() error
+}
+
+type termSession struct {
+	ticket string
+	pty    *os.File
+	done   chan struct{} // ปิดเมื่อทุกโปรเซสในนั้นจบ
+	busy   func() bool   // มีงานรันอยู่นอกจาก shell
+	stop   func()
+
+	out   sync.Mutex // ลำดับของข้อความที่ส่ง: ถือไว้ตลอดการส่งหนึ่งก้อน
+	mu    sync.Mutex
+	cond  *sync.Cond
+	buf   []byte
+	conn  termConn
+	ahead int // ส่งไปแล้วแต่เบราว์เซอร์ยังไม่บอกว่าแสดงแล้ว
+	why   string
+	used  time.Time
+}
+
+type Terminal struct {
+	mu  sync.Mutex
+	cur *termSession
+	off bool // กำลังปิดเครื่อง
+}
+
+func newTermSession(pty *os.File, busy func() bool, stop func()) *termSession {
+	s := &termSession{ticket: rand.Text(), pty: pty, done: make(chan struct{}), busy: busy, stop: stop, used: time.Now(), why: termEnded}
+	s.cond = sync.NewCond(&s.mu)
+	return s
+}
+
+// keepTail เก็บเฉพาะท้ายของข้อความ ตัดที่ต้นบรรทัดเพื่อไม่ให้เริ่มกลางตัวอักษรหรือกลางรหัสสี
+func keepTail(buf, b []byte, limit int) []byte {
+	buf = append(buf, b...)
+	if len(buf) <= limit {
+		return buf
+	}
+	cut := len(buf) - limit*3/4
+	for i := cut; i < len(buf); i++ {
+		if buf[i] == '\n' {
+			cut = i + 1
+			break
+		}
+	}
+	return append(make([]byte, 0, limit), buf[cut:]...)
+}
+
+// pump ส่งข้อความจาก shell ไปที่หน้าเว็บ ถ้าไม่มีใครเปิดหน้าอยู่ก็เก็บท้ายไว้ งานจึงไม่ค้าง
+func (s *termSession) pump() {
+	b := make([]byte, 16<<10)
+	for {
+		n, err := s.pty.Read(b)
+		if n > 0 {
+			s.out.Lock()
+			s.mu.Lock()
+			s.buf = keepTail(s.buf, b[:n], termKeep)
+			c := s.waitWindow(n)
+			s.mu.Unlock()
+			if c != nil {
+				s.send(c, b[:n])
+			}
+			s.out.Unlock()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// waitWindow รอจนหน้าเว็บแสดงของเก่าทัน ถ้าช้าเกินไปจะตัดการเชื่อมต่อแล้วให้มันต่อใหม่ เรียกขณะถือ mu
+func (s *termSession) waitWindow(n int) termConn {
+	c := s.conn
+	if c != nil && s.ahead > termWindow {
+		t := time.AfterFunc(termStall, func() { s.detach(c, termBehind) })
+		for s.conn == c && s.ahead > termWindow {
+			s.cond.Wait()
+		}
+		t.Stop()
+	}
+	if s.conn != c { // หน้าใหม่ได้ข้อความก้อนนี้จาก buf แล้ว
+		return nil
+	}
+	s.ahead += n
+	return c
+}
+
+func (s *termSession) send(c termConn, b []byte) {
+	ctx, cancel := context.WithTimeout(context.Background(), termStall)
+	defer cancel()
+	if c.Write(ctx, websocket.MessageBinary, b) != nil {
+		s.detach(c, termBehind)
+	}
+}
+
+func (s *termSession) detach(c termConn, why string) {
+	s.mu.Lock()
+	mine := s.conn == c
+	if mine {
+		s.conn, s.ahead = nil, 0
+		s.cond.Broadcast()
+	}
+	s.mu.Unlock()
+	if mine {
+		go func() { c.Close(websocket.StatusNormalClosure, why); c.CloseNow() }()
+	}
+}
+
+// attach ให้หน้าเว็บใหม่เห็นข้อความล่าสุดแล้วรับต่อ โดยไม่ขาดและไม่ซ้ำ
+func (s *termSession) attach(c termConn) {
+	s.kick(termMoved) // ก่อนรอ out เพราะหน้าเดิมอาจค้างอยู่ระหว่างส่ง
+	s.out.Lock()
+	defer s.out.Unlock()
+	s.kick(termMoved)
+	s.mu.Lock()
+	s.conn, s.ahead, s.used = c, len(s.buf), time.Now()
+	b := append([]byte("\x1bc"), s.buf...)
+	s.mu.Unlock()
+	s.send(c, b)
+}
+
+func (s *termSession) kick(why string) {
+	s.mu.Lock()
+	c := s.conn
+	s.mu.Unlock()
+	if c != nil {
+		s.detach(c, why)
+	}
+}
+
+func (s *termSession) shown(n int) {
+	s.mu.Lock()
+	s.ahead = max(0, s.ahead-max(0, n))
+	s.cond.Broadcast()
+	s.mu.Unlock()
+}
+
+func (s *termSession) resize(cols, rows int) {
+	if cols < 2 || rows < 1 || cols > 1000 || rows > 1000 {
+		return
+	}
+	if rc, err := s.pty.SyscallConn(); err == nil {
+		rc.Control(func(fd uintptr) {
+			unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Col: uint16(cols), Row: uint16(rows)})
+		})
+	}
+}
+
+func (s *termSession) touch() {
+	s.mu.Lock()
+	s.used = time.Now()
+	s.mu.Unlock()
+}
+
+func (s *termSession) idle(limit time.Duration) bool {
+	s.mu.Lock()
+	used := s.used
+	s.mu.Unlock()
+	return time.Since(used) > limit && !s.busy()
+}
+
+func (s *termSession) watch() {
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-time.After(20 * time.Second):
+			if s.idle(termIdle) {
+				s.mu.Lock()
+				s.why = termUnused
+				s.mu.Unlock()
+				s.stop()
+			}
+		}
+	}
+}
+
+// ---- เปิดและปิด ----
+
+func openPTY() (pty, tty *os.File, err error) {
+	if _, err := os.Stat("/dev/pts/ptmx"); err != nil {
+		os.Mkdir("/dev/pts", 0755)
+		if err := unix.Mount("devpts", "/dev/pts", "devpts", unix.MS_NOSUID|unix.MS_NOEXEC, "mode=0600,ptmxmode=0600"); err != nil {
+			return nil, nil, err
+		}
+	}
+	pty, err = os.OpenFile("/dev/pts/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	rc, err := pty.SyscallConn()
+	if err == nil {
+		var n int
+		var e error
+		err = rc.Control(func(fd uintptr) {
+			if e = unix.IoctlSetPointerInt(int(fd), unix.TIOCSPTLCK, 0); e == nil {
+				n, e = unix.IoctlGetInt(int(fd), unix.TIOCGPTN)
+			}
+		})
+		if err = errors.Join(err, e); err == nil {
+			tty, err = os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|unix.O_NOCTTY, 0)
+		}
+	}
+	if err != nil {
+		pty.Close()
+		return nil, nil, err
+	}
+	return pty, tty, nil
+}
+
+func startShell() (*termSession, error) {
+	os.WriteFile(termCgroup+"/cgroup.kill", []byte("1"), 0644)
+	os.Remove(termCgroup)
+	if err := os.MkdirAll(termCgroup, 0755); err != nil {
+		return nil, err
+	}
+	_, total := memory()
+	for f, v := range map[string]string{"memory.max": strconv.FormatUint(total/2, 10), "pids.max": "1024"} { // คำสั่งที่กินแรมล้มเอง ไม่ลาก NAS ไปด้วย
+		if err := os.WriteFile(termCgroup+"/"+f, []byte(v), 0644); err != nil {
+			return nil, err
+		}
+	}
+	cg, err := os.Open(termCgroup)
+	if err != nil {
+		return nil, err
+	}
+	defer cg.Close()
+	pty, tty, err := openPTY()
+	if err != nil {
+		return nil, err
+	}
+	defer tty.Close()
+	cmd := exec.Command("/proc/self/exe")
+	cmd.Args = []string{shellArg0}
+	cmd.ExtraFiles = []*os.File{tty, cg}
+	cmd.Stderr = os.Stderr
+	cmd.Env = []string{"PATH=/bin", "HOME=/", "TERM=xterm-256color", "LANG=C.UTF-8", "USER=nas", "PAGER=less", "GOGC=off", "GOMAXPROCS=1",
+		`PS1=\[\e[32m\]nas\[\e[0m\]:\w# `}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		pty.Close()
+		return nil, err
+	}
+	s := newTermSession(pty, func() bool { return sysStr(termCgroup, "pids.current") > "1" }, func() { cmd.Process.Signal(syscall.SIGTERM) })
+	go s.pump()
+	go s.watch()
+	go func() {
+		cmd.Wait()
+		time.Sleep(100 * time.Millisecond) // ให้ pump ส่งบรรทัดสุดท้ายออกไปก่อน
+		pty.Close()
+		os.Remove(termCgroup)
+		close(s.done)
+	}()
+	return s, nil
+}
+
+// shellMain คุม shell อยู่ระหว่าง nasd กับ shell: รับซากโปรเซสที่ shell ทิ้งไว้ และปิดทุกอย่างเมื่อ shell จบ
+func shellMain() {
+	const tty, cg = 3, 4
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
+	os.WriteFile("/proc/self/oom_score_adj", []byte("800"), 0644) // แรมไม่พอเมื่อไร ไปก่อนปลั๊กอินและ NAS
+	syscall.Umask(0007)                                           // แบบเดียวกับไฟล์ที่ SMB สร้าง
+	dir := dataDir
+	if !mounted(dataDir) {
+		dir = "/"
+	}
+	last, _ := strconv.Atoi(sysStr("/proc/sys/kernel/cap_last_cap"))
+	caps := make([]uintptr, last+1)
+	for i := range caps {
+		caps[i] = uintptr(i)
+	}
+	pid, err := syscall.ForkExec("/bin/busybox", []string{"-sh"}, &syscall.ProcAttr{Dir: dir, Env: os.Environ(), Files: []uintptr{tty, tty, tty},
+		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, UseCgroupFD: true, CgroupFD: cg,
+			Credential: &syscall.Credential{Uid: nasID, Gid: nasID}, AmbientCaps: caps}})
+	if err != nil {
+		logf("terminal: %v", err)
+		os.Exit(1)
+	}
+	syscall.Close(tty)
+	kill := func() { os.WriteFile(termCgroup+"/cgroup.kill", []byte("1"), 0644) }
+	go func() { <-term; kill() }()
+	for {
+		switch p, err := syscall.Wait4(-1, nil, 0, nil); {
+		case err == syscall.EINTR:
+		case err != nil: // ไม่เหลือลูกแล้ว
+			os.Exit(0)
+		case p == pid:
+			kill()
+		}
+	}
+}
+
+func mounted(dir string) bool {
+	var a, b unix.Stat_t
+	return unix.Stat(dir, &a) == nil && unix.Stat("/", &b) == nil && a.Dev != b.Dev
+}
+
+// open คืนตั๋วสำหรับต่อเข้า terminal ที่เปิดอยู่ หรือเปิดใหม่ถ้ายังไม่มี ตั๋วเก่าใช้ไม่ได้อีก
+func (t *Terminal) open() (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.off {
+		return "", errors.New("กำลังปิดเครื่อง")
+	}
+	if t.cur != nil {
+		t.cur.touch()
+		t.cur.ticket = rand.Text()
+		return t.cur.ticket, nil
+	}
+	s, err := startShell()
+	if err != nil {
+		logf("terminal: %v", err)
+		return "", errors.New("เปิด terminal ไม่ได้: " + err.Error())
+	}
+	t.cur = s
+	go func() {
+		<-s.done
+		t.mu.Lock()
+		if t.cur == s {
+			t.cur = nil
+		}
+		t.mu.Unlock()
+		s.mu.Lock()
+		why := s.why
+		s.mu.Unlock()
+		s.kick(why)
+	}()
+	return s.ticket, nil
+}
+
+func (t *Terminal) find(ticket string) *termSession {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cur == nil || subtle.ConstantTimeCompare([]byte(t.cur.ticket), []byte(ticket)) != 1 {
+		return nil
+	}
+	return t.cur
+}
+
+// lock ตัดหน้าที่เปิดอยู่ ต้องใส่รหัสใหม่จึงกลับเข้ามาได้ งานที่รันอยู่ทำต่อ
+func (t *Terminal) lock() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cur != nil {
+		t.cur.ticket = rand.Text()
+		t.cur.kick(termLogin)
+	}
+}
+
+// close หยุดทุกอย่างใน terminal แล้วรอจนจบ final คือห้ามเปิดใหม่ เพราะกำลังถอดดิสก์
+func (t *Terminal) close(final bool) {
+	t.mu.Lock()
+	s := t.cur
+	t.off = t.off || final
+	t.mu.Unlock()
+	if s == nil {
+		return
+	}
+	s.stop()
+	select {
+	case <-s.done:
+	case <-time.After(5 * time.Second):
+		logf("terminal: หยุดไม่ได้")
+	}
+}
+
+// ---- HTTP ----
+
+type termInput struct {
+	Ticket string `json:"ticket"`
+	Cols   int    `json:"cols"`
+	Rows   int    `json:"rows"`
+	Shown  int    `json:"shown"`
+}
+
+func (a *App) terminalRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /admin/terminal", func(w http.ResponseWriter, r *http.Request) {
+		if a.toHTTPS(w, r) {
+			return
+		}
+		if !a.authed(r) {
+			http.Redirect(w, r, "/admin", http.StatusFound)
+			return
+		}
+		// Safari รุ่นเก่าไม่นับ WebSocket เป็น 'self' ชื่อโฮสต์ผ่านการตรวจใน guard แล้ว
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws://"+
+			r.Host+" wss://"+r.Host+"; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+		w.Write(terminalHTML)
+	})
+	m.HandleFunc("GET /admin/xterm.js", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			http.Error(w, "ต้องรับ gzip", http.StatusNotAcceptable)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", "text/javascript; charset=utf-8")
+		h.Set("Content-Encoding", "gzip")
+		h.Set("Cache-Control", "private, max-age=86400")
+		w.Write(xtermJS)
+	})
+	m.HandleFunc("POST /api/terminal", func(w http.ResponseWriter, r *http.Request) {
+		q, ok := a.readBody(w, r, false)
+		if !ok {
+			return
+		}
+		if !a.checkAdmin(q.Password) {
+			reply(w, nil, errors.New("รหัสผ่านไม่ถูกต้อง"))
+			return
+		}
+		ticket, err := a.terminal.open()
+		if err == nil {
+			logf("terminal opened from %s", r.RemoteAddr)
+		}
+		reply(w, map[string]string{"ticket": ticket}, err)
+	})
+	m.HandleFunc("POST /api/terminal/close", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := a.readBody(w, r, false); ok {
+			a.terminal.close(false)
+			reply(w, map[string]bool{"ok": true}, nil)
+		}
+	})
+	m.HandleFunc("GET /api/terminal", a.terminalSocket)
+}
+
+// terminalSocket: ข้อความตัวอักษรคือคำสั่งควบคุม (JSON) ข้อความไบนารีคือสิ่งที่พิมพ์ ข้อความแรกต้องมีตั๋ว
+func (a *App) terminalSocket(w http.ResponseWriter, r *http.Request) {
+	if !a.authed(r) {
+		http.Error(w, "กรุณาเข้าสู่ระบบ", http.StatusUnauthorized)
+		return
+	}
+	c, err := websocket.Accept(w, r, nil) // ปฏิเสธ Origin ของเว็บอื่นเอง
+	if err != nil {
+		return
+	}
+	defer c.CloseNow()
+	c.SetReadLimit(1 << 20)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	first, stop := context.WithTimeout(ctx, 10*time.Second)
+	_, b, err := c.Read(first)
+	stop()
+	var q termInput
+	if err != nil || json.Unmarshal(b, &q) != nil {
+		return
+	}
+	s := a.terminal.find(q.Ticket)
+	if s == nil {
+		c.Close(websocket.StatusNormalClosure, termEnded)
+		return
+	}
+	s.resize(q.Cols, q.Rows)
+	s.attach(c)
+	defer s.detach(c, termEnded)
+	if q.Rows > 1 && s.busy() { // เปลี่ยนขนาดชั่วครู่ โปรแกรมเต็มจอเช่น vi และ top จะวาดใหม่
+		s.resize(q.Cols, q.Rows-1)
+		time.AfterFunc(100*time.Millisecond, func() { s.resize(q.Cols, q.Rows) })
+	}
+
+	go func() { // มือถือที่หลุดไปเงียบ ๆ และเซสชันที่หมดอายุ
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(20 * time.Second):
+			}
+			if !a.authed(r) {
+				s.detach(c, termLogin)
+				return
+			}
+			p, stop := context.WithTimeout(ctx, 20*time.Second)
+			err := c.Ping(p)
+			stop()
+			if err != nil {
+				c.CloseNow()
+				return
+			}
+		}
+	}()
+	for {
+		t, b, err := c.Read(ctx)
+		if err != nil {
+			return
+		}
+		if t == websocket.MessageBinary {
+			s.touch()
+			if _, err := s.pty.Write(b); err != nil {
+				return
+			}
+			continue
+		}
+		var q termInput
+		if json.Unmarshal(b, &q) == nil {
+			s.shown(q.Shown)
+			s.resize(q.Cols, q.Rows)
+		}
+	}
+}
