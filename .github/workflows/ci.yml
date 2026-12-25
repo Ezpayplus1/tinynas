@@ -24,6 +24,7 @@ jobs:
       - name: scripts
         run: |
           for f in build/*.sh test/*.sh; do bash -n "$f"; done
+          for f in build/linux/*.sh; do sh -n "$f"; done
           python3 -m compileall -q test
           for f in test/*.js; do node --check "$f"; done
           cd test/probe && go vet ./...
