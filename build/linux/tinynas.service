@@ -1,0 +1,16 @@
+[Unit]
+Description=TinyNAS
+# ให้โปรแกรมเดิมของเครื่องได้พอร์ตก่อน และให้บริการนี้หยุดก่อน systemd ถอดที่เก็บข้อมูล
+After=local-fs.target network.target nftables.service ufw.service firewalld.service tailscaled.service smbd.service smb.service srv-tinynas.mount
+
+[Service]
+Type=exec
+ExecStart=/opt/tinynas/app/bin/nasd host
+Restart=on-failure
+RestartSec=2
+KillMode=mixed
+TimeoutStopSec=90
+Delegate=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -15,6 +15,9 @@ const [url, pw, shots] = process.argv.slice(2);
   let p;
   try {
     p = await open({viewport: {width: 1000, height: 640}, deviceScaleFactor: 2});
+    let go; await p.route('**/admin/xterm.js', async r => { await new Promise(f => go = f); await r.continue(); }); // เน็ตช้า: กดก่อนโหลดเสร็จต้องไม่หายเงียบ
+    p.reload().catch(() => {}); await p.waitForTimeout(1500); if (!go || !await p.getByRole('button', {name: 'เปิด terminal'}).isDisabled()) throw Error('ปุ่มต้องยังกดไม่ได้'); go(); await p.locator('#open:enabled').waitFor(); await p.unroute('**/admin/xterm.js'); step('ปุ่มกดได้เมื่อหน้าพร้อมแล้วเท่านั้น');
+    await p.route('**/admin/xterm.js', r => r.abort()); await p.reload(); await p.getByText('โหลดหน้านี้ไม่ครบ').waitFor(); await p.unroute('**/admin/xterm.js'); await p.reload(); errors.length = 0; step('โหลดไม่ครบแล้วบอก');
     await enter(p, 'wrong-pass'); await p.getByText('รหัสผ่านไม่ถูกต้อง').waitFor(); await shot(p, 't1-ใส่รหัส'); step('รหัสผิดเข้าไม่ได้');
     await enter(p); await sees(p, /nas:\/data# *$/m);
     await p.keyboard.type('mkdir docs/รูปครอบครัว && touch "docs/ใบเสร็จ ที่ผ่านมา.pdf" && ls -l docs\n'); await sees(p, /ใบเสร็จ ที่ผ่านมา\.pdf/); step('พิมพ์คำสั่งและชื่อไทยได้');

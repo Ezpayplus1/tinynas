@@ -1,5 +1,5 @@
 #!/bin/bash
-# สร้าง TinyNAS ทั้งชุด:  bash build/build.sh [kernel|tools|tailscale|nasd|image|iso|plugins|notices|sources|dist|all]
+# สร้าง TinyNAS ทั้งชุด:  bash build/build.sh [kernel|tools|tailscale|nasd|image|iso|linux|plugins|notices|sources|dist|all]
 # ซอร์สอยู่ที่ $SRC (kernel, ksmbd, btrfs) ผลลัพธ์อยู่ที่ $OUT
 set -euo pipefail
 umask 022 # สิทธิ์ไฟล์ในแพ็กเกจเหมือนกันไม่ว่าบิลด์ที่ไหน
@@ -9,7 +9,7 @@ OUT=${OUT:-$ROOT/.cache/out}
 JOBS=${JOBS:-$(nproc)}
 KERNEL_VER=v6.18.71 KSMBD_VER=3.5.7 BTRFS_VER=v7.3 TS_VER=1.106.8 SMART_VER=RELEASE_7_5 BUSYBOX_VER=1_36_1 FW_VER=20261124
 RESTIC_VER=0.20.0 SYNCTHING_VER=2.2.0 DMS_VER=1.9.1
-VERSION=${VERSION:-0.8.0}
+VERSION=${VERSION:-0.9.0}
 TS_FEATURES=osrouter,nattraversal,udptransport,portmapper,gro,bakedroots,health,dnsresolvecache,unixsocketidentity,acme
 TSD=$OUT/tailscaled # tailscaled ที่จะใส่ในช่อง
 export KBUILD_BUILD_USER=tinynas KBUILD_BUILD_HOST=tinynas # ไม่ใส่ชื่อเครื่องที่บิลด์ลงในเคอร์เนล
@@ -22,8 +22,10 @@ fetch() { # repo tag dir
   touch "$SRC/$3/.ok"
 }
 
-patch_once() { # dir patch
-  [ -f "$SRC/$1/.patched-$2" ] || { patch -d "$SRC/$1" -p1 < "$ROOT/build/patches/$2"; touch "$SRC/$1/.patched-$2"; }
+patch_once() { # dir patch  เก็บสำเนาแพตช์ที่ใส่ไปแล้วไว้เทียบ ถ้าแพตช์ในโปรเจกต์เปลี่ยน ซอร์สที่แคชไว้ใช้ต่อไม่ได้
+  local m="$SRC/$1/.patched-$2" p="$ROOT/build/patches/$2"
+  if [ ! -e "$m" ]; then patch -d "$SRC/$1" -p1 < "$p"; cp "$p" "$m"
+  elif ! cmp -s "$m" "$p"; then echo "แพตช์ $2 เปลี่ยนแล้ว ให้ลบ $SRC/$1 แล้วบิลด์ใหม่" >&2; exit 1; fi
 }
 
 check_config() { # ค่าที่ขอ .config : ทุกค่าที่ขอต้องได้จริง ไม่เช่นนั้น Kconfig จะตัดทิ้งเงียบ ๆ
@@ -112,11 +114,14 @@ nasd() { # [ldflags] ฝังแฮชของ tailscaled ไว้ เพื�
   ( cd "$ROOT/nasd"; go vet ./...; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.tailscaledSHA=$sha -X main.version=$VERSION ${1:-}" -o "$OUT/nasd" . )
 }
 
+cacerts() { # เฉพาะชุดของ Mozilla ห้ามใช้ /etc/ssl/certs ของเครื่องที่บิลด์ เพราะอาจมี CA ภายในขององค์กรหรือพร็อกซีปนอยู่
+  cat /usr/share/ca-certificates/mozilla/*.crt > "$OUT/ca.crt"
+}
+
 initramfs() { # รายการไฟล์แบบ gen_init_cpio ไม่ต้องใช้ root
   printf 'nas:x:1000:1000::/:/bin/false\nroot:x:0:0::/:/bin/false\n' > "$OUT/passwd"
   printf 'root:x:0:\nnas:x:1000:\n' > "$OUT/group"
-  # เฉพาะชุดของ Mozilla ห้ามใช้ /etc/ssl/certs ของเครื่องที่บิลด์ เพราะอาจมี CA ภายในขององค์กรหรือพร็อกซีปนอยู่
-  cat /usr/share/ca-certificates/mozilla/*.crt > "$OUT/ca.crt"
+  cacerts
   cat > "$OUT/initramfs.list" <<L
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
@@ -180,6 +185,20 @@ iso() { # ตัวติดตั้ง: เคอร์เนลเดีย�
   grub-mkrescue -o "$OUT/tinynas.iso" --compress=xz --fonts= --locales= --themes= \
     --install-modules="linux normal echo sleep reboot iso9660 fat part_msdos part_gpt search test configfile" "$d/root" -- -volid TINYNAS_SETUP 2> "$OUT/iso.log" || { cat "$OUT/iso.log"; return 1; }
   ls -l "$OUT/tinynas.iso"
+}
+
+linux() { # ตัวติดตั้งไฟล์เดียวสำหรับ Linux ที่มีอยู่แล้ว: สคริปต์ตามด้วย tar.gz ของโปรแกรมชุดเดียวกับในอิมเมจ
+  local d="$OUT/linux" c f; rm -rf "$d"; mkdir -p "$d/app/bin"
+  cp "$OUT/nasd" "$OUT/smartctl" "$OUT/busybox" "$d/app/bin/"; cp "$TSD" "$d/app/bin/tailscaled"
+  cp "$OUT/btrfs.box" "$d/app/bin/btrfs"; ln -s btrfs "$d/app/bin/mkfs.btrfs"
+  cp "$OUT/ksmbd.tools" "$d/app/bin/ksmbd.mountd"; ln -s ksmbd.mountd "$d/app/bin/ksmbd.control"
+  for c in $("$OUT/busybox" --list); do [ -e "$d/app/bin/$c" ] || ln -s busybox "$d/app/bin/$c"; done
+  cacerts; cp "$OUT/ca.crt" "$OUT/licenses.txt" "$ROOT"/build/linux/{tinynas.service,61-tinynas.rules,uninstall.sh} "$d/app/"
+  chmod 755 "$d"/app/bin/*
+  tar cf - --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$d/app" . | gzip -9n > "$d/payload"
+  f="$OUT/tinynas-linux.run"
+  sed "s/@VERSION@/$VERSION/g; s/@SHA@/$(sha256sum "$d/payload" | cut -c1-64)/" "$ROOT/build/linux/install.sh" > "$f.tmp"
+  cat "$d/payload" >> "$f.tmp"; mv "$f.tmp" "$f"; ls -l "$f"
 }
 
 testupdates() { # ไฟล์อัปเดตสำหรับทดสอบ: ปกติ, SMB หาย, init ล้มทันที แล้วบิลด์ของจริงกลับคืน
@@ -272,12 +291,13 @@ dist() { # รวมไฟล์ที่แจกไว้ใน dist/v<รุ�
   gzip -9nc "$OUT/tinynas.img" > "$d/tinynas-$VERSION.img.gz"
   cp "$OUT/tinynas.update" "$d/tinynas-$VERSION.update"
   bash "$ROOT/build/mkvmware.sh" "$OUT/tinynas.img" "$d/tinynas-$VERSION-vmware.zip"
+  cp "$OUT/tinynas-linux.run" "$d/tinynas-$VERSION-linux.run"
   cp "$OUT"/plugins/*.tnp "$d/"; cp "$OUT/licenses.txt" "$d/licenses.txt"
   ubuntu_sources; cp "$OUT/ubuntu-sources.txt" "$d/"
   ( cd "$d"; sha256sum -- * > SHA256SUMS; ls -l )
 }
 
 case ${1:-all} in
-  busybox) busybox ;; kernel) kernel ;; kconfig) kconfig ;; tools) tools ;; tailscale) tailscale ;; nasd) nasd ;; image) image ;; testupdates) testupdates ;; iso) iso ;; plugins) plugins ;; sources) sources ;; notices) notices ;; dist) dist ;;
-  all) tools; tailscale; nasd; image; iso; plugins; notices; dist ;;
+  busybox) busybox ;; kernel) kernel ;; kconfig) kconfig ;; tools) tools ;; tailscale) tailscale ;; nasd) nasd ;; image) image ;; testupdates) testupdates ;; iso) iso ;; linux) linux ;; plugins) plugins ;; sources) sources ;; notices) notices ;; dist) dist ;;
+  all) tools; tailscale; nasd; image; iso; plugins; notices; linux; dist ;;
 esac

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,7 +28,6 @@ const (
 	sandboxArg0 = "tinynas-plugin"
 	sandboxRoot = "/tmp" // ใน mount namespace ของปลั๊กอินเท่านั้น
 	cgroupRoot  = "/sys/fs/cgroup"
-	nasID       = 1000
 )
 
 type sandboxBind struct {
@@ -40,6 +40,8 @@ type sandboxSpec struct {
 	Dir      string // ในพูล: pkg, data, tmp
 	Exec     []string
 	Network  bool
+	UID      int
+	Filter   bool // เคอร์เนลของคนอื่น: ปิด syscall ที่ TinyNAS OS ตัดออกจากเคอร์เนลไปแล้ว
 	MemoryMB int
 	Binds    []sandboxBind
 	Config   json.RawMessage
@@ -103,6 +105,7 @@ func (s sandboxSpec) command() (cmd *exec.Cmd, cleanup func(), err error) {
 		f.Chmod(0644)
 		f.Close()
 	}
+	s.UID, s.Filter = nasID, hosted != nil
 	b, e := json.Marshal(s)
 	r, w, e2 := os.Pipe()
 	if err = errors.Join(err, e, e2); err != nil {
@@ -198,7 +201,7 @@ func enterSandbox() error {
 		}
 	}
 	for p, b := range map[string][]byte{"/etc/tinynas.json": s.Config, "/etc/hosts": []byte("127.0.0.1 localhost tinynas\n"),
-		"/etc/passwd": []byte("nas:x:1000:1000::/data:/bin/false\n"), "/etc/group": []byte("nas:x:1000:\n")} {
+		"/etc/passwd": fmt.Appendf(nil, "nas:x:%d:%d::/data:/bin/false\n", s.UID, s.UID), "/etc/group": fmt.Appendf(nil, "nas:x:%d:\n", s.UID)} {
 		if err := os.WriteFile(in(p), b, 0644); err != nil {
 			return err
 		}
@@ -251,10 +254,53 @@ func enterSandbox() error {
 	for c := uintptr(0); c < 64; c++ {
 		unix.Prctl(unix.PR_CAPBSET_DROP, c, 0, 0, 0)
 	}
-	if err := errors.Join(unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), syscall.Setgroups([]int{}), syscall.Setgid(nasID), syscall.Setuid(nasID)); err != nil {
+	if err := errors.Join(unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), syscall.Setgroups([]int{}), syscall.Setgid(s.UID), syscall.Setuid(s.UID)); err != nil {
 		return err
 	}
 	syscall.Umask(0007) // ไฟล์ในแชร์ต้องมีสิทธิ์แบบเดียวกับที่ SMB สร้าง
+	if s.Filter {
+		if err := filterSyscalls(); err != nil {
+			return fmt.Errorf("seccomp: %w", err)
+		}
+	}
 	p := "/app/" + s.Exec[0]
 	return fmt.Errorf("%s: %w", p, syscall.Exec(p, append([]string{p}, s.Exec[1:]...), os.Environ()))
+}
+
+// denied คือ syscall ที่ปลั๊กอินและ terminal ไม่มีเหตุให้ใช้ และเป็นทางเข้าช่องโหว่ของเคอร์เนลบ่อยที่สุด
+var denied = []uint32{
+	unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER, unix.SYS_BPF, unix.SYS_USERFAULTFD, unix.SYS_PERF_EVENT_OPEN,
+	unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
+	unix.SYS_UNSHARE, unix.SYS_SETNS, unix.SYS_MOUNT, unix.SYS_UMOUNT2, unix.SYS_PIVOT_ROOT, unix.SYS_OPEN_TREE, unix.SYS_MOVE_MOUNT,
+	unix.SYS_FSOPEN, unix.SYS_FSCONFIG, unix.SYS_FSMOUNT, unix.SYS_FSPICK, unix.SYS_MOUNT_SETATTR, unix.SYS_OPEN_BY_HANDLE_AT, unix.SYS_MODIFY_LDT,
+	unix.SYS_INIT_MODULE, unix.SYS_FINIT_MODULE, unix.SYS_DELETE_MODULE, unix.SYS_KEXEC_LOAD, unix.SYS_KEXEC_FILE_LOAD, unix.SYS_REBOOT,
+	unix.SYS_SWAPON, unix.SYS_SWAPOFF, unix.SYS_ACCT, unix.SYS_QUOTACTL,
+}
+
+// seccompFilter สร้างโปรแกรม BPF: ข้อห้ามข้างบน, ABI อื่น (32 บิต และ x32) และ socket นอกจาก unix, IP และ netlink
+func seccompFilter() []unix.SockFilter {
+	const (
+		load, jeq, jge, ret = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, unix.BPF_RET | unix.BPF_K
+		no                  = unix.SECCOMP_RET_ERRNO
+	)
+	// เลขที่อยู่ใน struct seccomp_data: nr = 0, arch = 4, args[0] = 16
+	f := []unix.SockFilter{
+		{Code: load, K: 4}, {Code: jeq, K: unix.AUDIT_ARCH_X86_64, Jt: 1}, {Code: ret, K: no | uint32(unix.EPERM)},
+		{Code: load, K: 0}, {Code: jge, K: 0x40000000, Jf: 1}, {Code: ret, K: no | uint32(unix.EPERM)},
+	}
+	for _, n := range denied {
+		f = append(f, unix.SockFilter{Code: jeq, K: n, Jf: 1}, unix.SockFilter{Code: ret, K: no | uint32(unix.EPERM)})
+	}
+	f = append(f, unix.SockFilter{Code: jeq, K: unix.SYS_SOCKET, Jt: 1}, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW}, unix.SockFilter{Code: load, K: 16})
+	for _, d := range []uint32{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK} {
+		f = append(f, unix.SockFilter{Code: jeq, K: d, Jf: 1}, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW})
+	}
+	return append(f, unix.SockFilter{Code: ret, K: no | uint32(unix.EAFNOSUPPORT)})
+}
+
+// filterSyscalls มีผลกับเธรดนี้และโปรแกรมที่ exec ต่อจากเธรดนี้ ถอดออกไม่ได้
+func filterSyscalls() error {
+	f := seccompFilter()
+	prog := unix.SockFprog{Len: uint16(len(f)), Filter: &f[0]}
+	return unix.Prctl(unix.PR_SET_SECCOMP, unix.SECCOMP_MODE_FILTER, uintptr(unsafe.Pointer(&prog)), 0, 0)
 }

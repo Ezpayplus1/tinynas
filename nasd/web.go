@@ -99,6 +99,16 @@ func saveBootFile(name string, b []byte) error {
 func withBootWritable(write func() error) error {
 	bootMu.Lock()
 	defer bootMu.Unlock()
+	if hosted != nil { // โฟลเดอร์ธรรมดาในเครื่อง
+		if err := write(); err != nil {
+			return fmt.Errorf("บันทึกลง %s ไม่ได้: %w", hostConfig, err)
+		}
+		if d, err := os.Open(bootDir); err == nil {
+			d.Sync()
+			d.Close()
+		}
+		return nil
+	}
 	if err := syscall.Mount("", bootDir, "", syscall.MS_REMOUNT|bootFlags, ""); err != nil {
 		return fmt.Errorf("เขียน USB บูตไม่ได้: %w", err)
 	}
@@ -111,7 +121,8 @@ func withBootWritable(write func() error) error {
 	return nil
 }
 
-func (a *App) boot() {
+// mountBoot เปิด USB บูต คืนชื่อดิสก์ หรือว่างถ้าเปิดไม่ได้
+func (a *App) mountBoot() string {
 	var part, disk string
 	for i := 0; ; i++ { // USB บางรุ่นใช้เวลาหลายวินาทีกว่าจะโผล่
 		if part, disk = findBoot(); part != "" {
@@ -124,16 +135,29 @@ func (a *App) boot() {
 	}
 	if err := syscall.Mount("/dev/"+part, bootDir, "vfat", bootFlags|syscall.MS_RDONLY, "umask=0077"); err != nil {
 		a.setFatal("เปิด USB บูตไม่ได้: " + err.Error())
-		return
+		return ""
 	}
 	a.vpn.archive = filepath.Join(bootDir, a.updater.slot, "tailscaled.gz")
 	a.checkRollback()
+	return disk
+}
+
+func (a *App) boot() {
+	disk, where := "", hostConfig
+	if hosted == nil {
+		if disk = a.mountBoot(); disk == "" {
+			return
+		}
+		where = "USB"
+	}
 	c, err := loadConfig(bootDir)
 	if err != nil {
-		a.setFatal("ไฟล์ตั้งค่าบน USB เสีย ลบ config.json* ออกจาก USB แล้วเริ่มตั้งค่าใหม่ ข้อมูลในดิสก์ยังอยู่ (" + err.Error() + ")")
+		a.setFatal("ไฟล์ตั้งค่าใน " + where + " เสีย ลบ config.json* ออกจาก " + where + " แล้วเริ่มตั้งค่าใหม่ ข้อมูลในดิสก์ยังอยู่ (" + err.Error() + ")")
 		return
 	}
-	resetNet(&c)
+	if hosted == nil {
+		resetNet(&c)
+	}
 	a.app.load(bootDir)
 	a.net.set(c.Net)
 	a.mu.Lock()
@@ -141,11 +165,25 @@ func (a *App) boot() {
 	a.mu.Unlock()
 	a.op.Lock()
 	defer a.op.Unlock()
-	if c.VPN.Enabled {
+	if c.VPN.Enabled || usesHostVPN() {
 		go a.vpn.start(c.VPN.Server) // รอดิสก์ไม่ได้: ต้องเข้าผ่าน VPN มาดูได้แม้ดิสก์มีปัญหา
 	}
 	if c.Pool == "" {
 		return
+	}
+	if hosted != nil && c.File != "" {
+		var err error
+		for n := 0; n < 40; n++ { // ดิสก์ที่เก็บไฟล์อาจยังเปิดไม่เสร็จ
+			if _, err = a.pool.attach(c.File); err == nil {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		if err != nil {
+			logf("pool file: %v", err)
+			a.pool.set("missing", "เปิดไฟล์ "+c.File+" ไม่ได้: "+err.Error())
+			return
+		}
 	}
 	if err := a.pool.open(c.Pool, 40*time.Second); err != nil {
 		logf("pool: %v", err)
@@ -158,6 +196,11 @@ func (a *App) boot() {
 
 // applyShares เปิด SMB เฉพาะเมื่อพูลเปิดอยู่ ไม่เช่นนั้นไฟล์จะถูกเขียนลงแรมแล้วหาย
 func (a *App) applyShares(c Config, drop bool) error {
+	if hosted != nil { // ปิดทางเข้าก่อนลดสิทธิ์
+		if err := hosted.setUsers(c); err != nil {
+			return err
+		}
+	}
 	if _, _, mounted := a.pool.get(); !mounted {
 		return nil
 	}
@@ -172,7 +215,7 @@ func (a *App) applyShares(c Config, drop bool) error {
 			}
 			continue
 		}
-		if err := os.Chown(p, 1000, 1000); err != nil {
+		if err := os.Chown(p, nasID, nasID); err != nil {
 			return err
 		}
 	}
@@ -196,6 +239,16 @@ func (a *App) update(drop bool, edit func(*Config) error) error {
 	return a.applyShares(c, drop)
 }
 
+// closePool ถอดพูลก่อนจบโปรแกรม ไม่คืนล็อก: รอบดูแลที่ยังวิ่งอยู่ต้องเขียนให้เสร็จก่อนถอด หรือไม่ได้เขียนเลย
+// ไม่เช่นนั้นจะเขียนลงโฟลเดอร์เปล่าที่พูลเคยเปิดทับ ซึ่งในโหมด Linux คือดิสก์ของเครื่อง
+func (a *App) closePool() {
+	a.snaps.stop()
+	a.scrub.stop()
+	a.snaps.mu.Lock()
+	a.scrub.mu.Lock()
+	a.pool.close()
+}
+
 func (a *App) shutdown(how int) {
 	a.op.Lock() // ไม่ปลดล็อก: หลังจากนี้ห้ามเปลี่ยนอะไรอีก
 	a.closing.Store(true)
@@ -205,11 +258,15 @@ func (a *App) shutdown(how int) {
 	a.plugins.stop()
 	a.smb.stop()
 	a.vpn.stop()
-	a.snaps.stop()
-	a.scrub.stop()
-	a.snaps.mu.Lock() // รอการสร้างหรือลบจุดกู้คืนที่ค้างอยู่
-	a.pool.close()
+	a.closePool()
 	bootMu.Lock()
+	if hosted != nil {
+		removeHostFirewall()
+		if how == syscall.LINUX_REBOOT_CMD_RESTART {
+			os.Exit(exitAgain)
+		}
+		os.Exit(0)
+	}
 	syscall.Unmount(bootDir, 0)
 	syscall.Sync()
 	if err := syscall.Reboot(how); err != nil {
@@ -235,6 +292,7 @@ type req struct {
 	Share    string    `json:"share"`
 	Path     string    `json:"path"`
 	Label    string    `json:"label"`
+	Size     uint64    `json:"size"` // GB
 	Net      NetConfig `json:"net"`
 
 	VPN      bool              `json:"vpn"`
@@ -255,7 +313,7 @@ func hostOK(h, vpnName string) bool {
 		return true
 	}
 	name, suffix, _ := strings.Cut(h, ".")
-	return name == "tinynas" && slices.Contains([]string{"", "local", "lan", "home", "home.arpa", "localdomain", "internal"}, suffix)
+	return (name == "tinynas" || hosted != nil && (name == hostname() || name == "localhost")) && slices.Contains([]string{"", "local", "lan", "home", "home.arpa", "localdomain", "internal"}, suffix)
 }
 
 func (a *App) handler() http.Handler {
@@ -364,6 +422,12 @@ func (a *App) handler() http.Handler {
 		}
 		return a.usePool(q.UUID)
 	}))
+	post("pool/file", false, locked(func(q req) error {
+		if hosted == nil {
+			return errors.New("ใช้ได้เฉพาะ TinyNAS ที่ติดตั้งบน Linux")
+		}
+		return a.useFile(q.Path, q.Size)
+	}))
 	post("pool/replace", false, locked(func(q req) error {
 		names, err := checkTargets(a.disks(), q.Disks, q.Confirm)
 		if err != nil {
@@ -398,6 +462,9 @@ func (a *App) handler() http.Handler {
 		return a.update(!q.Enabled, func(c *Config) error { return c.setUserVPN(q.Name, q.Enabled) })
 	}))
 	post("vpn", false, locked(func(q req) error {
+		if usesHostVPN() {
+			return errors.New("NAS ใช้ Tailscale ของ Linux เครื่องนี้ เปิดปิดได้ด้วยคำสั่ง sudo tailscale up และ sudo tailscale down")
+		}
 		if err := checkServer(q.Server); err != nil {
 			return err
 		}
@@ -416,6 +483,9 @@ func (a *App) handler() http.Handler {
 		return nil
 	}))
 	post("vpn/logout", false, locked(func(q req) error {
+		if usesHostVPN() {
+			return errors.New("NAS ใช้ Tailscale ของ Linux เครื่องนี้ ออกจากบัญชีได้ด้วยคำสั่ง sudo tailscale logout")
+		}
 		if err := a.vpn.logout(); err != nil { // ออฟไลน์อยู่ก็ต้องลบกุญแจในเครื่องได้
 			logf("logout: %v", err)
 		}
@@ -426,7 +496,7 @@ func (a *App) handler() http.Handler {
 		return errors.Join(a.vpn.save(vpnSaved, []byte("{}")), a.vpn.save(certsSaved, []byte("{}")))
 	}))
 	post("vpn/https", false, locked(func(q req) error {
-		if !a.config().VPN.Enabled {
+		if !a.config().VPN.Enabled && !usesHostVPN() {
 			return errors.New("เปิด VPN ก่อน")
 		}
 		return a.update(false, func(c *Config) error { c.VPN.HTTPS = q.Enabled; return nil })
@@ -443,6 +513,8 @@ func (a *App) handler() http.Handler {
 			how = syscall.LINUX_REBOOT_CMD_RESTART
 		} else if q.Action != "off" {
 			return errors.New("คำสั่งไม่ถูกต้อง")
+		} else if hosted != nil {
+			return errors.New("ปิดเครื่องได้จาก Linux ในเครื่องนั้น")
 		}
 		time.AfterFunc(500*time.Millisecond, func() { a.shutdown(how) })
 		return nil
@@ -491,6 +563,10 @@ func (a *App) guard(m http.Handler) http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Cache-Control", "no-store")
+		if hostBlocked(r.URL.Path) {
+			reply(w, nil, errors.New("เรื่องนี้ตั้งจาก Linux ในเครื่อง ไม่ใช่จาก TinyNAS"))
+			return
+		}
 		if a.authed(r) {
 			a.confirmNet(r)
 		}
@@ -695,7 +771,7 @@ func (a *App) status() map[string]any {
 	used, total := memory()
 	up, _, _ := strings.Cut(sysStr("/proc/uptime"), ".")
 	upSec, _ := strconv.Atoi(up)
-	return map[string]any{"version": version, "ips": myIPs(), "uptime": upSec, "mem_used": used, "mem_total": total,
+	return map[string]any{"host": a.hostStatus(c), "version": version, "ips": myIPs(), "uptime": upSec, "mem_used": used, "mem_total": total,
 		"pool": a.pool.status(), "disks": disks, "found": found, "users": users, "vpn": a.vpn.status(),
 		"health": health, "scrub": a.scrub.status(), "snaps": snaps, "notify": notify, "shares": shares,
 		"app": map[string]any{"https": a.httpsStatus(), "devices": a.app.view()}, "net": a.netStatus(), "update": a.updater.status(), "plugins": a.pluginViews()}
@@ -720,8 +796,12 @@ func memory() (used, total uint64) {
 	return
 }
 
-func (a *App) serve(addr string, h http.Handler) error {
-	s := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+func (a *App) serve(port int, h http.Handler) error {
+	s := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	return s.ListenAndServe()
+	l, err := listenWeb(port)
+	if err != nil {
+		return err
+	}
+	return s.Serve(l)
 }

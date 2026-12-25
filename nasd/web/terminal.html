@@ -25,11 +25,11 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);co
 <p>คำสั่งในนี้มีสิทธิ์ครบทุกอย่างในเครื่อง ไม่มีการถามยืนยัน พิมพ์ผิดอาจลบข้อมูลทั้งหมดได้</p>
 <ul><li>ไฟล์ของแต่ละแชร์อยู่ที่ <code>/data/ชื่อแชร์</code></li><li>พิมพ์ <code>busybox</code> เพื่อดูคำสั่งทั้งหมด</li><li>ปิดหน้านี้ระหว่างที่คำสั่งทำงานอยู่ได้ เปิดใหม่จะกลับมาที่เดิม</li></ul>
 <label>รหัสผ่านผู้ดูแล<input id="pw" type="password" autocomplete="current-password" required autofocus></label>
-<div class="end"><button class="go" id="open">เปิด terminal</button></div></form>
+<div class="end"><button class="go" id="open" disabled>เปิด terminal</button></div></form>
 <div id="term" hidden></div><div id="keys" hidden></div></div>
 <dialog id="dlg"><form method="dialog"><label>พิมพ์หรือวางคำสั่งที่นี่ แล้วกดส่ง<textarea id="text" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea></label>
 <div class="end"><button value="no" formnovalidate>ยกเลิก</button><button value="text">ใส่โดยไม่รัน</button><button value="run" class="go">ส่งและรัน</button></div></form></dialog>
-<script type="module">
+<script type="module" onerror="note.hidden=false;note.className='warn';note.textContent='โหลดหน้านี้ไม่ครบ ลองรีเฟรช'">
 import {Terminal,FitAddon,css} from '/admin/xterm.js';
 const $=s=>document.querySelector(s),state=$('#state'),enc=new TextEncoder();
 document.head.append(Object.assign(document.createElement('style'),{textContent:css}));
@@ -88,4 +88,5 @@ for(const[label,name,s]of[['Esc','Escape','\x1b'],['Tab','Tab','\t'],['Ctrl','Ct
  b.onclick=()=>{if(!s)setCtrl(!ctrl);else send(/^[A-D]$/.test(s)?(term.modes.applicationCursorKeysMode?'\x1bO':'\x1b[')+s:s);term.focus()};$('#keys').append(b)}
 // iPhone ไม่ย่อหน้าเมื่อแป้นพิมพ์ขึ้น
 visualViewport?.addEventListener('resize',()=>{if(visualViewport.scale===1)$('#page').style.height=visualViewport.height+'px'});
+$('#open').disabled=false; // กดก่อนหน้านี้จะไม่เกิดอะไรขึ้น เพราะ xterm.js ยังโหลดไม่เสร็จ
 </script></body></html>

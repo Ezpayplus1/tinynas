@@ -24,6 +24,7 @@ bash build/build.sh nasd && bash build/build.sh image
 | `tools`, `tailscale`, `nasd` | โปรแกรมแต่ละตัวในอิมเมจ |
 | `image` | `.img` และ `.update` (บิลด์เคอร์เนลด้วย) |
 | `iso` | ตัวติดตั้งแบบ ISO (ทดลอง) |
+| `linux` | ตัวติดตั้งบน Linux ที่มีอยู่แล้ว (`.run`) ใช้ผลของ `tools`, `tailscale`, `nasd`, `notices` |
 | `plugins` | ไฟล์ `.tnp` ทุกตัว |
 | `notices`, `sources` | ข้อความใบอนุญาต และซอร์สของส่วนที่เป็น GPL |
 | `dist` | รวมไฟล์ที่แจก |
@@ -64,7 +65,8 @@ python3 test/e2e.py access update plug
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
 | `termui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`, `shipped6`, `shipped7` | อิมเมจรุ่นเก่า 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0 ใน `dist/` |
+| `upgrade`, `shipped`, `shipped5`-`shipped8` | อิมเมจรุ่นเก่า 0.3.0 และ 0.4.0-0.8.0 ใน `dist/` |
+| `linux*` | `bash test/ubuntu.sh` ก่อน (โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
 
 ## แผนที่โค้ด
 
@@ -81,6 +83,8 @@ python3 test/e2e.py access update plug
 | `nasd/plugin_web.go` | ตรวจสิทธิ์และส่งต่อหน้าเว็บของปลั๊กอิน |
 | `nasd/snapshot.go`, `health.go`, `notify.go`, `care.go` | จุดกู้คืน, SMART/scrub, แจ้งเตือน, รอบดูแลประจำ |
 | `nasd/terminal.go`, `web/terminal.html`, `build/busybox.fragment` | Terminal และคำสั่งที่มีให้ใช้ |
+| `nasd/host.go`, `hostdisk.go`, `hostnet.go` | โหมดที่รันบน Linux ที่มีอยู่แล้ว: namespace, ดิสก์ที่เครื่องใช้อยู่, ไฟร์วอลล์เฉพาะพอร์ตของ NAS |
+| `build/linux/` | ตัวติดตั้ง ตัวถอน และบริการ systemd |
 | `nasd/config.go` | การตั้งค่าบน USB |
 | `nasd/files.go`, `web/files.html` | เว็บแอปไฟล์สำหรับผู้ใช้ |
 | `nasd/https.go`, `webapp.go`, `push.go`, `web/sw.js` | แอปบนมือถือ: ใบรับรอง, เซสชันถาวร, Web Push |

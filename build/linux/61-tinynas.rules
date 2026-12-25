@@ -1,0 +1,2 @@
+# ไม่ให้หน้าจอเดสก์ท็อปเปิดดิสก์ของ TinyNAS ซ้ำ
+ENV{ID_FS_TYPE}=="btrfs", ENV{ID_FS_LABEL}=="tinynas", ENV{UDISKS_IGNORE}="1"

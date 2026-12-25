@@ -382,7 +382,7 @@ func unpackPlugin(r io.Reader, dst string) (m Manifest, err error) {
 
 // clash หาพอร์ตที่ชนกับระบบหรือปลั๊กอินอื่น
 func (m Manifest) clash(others []installed) error {
-	used := map[string]string{"6/80": "ระบบ", "6/443": "ระบบ", "6/445": "ระบบ", "17/68": "ระบบ", "17/41641": "ระบบ"}
+	used := map[string]string{fmt.Sprintf("6/%d", httpPort()): "ระบบ", fmt.Sprintf("6/%d", httpsPort()): "ระบบ", "6/445": "ระบบ", "17/68": "ระบบ", "17/41641": "ระบบ"}
 	add := func(name string, ports []fwPort) error {
 		for _, p := range ports {
 			k := fmt.Sprintf("%d/%d", p.Proto, p.Port)
@@ -568,10 +568,18 @@ func (p *pluginProc) supervise(ctx context.Context, a *App, in installed) {
 	defer close(p.done)
 	if in.Web != nil {
 		srv, err := a.servePlugin(in, p.spec)
-		if err != nil {
-			p.set("error", "เปิดพอร์ตไม่ได้: "+err.Error())
-			<-ctx.Done()
-			return
+		for err != nil { // บน Linux ที่มีอยู่แล้ว โปรแกรมอื่นใช้พอร์ตนี้ก่อนได้ และเลิกใช้เมื่อไรก็ได้
+			why := "เปิดพอร์ตไม่ได้: " + err.Error()
+			if errors.Is(err, syscall.EADDRINUSE) {
+				why = fmt.Sprintf("พอร์ต %d มีโปรแกรมอื่นใช้อยู่ จะลองใหม่เอง", in.Web.Port)
+			}
+			p.set("error", why)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(15 * time.Second):
+			}
+			srv, err = a.servePlugin(in, p.spec)
 		}
 		defer srv.Close()
 	}
@@ -791,7 +799,7 @@ func (a *App) receivePlugin(r io.Reader, size int64) (id string, err error) {
 	pl.halt(m.ID)
 	defer a.syncPlugins()
 	dir := filepath.Join(pluginDir, m.ID)
-	for d, uid := range map[string]int{dir: 0, dir + "/data": 1000} {
+	for d, uid := range map[string]int{dir: 0, dir + "/data": nasID} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			return "", friendly(err)
 		}

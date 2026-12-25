@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -87,5 +90,17 @@ func TestMkfsArgs(t *testing.T) {
 	}
 	if _, err := mkfsArgs([]string{"a", "b", "c"}); err == nil {
 		t.Fatal("3 ลูกยังไม่รองรับ")
+	}
+}
+
+func TestWipe(t *testing.T) {
+	p := t.TempDir() + "/disk"
+	b := bytes.Repeat([]byte{0xaa}, 8<<20)
+	if err := errors.Join(os.WriteFile(p, b, 0600), wipe(p)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(p)
+	if len(got) != len(b) || !allZero(got[:2<<20]) || !allZero(got[6<<20:]) || !bytes.Equal(got[2<<20:6<<20], b[2<<20:6<<20]) {
+		t.Error("ต้องล้างเฉพาะ 2 MB แรกและ 2 MB สุดท้าย")
 	}
 }

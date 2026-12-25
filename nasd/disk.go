@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // Disk คือดิสก์ทั้งลูก (ไม่ใช่พาร์ทิชัน)
@@ -18,11 +20,14 @@ type Disk struct {
 	Serial string `json:"serial"`
 	Size   uint64 `json:"size"`
 	Holds  string `json:"holds"` // สิ่งที่อยู่บนดิสก์ ใช้เตือนก่อนฟอร์แมต
-	Use    string `json:"use"`   // "" ว่าง, "boot", "pool"
+	Use    string `json:"use"`   // "" ว่าง, "boot", "pool", "host" = เครื่องใช้อยู่
 	super  *superblock
 }
 
 const poolLabel = "tinynas"
+
+// loopPool คือชื่อ loop device ของพูลในไฟล์ (มีเฉพาะบน Linux ที่มีอยู่แล้ว)
+var loopPool atomic.Pointer[string]
 
 type superblock struct {
 	FSID       string
@@ -71,9 +76,15 @@ func sysStr(parts ...string) string {
 func listDisks(bootDisk, poolUUID string) []Disk {
 	ents, _ := os.ReadDir("/sys/block")
 	var out []Disk
+	var uses map[string][]string
+	if hosted != nil {
+		uses = hostUses(poolUUID)
+	}
+	loop := loopPool.Load()
 	for _, e := range ents {
 		n := e.Name()
-		if !(strings.HasPrefix(n, "sd") || strings.HasPrefix(n, "nvme") || strings.HasPrefix(n, "vd") || strings.HasPrefix(n, "mmcblk")) ||
+		file := loop != nil && n == *loop
+		if !file && !(strings.HasPrefix(n, "sd") || strings.HasPrefix(n, "nvme") || strings.HasPrefix(n, "vd") || strings.HasPrefix(n, "mmcblk")) ||
 			strings.Contains(n, "boot") || strings.Contains(n, "rpmb") {
 			continue
 		}
@@ -95,6 +106,9 @@ func listDisks(bootDisk, poolUUID string) []Disk {
 		}
 		d.super = parseSuper(readAt("/dev/"+n, superOffset, superSize))
 		parts, _ := filepath.Glob(dir + "/" + n + "*/partition")
+		if file {
+			d.Model = "ไฟล์ใน Linux เครื่องนี้"
+		}
 		switch {
 		case n == bootDisk:
 			d.Use, d.Holds = "boot", "TinyNAS (USB บูต)"
@@ -108,12 +122,23 @@ func listDisks(bootDisk, poolUUID string) []Disk {
 			}
 		case len(parts) > 0:
 			d.Holds = fmt.Sprintf("มีข้อมูลเดิม %d พาร์ทิชัน", len(parts))
+			if slices.ContainsFunc(parts, func(p string) bool { return isNTFS(readAt("/dev/"+filepath.Base(filepath.Dir(p)), 0, 512)) }) {
+				d.Holds += " รวมถึง Windows"
+			}
 		case !allZero(readAt("/dev/"+n, 0, 4096)):
 			d.Holds = "มีข้อมูลเดิม"
+		}
+		if why := uses[n]; len(why) > 0 && d.Use != "pool" && !file {
+			d.Use, d.Holds = "host", "Linux เครื่องนี้ใช้อยู่ ("+strings.Join(why, ", ")+")"
 		}
 		out = append(out, d)
 	}
 	return out
+}
+
+// isNTFS รวมไดรฟ์ที่ล็อกด้วย BitLocker ในเครื่องที่ลงสองระบบ ดิสก์ของ Windows ไม่ได้ถูกเปิดใช้ จึงยังเลือกได้
+func isNTFS(b []byte) bool {
+	return len(b) > 11 && (string(b[3:11]) == "NTFS    " || string(b[3:11]) == "-FVE-FS-")
 }
 
 func allZero(b []byte) bool { return len(bytes.Trim(b, "\x00")) == 0 }
@@ -155,6 +180,11 @@ func checkTargets(disks []Disk, want []Disk, confirm string) ([]string, error) {
 		for _, n := range names {
 			if n == w.Name {
 				return nil, fmt.Errorf("เลือกดิสก์ %s ซ้ำ", n)
+			}
+		}
+		if hosted != nil {
+			if err := idle(w.Name); err != nil {
+				return nil, err
 			}
 		}
 		names = append(names, w.Name)

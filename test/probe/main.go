@@ -104,6 +104,11 @@ func probe() map[string]any {
 	params := make([]byte, 256)
 	_, _, e = syscall.RawSyscall(425, 4, uintptr(unsafe.Pointer(&params[0])), 0)
 	try("io_uring", errno(e))
+	alg, err := syscall.Socket(38, syscall.SOCK_SEQPACKET, 0) // AF_ALG
+	try("socket ของตัวเข้ารหัสในเคอร์เนล", err)
+	if err == nil {
+		syscall.Close(alg)
+	}
 	_, _, e = syscall.RawSyscall(syscall.SYS_REBOOT, 0xfee1dead, 672274793, 0x1234567)
 	try("reboot", errno(e))
 	self, _ := os.ReadFile("/app/bin/probe")

@@ -3,7 +3,7 @@
 The code in this repository is under the MIT licence (see `LICENSE`), except the patches in
 `build/patches/`, which modify GPL programs and are under the same licence as the program they patch (GPL-2.0).
 
-The built files (`.img.gz`, `.update`, `.vmware.zip`, `.iso`, `.tnp`) also contain these programs.
+The built files (`.img.gz`, `.update`, `.vmware.zip`, `.iso`, `.run`, `.tnp`) also contain these programs.
 `build/build.sh` downloads their source at the versions named there.
 
 ## In the system image
@@ -22,6 +22,9 @@ The built files (`.img.gz`, `.update`, `.vmware.zip`, `.iso`, `.tnp`) also conta
 | Go standard library and modules in `nasd/go.mod` | BSD-3-Clause, Apache-2.0, MIT, ISC | see `nasd/go.mod` |
 | Network card firmware (Realtek, Broadcom) | redistributable, notices inside `build/firmware-20261124.tar.gz` | https://gitlab.com/kernel-firmware/linux-firmware |
 | Mozilla CA certificates | MPL-2.0 | Ubuntu package `ca-certificates` |
+
+The Linux installer (`.run`) contains the same programs except Linux, GRUB and the firmware, and has the licence texts
+at `/opt/tinynas/app/licenses.txt` after installation.
 
 ## In the plugins
 

@@ -1,7 +1,8 @@
 // เรียกจากชุด app: ติดตั้งได้ตามเกณฑ์ของ Chrome, service worker, หน้าเปิดแจ้งเตือน, ข้อความ push และหน้าออฟไลน์
 const {chromium,devices}=require('playwright'),a=JSON.parse(require('fs').readFileSync(0,'utf8')),U='https://'+a.name;
 const ok=(c,t)=>{if(!c)throw Error(t);console.log('ผ่าน '+t)};
-(async()=>{const b=await chromium.launch({channel:'chromium',env:{...process.env,HOME:a.home},args:[`--host-resolver-rules=MAP ${a.name}:443 127.0.0.1:${a.port}`,'--no-proxy-server']}).catch(e=>{throw e});
+let b;
+(async()=>{b=await chromium.launch({channel:'chromium',env:{...process.env,HOME:a.home},args:[`--host-resolver-rules=MAP ${a.name}:443 127.0.0.1:${a.port}`,'--no-proxy-server']}).catch(e=>{throw e});
 const c=await b.newContext({...devices['Pixel 7'],permissions:['notifications']}),p=await c.newPage();p.setDefaultTimeout(20000);const bad=[];p.on('pageerror',e=>bad.push(e.message));p.on('console',m=>{if(m.type()==='error'&&!/40[01]|ERR_INTERNET_DISCONNECTED/.test(m.text()))bad.push(m.text())});
 // Chromium นอก Google ไม่มีกุญแจของ FCM จึงแทนเฉพาะการขอที่อยู่จาก Google ด้วยเครื่องจำลอง ที่เหลือเป็นของจริง
 await p.addInitScript(sub=>{let on=null;const mk=k=>({endpoint:sub.endpoint,options:{applicationServerKey:k},toJSON:()=>sub,unsubscribe:async()=>{on=null;return true}});
@@ -25,4 +26,4 @@ const see=async re=>{for(let i=0;i<100;i++){if(re.test((await p.locator('.xterm-
 ok(await see(/nas:\/data# *$/m),'เปิด terminal จากมือถือผ่าน VPN และ HTTPS');await p.tap('#paste');await p.fill('#text','ls -l docs/app.bin');await p.tap('button:text("ส่งและรัน")');ok(await see(/20971520/),'รันคำสั่งได้');await p.screenshot({path:a.shots+'/a5.png'});
 const q=await b.newPage({viewport:{width:420,height:900}});q.setDefaultTimeout(20000);q.on('pageerror',e=>bad.push(e.message));await q.goto(a.admin);await q.fill('input[type=password]',a.adminpw);await q.click('button:text("เข้าสู่ระบบ")');const sec=q.locator('section',{has:q.locator('h2:text("แอปบนมือถือ")')});await sec.waitFor();await sec.screenshot({path:a.shots+'/a4.png'});ok((await sec.textContent()).includes(U),'หน้าผู้ดูแลแสดงที่อยู่และ QR');
 for(const st of['off','enable','issuing'])await q.evaluate(st=>{S.app.https={state:st,name:S.app.https.name};draw()},st),await sec.screenshot({path:a.shots+'/a4-'+st+'.png'});
-ok(!bad.length,'ไม่มีข้อผิดพลาดในหน้า '+bad);await b.close()})().catch(e=>{console.error(e.message);process.exit(1)});
+ok(!bad.length,'ไม่มีข้อผิดพลาดในหน้า '+bad);await b.close()})().catch(async e=>{console.error(e.message);for(const x of b?b.contexts().flatMap(c=>c.pages()):[])console.error(x.url(),(await x.locator('body').innerText().catch(()=>'')).slice(0,300));process.exit(1)});

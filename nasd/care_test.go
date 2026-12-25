@@ -130,6 +130,24 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+// หลังถอดพูลแล้ว รอบดูแลที่ค้างอยู่ต้องไม่เขียนลงโฟลเดอร์เปล่าใต้พูล
+func TestNothingWritesAfterPoolCloses(t *testing.T) {
+	if _, err := os.Lstat(poolState); err == nil {
+		t.Skip("มี " + poolState + " อยู่แล้ว")
+	}
+	t.Cleanup(func() { os.RemoveAll(poolState) })
+	a := &App{}
+	a.closePool()
+	go a.scrub.load(time.Now())
+	go a.snaps.create(time.Now(), true)
+	time.Sleep(200 * time.Millisecond)
+	for _, d := range []string{poolState, snapDir} {
+		if _, err := os.Lstat(d); err == nil {
+			t.Errorf("%s ถูกเขียนหลังถอดพูล", d)
+		}
+	}
+}
+
 func TestParseScrub(t *testing.T) {
 	c, u := parseScrub("\tcsum_errors: 9\n\tcorrected_errors: 7\n\tuncorrectable_errors: 2\n\tunverified_errors: 0\n")
 	if c != 7 || u != 2 {

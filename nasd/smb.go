@@ -17,8 +17,17 @@ import (
 const (
 	smbConfPath = "/etc/ksmbd/ksmbd.conf"
 	smbUserPath = "/etc/ksmbd/ksmbdpwd.db"
-	smbVPNPath  = "/etc/ksmbd/vpn.users" // อ่านโดยแพตช์ใน build/patches
+	smbVPNPath  = "/etc/ksmbd/vpn.users"    // อ่านโดยแพตช์ใน build/patches
+	smbAnyPath  = "/etc/ksmbd/unknown.peer" // มีไฟล์นี้ = ยอมรับแม้เคอร์เนลไม่บอก IP เพราะไฟร์วอลล์กันแทนแล้ว
 )
+
+// smbRoot คือที่อยู่ของพูลที่ ksmbd ในเคอร์เนลมองเห็น
+func smbRoot() string {
+	if hosted != nil {
+		return hostPool
+	}
+	return dataDir
+}
 
 func smbConf(c Config) string {
 	var b strings.Builder
@@ -42,7 +51,7 @@ func smbConf(c Config) string {
 	directory mask = 0770
 	follow symlinks = no
 	vfs objects = streams_xattr
-`, s.Name, dataDir, s.Name)
+`, s.Name, smbRoot(), s.Name)
 		if len(s.Users) > 0 {
 			fmt.Fprintf(&b, "\tvalid users = %s\n", strings.Join(s.Users, ", "))
 		}
@@ -124,6 +133,28 @@ type smbServer struct {
 	cmd  *exec.Cmd
 	done chan struct{}
 	want bool
+	busy string // เหตุที่เปิด SMB บนเครื่องนี้ไม่ได้
+}
+
+func (s *smbServer) blockedBy() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.busy
+}
+
+// check ใช้บน Linux ที่มีอยู่แล้ว: เครื่องอาจไม่มี ksmbd หรือมี Samba อยู่ก่อน ส่วนอื่นของ NAS ต้องใช้ต่อได้
+func (s *smbServer) check() string {
+	hostModule("ksmbd")
+	if _, err := os.Stat("/sys/class/ksmbd-control"); err != nil {
+		return "Linux เครื่องนี้ไม่มีโมดูล ksmbd จึงเปิดแชร์แบบ SMB ไม่ได้ ยังใช้หน้าเว็บไฟล์ได้"
+	}
+	if !hostModule("nls_utf8") { // ถ้าไม่มี ksmbd จะอ่านชื่อไฟล์เป็น Latin-1 โดยไม่บอก ชื่อภาษาไทยบนดิสก์จะเพี้ยนหมด
+		return "Linux เครื่องนี้ขาดโมดูล nls_utf8 ชื่อไฟล์ภาษาไทยจะเพี้ยน จึงยังไม่เปิดแชร์แบบ SMB บน Ubuntu ให้สั่ง sudo apt install linux-modules-extra-" + unameRelease() + " แล้วรอครึ่งนาที"
+	}
+	if portTaken(6, 445) {
+		return "พอร์ต 445 มีโปรแกรมอื่นในเครื่องใช้อยู่ เช่น Samba จึงเปิดแชร์แบบ SMB ไม่ได้ ยังใช้หน้าเว็บไฟล์ได้"
+	}
+	return ""
 }
 
 func (s *smbServer) writeFiles(c Config) error {
@@ -135,6 +166,11 @@ func (s *smbServer) writeFiles(c Config) error {
 	}
 	if err := os.Rename(smbVPNPath+".new", smbVPNPath); err != nil {
 		return err
+	}
+	if hosted != nil && !hosted.peers {
+		if err := os.WriteFile(smbAnyPath, nil, 0600); err != nil {
+			return err
+		}
 	}
 	return os.WriteFile(smbUserPath, []byte(smbUsers(c)), 0600)
 }
@@ -152,6 +188,12 @@ func (s *smbServer) apply(c Config, drop bool) error {
 		}
 	} else {
 		s.stopLocked()
+		if hosted != nil {
+			if s.busy = s.check(); s.busy != "" {
+				return nil
+			}
+			saveBootFile(smbMarker, nil)
+		}
 		if err := s.startLocked(); err != nil {
 			return err
 		}
@@ -223,4 +265,7 @@ func (s *smbServer) stopLocked() {
 		<-s.done
 	}
 	s.cmd = nil
+	if hosted != nil {
+		os.Remove(bootDir + "/" + smbMarker)
+	}
 }

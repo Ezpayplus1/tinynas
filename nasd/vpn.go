@@ -34,7 +34,7 @@ const (
 	vpnBin      = "/bin/tailscaled"
 	vpnDir      = "/run/tailscale"
 	vpnState    = vpnDir + "/tailscaled.state"
-	vpnSock     = vpnDir + "/tailscaled.sock"
+	vpnOwnSock  = vpnDir + "/tailscaled.sock"
 	vpnSaved    = "tailscale.state" // บน USB
 	defaultCtrl = "https://controlplane.tailscale.com"
 )
@@ -59,6 +59,7 @@ type VPNStatus struct {
 	IP      string     `json:"ip,omitempty"`
 	Name    string     `json:"name,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
+	Host    bool       `json:"host,omitempty"` // ใช้ Tailscale ของ Linux ที่เราอาศัยอยู่
 	certs   bool       // บัญชีเปิด HTTPS Certificates แล้ว
 }
 
@@ -125,13 +126,22 @@ func (v *VPN) start(server string) error {
 	if v.cancel != nil {
 		return nil
 	}
+	if usesHostVPN() {
+		v.setStatus(VPNStatus{State: "starting", Host: true})
+		ctx, cancel := context.WithCancel(context.Background())
+		v.cancel, v.done = cancel, make(chan struct{})
+		go v.watchHost(ctx, v.done)
+		return nil
+	}
 	v.setStatus(VPNStatus{State: "starting"})
 	fail := func(err error) error {
 		v.setStatus(VPNStatus{State: "error", Detail: err.Error()})
 		return err
 	}
-	if err := unpack(v.archive, vpnBin, tailscaledSHA); err != nil {
-		return fail(err)
+	if hosted == nil {
+		if err := unpack(v.archive, vpnBin, tailscaledSHA); err != nil {
+			return fail(err)
+		}
 	}
 	if err := os.MkdirAll(vpnDir, 0700); err != nil {
 		return fail(err)
@@ -162,14 +172,16 @@ func (v *VPN) stop() {
 	<-v.done
 	v.cancel = nil
 	os.RemoveAll(vpnDir)
-	os.Remove(vpnBin) // คืนแรม
+	if hosted == nil {
+		os.Remove(vpnBin) // คืนแรม
+	}
 	v.setStatus(VPNStatus{})
 }
 
 func (v *VPN) supervise(ctx context.Context, done chan struct{}, server string, saved []byte) {
 	defer close(done)
 	for ctx.Err() == nil {
-		cmd := exec.Command(vpnBin, "-no-logs-no-support", "-tun", vpnIface, "-state", vpnState, "-statedir", vpnDir, "-socket", vpnSock, "-port", "41641")
+		cmd := exec.Command(vpnBin, "-no-logs-no-support", "-tun", vpnIface, "-state", vpnState, "-statedir", vpnDir, "-socket", vpnOwnSock, "-port", "41641")
 		cmd.Env = []string{"PATH=/bin", "HOME=" + vpnDir, "GOMEMLIMIT=40MiB", "GOGC=50", "TS_NO_LOGS_NO_SUPPORT=true"}
 		tail := &tailBuffer{}
 		cmd.Stdout, cmd.Stderr = tail, tail
@@ -256,6 +268,31 @@ func (v *VPN) configure(ctx context.Context, server string) error {
 		tsCall(ctx, "POST", "start", map[string]any{}, nil))
 }
 
+// vpnSock คือช่องคุยกับ tailscaled ตัวที่ใช้อยู่
+func vpnSock() string {
+	if usesHostVPN() {
+		return hostTSSock
+	}
+	return vpnOwnSock
+}
+
+// watchHost อ่านสถานะ Tailscale ของเครื่องอย่างเดียว ไม่เปลี่ยนอะไร
+func (v *VPN) watchHost(ctx context.Context, done chan struct{}) {
+	defer close(done)
+	for ; ctx.Err() == nil; sleepCtx(ctx, 2*time.Second) {
+		st, err := tsStatus(ctx)
+		if err != nil {
+			v.setStatus(VPNStatus{State: "error", Host: true, Detail: "ติดต่อ Tailscale ของ Linux เครื่องนี้ไม่ได้ ลองสั่ง sudo systemctl start tailscaled"})
+			continue
+		}
+		s, needLogin := st.view()
+		if s.Host = true; needLogin || st.BackendState == "Stopped" {
+			s = VPNStatus{State: "error", Host: true, Detail: "Tailscale ของ Linux เครื่องนี้ยังไม่ได้เชื่อมต่อ ลองสั่ง sudo tailscale up"}
+		}
+		v.setStatus(s)
+	}
+}
+
 // logout ลบเครื่องนี้ออกจากบัญชี
 func (v *VPN) logout() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -266,7 +303,7 @@ func (v *VPN) logout() error {
 var tsHTTP = &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 	DisableKeepAlives: true,
 	DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", vpnSock)
+		return (&net.Dialer{}).DialContext(ctx, "unix", vpnSock())
 	}}}
 
 func tsCall(ctx context.Context, method, path string, in, out any) error {

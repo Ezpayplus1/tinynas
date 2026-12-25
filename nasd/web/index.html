@@ -30,6 +30,7 @@ async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:
 const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+' '+u[i]};
 const diskName=d=>[h('b',{},d.name),' ',size(d.size),h('div',{class:'dim'},[d.model,d.serial&&'S/N '+d.serial].filter(Boolean).join(' · ')||'ไม่ทราบรุ่น')];
 let timer,S,qrOpen=false;
+const port=()=>S.host&&S.host.http!==80?':'+S.host.http:'';
 
 function form(title,fields,okText,submit,{danger,cancel=true,target,keep}={}){
  const err=h('div',{role:'alert'}),ok=h('button',{class:danger?'bad':'go',type:'submit'},okText);
@@ -120,7 +121,7 @@ function sendFile(path,file,show,writing){return new Promise((ok,no)=>{const x=n
 function updateForm(){const say=h('p',{class:'dim',role:'status'});form('อัปเดต TinyNAS',[h('p',{},'เลือกไฟล์ .update ที่ได้จากแหล่งที่เชื่อถือเท่านั้น'),h('input',{type:'file',name:'file',accept:'.update',required:true}),say],'ส่งไฟล์',
   async f=>{const{version:v}=await sendFile('update',f.file.files[0],t=>{say.textContent=t},'กำลังเขียนลง USB และตรวจซ้ำ อาจใช้เวลา 1-2 นาที').finally(()=>{say.textContent=''});await refresh();setTimeout(()=>switchBox(v),0)})}
 function switchBox(v){form('เปลี่ยนเป็นรุ่น '+v+'?',h('p',{},'NAS จะรีบูต ใช้เวลา 1-3 นาที ถ้ารุ่นนี้ทำงานไม่ครบ เครื่องจะกลับมารุ่น '+S.version+' เอง'),'รีบูตไปรุ่น '+v,async()=>{await api('update/switch',{});waitDialog('กำลังเปลี่ยนรุ่น',h('p',{},'หน้านี้จะกลับมาเองเมื่อเครื่องพร้อม แล้วให้เข้าสู่ระบบใหม่'));closeOnReturn=true},{keep:true})}
-function updateBox(){const u=S.update;return h('section',{},h('h2',{},'รุ่นของระบบ'),u.notice&&h('p',{},u.notice),
+function updateBox(){const u=S.update;if(S.host)return h('section',{},h('h2',{},'รุ่นของ TinyNAS'),h('div',{},'ใช้อยู่: ',h('b',{},S.version)),h('p',{class:'dim'},'อัปเดตโดยรันไฟล์ติดตั้งรุ่นใหม่บน Linux เครื่องนี้ ข้อมูลและการตั้งค่าอยู่ครบ'));return h('section',{},h('h2',{},'รุ่นของระบบ'),u.notice&&h('p',{},u.notice),
  h('div',{class:'row'},h('div',{},'ใช้อยู่: ',h('b',{},S.version),u.trial&&h('div',{class:'dim'},'กำลังตรวจว่ารุ่นนี้ทำงานครบ'))),u.other&&h('div',{class:'row'},h('div',{},'สำรองไว้: ',h('b',{},u.other)),h('button',{disabled:u.trial||u.busy,onclick:()=>switchBox(u.other)},'เปลี่ยนไปรุ่นนี้')),
  h('div',{class:'end'},h('button',{class:'go',disabled:u.trial||u.busy,onclick:updateForm},'อัปเดตจากไฟล์')))}
 // ---- ปลั๊กอิน ----
@@ -161,13 +162,15 @@ function vpnBox(){const v=S.vpn,off=v.state==='off',days=v.expires?Math.floor((n
   v.state==='starting'&&h('p',{class:'dim'},'กำลังเชื่อมต่อ…'),
   v.state==='approval'&&h('p',{},'รอเจ้าของบัญชี Tailscale อนุมัติเครื่องนี้'),
   v.state==='login'&&(v.url?h('div',{},h('p',{},'สแกนด้วยมือถือ หรือ ',h('a',{href:v.url,target:'_blank',rel:'noreferrer'},'เปิดลิงก์เข้าสู่ระบบ')),v.qr&&h('img',{src:v.qr,alt:'QR สำหรับเข้าสู่ระบบ VPN',class:'qr'})):h('p',{class:'dim'},'กำลังขอลิงก์เข้าสู่ระบบ…')),
-  v.state==='on'&&h('div',{},h('b',{},'เชื่อมต่อแล้ว'),h('div',{class:'dim'},'\\\\'+v.ip+' · http://'+(v.name||v.ip)),
+  v.state==='on'&&h('div',{},h('b',{},'เชื่อมต่อแล้ว'),h('div',{class:'dim'},'\\\\'+v.ip+' · http://'+(v.name||v.ip)+port()),
+   v.host&&h('p',{class:'dim'},'ใช้ Tailscale ที่ติดตั้งอยู่ใน Linux เครื่องนี้ TinyNAS ไม่เปลี่ยนการตั้งค่าของ Tailscale'),
+   S.host&&!S.host.smbvpn&&h('div',{class:'warn'},'แชร์แบบ SMB ผ่าน VPN ปิดอยู่ เพราะ Linux รุ่นนี้บอกไม่ได้ว่าใครต่อมาจาก VPN จะเปิดเองเมื่อผู้ใช้ทุกคนได้สิทธิ์ VPN ระหว่างนี้ใช้หน้าเว็บไฟล์ผ่าน VPN ได้ตามสิทธิ์ของแต่ละคน'),
    !S.users.some(u=>u.vpn)&&h('p',{class:'dim'},'ยังไม่มีผู้ใช้คนไหนเข้าไฟล์ผ่าน VPN ได้ เปิดให้รายคนในส่วนผู้ใช้'),
    days!==null&&h('div',{class:days<30?'warn':'dim'},'กุญแจหมดอายุใน '+days+' วัน แล้ว NAS จะหลุดจาก VPN ปิดวันหมดอายุได้ที่หน้า Machines ของ Tailscale (Disable key expiry)')),
   v.detail&&h('div',{class:v.state==='error'?'warn':'dim'},v.detail),
   h('div',{class:'end'},off?h('button',{class:'go',onclick:vpnForm},'เปิด VPN'):[
-   h('button',{class:'bad',onclick:()=>confirmBox('ออกจากบัญชี VPN?','เครื่องนี้จะถูกถอดออก เปิดอีกครั้งต้องเข้าสู่ระบบใหม่ ถ้าคุณกำลังเข้าผ่าน VPN จะหลุดทันที','ออกจากบัญชี','vpn/logout',{})},'ออกจากบัญชี'),
-   h('button',{onclick:()=>confirmBox('ปิด VPN?','จะเข้าได้เฉพาะในวงแลน ถ้าคุณกำลังเข้าผ่าน VPN จะหลุดทันที','ปิด VPN','vpn',{enabled:false})},'ปิด VPN')]))}
+   !v.host&&h('button',{class:'bad',onclick:()=>confirmBox('ออกจากบัญชี VPN?','เครื่องนี้จะถูกถอดออก เปิดอีกครั้งต้องเข้าสู่ระบบใหม่ ถ้าคุณกำลังเข้าผ่าน VPN จะหลุดทันที','ออกจากบัญชี','vpn/logout',{})},'ออกจากบัญชี'),
+   !v.host&&h('button',{onclick:()=>confirmBox('ปิด VPN?','จะเข้าได้เฉพาะในวงแลน ถ้าคุณกำลังเข้าผ่าน VPN จะหลุดทันที','ปิด VPN','vpn',{enabled:false})},'ปิด VPN')]))}
 function appBox(){const s=S.app.https,ds=S.app.devices,name=s.name||'tinynas.….ts.net';
  return h('section',{},h('h2',{},'แอปบนมือถือ'),
   s.state==='off'&&h('p',{class:'dim'},S.vpn.state==='off'?'ติดตั้ง TinyNAS เป็นแอปในโทรศัพท์และรับแจ้งเตือนในแอปได้ ต้องเปิด VPN ก่อน':'ติดตั้ง TinyNAS เป็นแอปในโทรศัพท์และรับแจ้งเตือนในแอปได้'),
@@ -180,12 +183,17 @@ function appBox(){const s=S.app.https,ds=S.app.devices,name=s.name||'tinynas.…
   ds.map(d=>h('div',{class:'row'},h('div',{},h('b',{},d.user),' '+d.label,h('div',{class:'dim'},'รับแจ้งเตือนตั้งแต่ '+when(d.since)),d.error&&h('div',{class:'warn'},d.error)),h('button',{class:'bad',onclick:()=>confirmBox('เลิกส่งแจ้งเตือนไปเครื่องนี้?',d.user+' · '+d.label+' จะไม่ได้รับแจ้งเตือน จนกว่าจะเปิดใหม่ในแอป','เลิกส่ง','app/remove',{name:d.id})},'เลิกส่ง'))),
   h('div',{class:'end'},s.state==='off'?h('button',{class:'go',disabled:S.vpn.state==='off',onclick:()=>confirmBox('เปิดแอปบนมือถือ?','ระบบจะขอใบรับรองจาก Let\'s Encrypt ในชื่อ '+name+' ชื่อนี้จะอยู่ในบันทึกสาธารณะของใบรับรองถาวร แต่เปิด NAS ได้เฉพาะเครื่องในบัญชี Tailscale ของคุณเหมือนเดิม','เปิดใช้','vpn/https',{enabled:true})},'เปิดใช้'):
    h('button',{onclick:()=>confirmBox('ปิดแอปบนมือถือ?','แอปที่ติดตั้งไว้จะเปิดไม่ได้ แต่ยังรับแจ้งเตือนอยู่ ไฟล์และผู้ใช้ไม่เปลี่ยน','ปิด','vpn/https',{enabled:false})},'ปิด')))}
+const growRoom=()=>{const q=S.host.places.find(q=>q.path===S.host.file);return q?q.max:0};
+const gbField=(max,min)=>field('ขนาด (GB) มากที่สุด '+max,'gb','number',{min,max,step:1,value:'',inputMode:'numeric'});
+function placeForm(){const ps=S.host.places,box=h('div',{}),fit=()=>box.replaceChildren(gbField(ps[sel.selectedIndex].max,1)),sel=h('select',{name:'path',onchange:fit},ps.map(p=>h('option',{value:p.path},p.path+' (ว่าง '+p.max+' GB)')));fit();
+ form('ใช้พื้นที่ว่างในเครื่องนี้',[h('p',{class:'dim'},'TinyNAS จะจองพื้นที่เป็นไฟล์เดียว ไฟล์เดิมในเครื่องไม่ถูกแตะ ขยายทีหลังได้ แต่ย่อไม่ได้ ถ้าดิสก์นี้พัง ข้อมูลใน NAS หายไปด้วย'),h('label',{},'วางไว้ที่',sel),box],'จองพื้นที่',f=>api('pool/file',{path:f.path.value,size:+f.gb.value}))}
+function growForm(){const now=Math.round(S.disks.find(d=>d.use==='pool').size/1e9),max=now+growRoom();form('ขยายพื้นที่',[h('p',{class:'dim'},'ตอนนี้ '+now+' GB ใช้งานต่อได้ระหว่างขยาย'),gbField(max,now+1)],'ขยาย',f=>api('pool/file',{size:+f.gb.value}))}
 const states={none:'ยังไม่มีที่เก็บข้อมูล',opening:'กำลังเปิดดิสก์…',ok:'ปกติ',degraded:'ดิสก์ขาด',rebuilding:'กำลังคัดลอกไปดิสก์ใหม่',missing:'ไม่พบดิสก์',error:'ผิดพลาด'};
 function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,ip=S.ips[0]||location.hostname,found=Object.entries(S.found);
  app.replaceChildren(
  h('header',{},h('h1',{},'TinyNAS'),h('a',{href:'/'},'เปิดไฟล์'),h('span',{},'แรม '+size(S.mem_used)+' / '+size(S.mem_total)),h('span',{},'เปิดมา '+Math.floor(S.uptime/3600)+' ชม. '+Math.floor(S.uptime%3600/60)+' นาที')),
  h('section',{},h('h2',{},'พื้นที่เก็บข้อมูล'),
-  mounted?[h('div',{},size(p.total-p.free)+' จาก '+size(p.total)+' · '+(p.mirror?'สำเนาคู่':'ดิสก์เดียว ไม่มีสำเนา')),h('div',{class:'bar'},h('i',{style:'width:'+Math.max(1,100*(1-p.free/p.total))+'%'}))]:h('p',{class:'dim'},states[p.state]),
+  mounted?[h('div',{},size(p.total-p.free)+' จาก '+size(p.total)+' · '+(p.mirror?'สำเนาคู่':S.host&&S.host.file?'อยู่ในไฟล์ '+S.host.file+' ไม่มีสำเนา':'ดิสก์เดียว ไม่มีสำเนา')),h('div',{class:'bar'},h('i',{style:'width:'+Math.max(1,100*(1-p.free/p.total))+'%'}))]:h('p',{class:'dim'},states[p.state]),
   p.state==='rebuilding'&&h('p',{},states.rebuilding+' '+(p.progress||'')),
   p.detail&&h('div',{class:'warn'},p.detail),
   p.errors>0&&h('div',{class:'warn'},'พบข้อผิดพลาดจากดิสก์ '+p.errors+' ครั้ง ควรสำรองข้อมูลและเตรียมเปลี่ยนดิสก์ ',h('button',{onclick:()=>confirmBox('ล้างตัวนับ?','ใช้หลังจากแก้สาเหตุแล้ว เช่น เปลี่ยนสาย','ล้างตัวนับ','pool/clearerrors',{})},'ล้างตัวนับ')),
@@ -194,19 +202,22 @@ function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,
   h('div',{class:'end'},
    p.state==='degraded'&&free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('เปลี่ยนดิสก์ที่หายไป',free,1,'ล้างแล้วคัดลอก','pool/replace','ข้อมูลจากลูกที่เหลือจะถูกคัดลอกมาลูกใหม่ ซึ่งต้องใหญ่ไม่น้อยกว่าลูกเดิม')},'เปลี่ยนดิสก์'),
    !mounted&&p.state!=='opening'&&[found.map(([id,l])=>h('button',{onclick:()=>form('ใช้ข้อมูลเดิม',h('p',{},'เปิด '+l+' ที่พบในดิสก์โดยไม่ลบข้อมูล จากนั้นเพิ่มแชร์ด้วยชื่อโฟลเดอร์เดิมเพื่อเห็นไฟล์'),'เปิดใช้',()=>api('pool/import',{uuid:id}))},'ใช้ '+l+' เดิม')),
-    free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('สร้างที่เก็บข้อมูล',free,2,'ล้างดิสก์แล้วสร้าง','pool','1 ลูก = ได้พื้นที่เต็มแต่ดิสก์พังข้อมูลหาย · 2 ลูก = เก็บสำเนาคู่ พังได้หนึ่งลูก')},'สร้างที่เก็บข้อมูล')])),
- h('section',{},h('h2',{},'แชร์'),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+(s.users.length?s.users.join(', '):'ผู้ใช้ทุกคน'))),
+    free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('สร้างที่เก็บข้อมูล',free,2,'ล้างดิสก์แล้วสร้าง','pool','1 ลูก = ได้พื้นที่เต็มแต่ดิสก์พังข้อมูลหาย · 2 ลูก = เก็บสำเนาคู่ พังได้หนึ่งลูก')},S.host?'ใช้ดิสก์ว่างทั้งลูก':'สร้างที่เก็บข้อมูล'),
+    S.host&&!S.host.file&&S.host.places.length>0&&h('button',{class:free.length?'':'go',onclick:placeForm},'ใช้พื้นที่ว่างในเครื่องนี้')],
+   mounted&&S.host&&S.host.file&&h('button',{disabled:!growRoom(),onclick:growForm},'ขยายพื้นที่'))),
+ h('section',{},h('h2',{},'แชร์'),S.host&&S.host.smb&&h('div',{class:'warn'},S.host.smb),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+(s.users.length?s.users.join(', '):'ผู้ใช้ทุกคน'))),
    h('button',{onclick:()=>shareForm(s)},'สิทธิ์'),h('button',{class:'bad',onclick:()=>confirmBox('เลิกแชร์ '+s.name+'?','ไฟล์ยังอยู่ในดิสก์ เพิ่มแชร์ชื่อเดิมเพื่อเปิดอีกครั้ง คนที่กำลังเชื่อมต่อจะหลุดชั่วครู่','เลิกแชร์','share/delete',{name:s.name})},'เลิกแชร์'))),
+  S.host&&S.shares.length>0&&h('p',{class:'dim'},'จาก Linux เครื่องนี้เองเปิดได้ที่ smb://localhost ตัวไฟล์อยู่ที่ '+S.host.dir),
   !S.shares.length&&h('p',{class:'dim'},!mounted?'สร้างที่เก็บข้อมูลก่อน':S.users.length?'ยังไม่มีแชร์':'เพิ่มผู้ใช้ก่อน แล้วค่อยเพิ่มแชร์'),
   h('div',{class:'end'},h('button',{class:'go',disabled:!mounted||p.state==='degraded',onclick:()=>shareForm()},'เพิ่มแชร์'))),
  snapBox(), vpnBox(), appBox(), pluginBox(), notifyBox(),
  h('section',{},h('h2',{},'ผู้ใช้'),S.users.map(({name:u,vpn})=>h('div',{class:'row'},h('div',{},h('b',{},u),h('div',{class:'dim'},vpn?'ในบ้านและผ่าน VPN':'เฉพาะในบ้าน')),h('button',{onclick:()=>confirmBox((vpn?'ปิด':'เปิด')+' VPN ให้ '+u+'?',vpn?u+' จะเข้าไฟล์ได้เฉพาะในบ้าน คนที่กำลังเชื่อมต่อจะหลุดชั่วครู่':u+' จะเข้าไฟล์จากนอกบ้านผ่าน VPN ได้ ด้วยรหัสผ่านเดิม',vpn?'ปิด VPN':'เปิด VPN','user/vpn',{name:u,enabled:!vpn})},vpn?'ปิด VPN':'เปิด VPN'),h('button',{onclick:()=>userForm(u)},'เปลี่ยนรหัส'),h('button',{class:'bad',onclick:()=>confirmBox('ลบผู้ใช้ '+u+'?','ไฟล์ในแชร์ไม่ถูกลบ','ลบผู้ใช้','user/delete',{name:u})},'ลบ'))),
   h('div',{class:'end'},h('button',{class:'go',onclick:()=>userForm()},'เพิ่มผู้ใช้'))),
- netBox(), updateBox(),
+ ...(S.host?[]:[netBox()]), updateBox(),
  h('section',{},h('h2',{},'เครื่อง'),h('div',{class:'end',style:'justify-content:flex-start;flex-wrap:wrap;margin:0'},
    h('button',{onclick:()=>{location.href='/admin/terminal'}},'Terminal'),
-  h('button',{onclick:()=>confirmBox('ปิดเครื่อง?','การเชื่อมต่อทั้งหมดจะหลุด','ปิดเครื่อง','power',{action:'off'})},'ปิดเครื่อง'),
-  h('button',{onclick:()=>confirmBox('รีบูต?','การเชื่อมต่อทั้งหมดจะหลุดชั่วครู่','รีบูต','power',{action:'reboot'})},'รีบูต'),
+  !S.host&&h('button',{onclick:()=>confirmBox('ปิดเครื่อง?','การเชื่อมต่อทั้งหมดจะหลุด','ปิดเครื่อง','power',{action:'off'})},'ปิดเครื่อง'),
+  S.host?h('button',{onclick:()=>confirmBox('เริ่ม TinyNAS ใหม่?','การเชื่อมต่อกับ NAS จะหลุดชั่วครู่ Linux เครื่องนี้ไม่รีบูต','เริ่มใหม่','power',{action:'reboot'})},'เริ่ม TinyNAS ใหม่'):h('button',{onclick:()=>confirmBox('รีบูต?','การเชื่อมต่อทั้งหมดจะหลุดชั่วครู่','รีบูต','power',{action:'reboot'})},'รีบูต'),
   h('button',{onclick:()=>form('เปลี่ยนรหัสผู้ดูแล',[field('รหัสผ่านเดิม','old','password',{autocomplete:'current-password'}),newPw('รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)')],'เปลี่ยน',f=>api('admin',{old:f.old.value,password:samePw(f)}))},'เปลี่ยนรหัสผู้ดูแล'),
   h('button',{onclick:()=>api('logout',{}).then(start)},'ออกจากระบบ')),h('p',{class:'dim'},'TinyNAS '+S.version+' · '+S.ips.join(', '))))}
 start();

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -294,6 +296,10 @@ func startShell() (*termSession, error) {
 	cmd.Env = []string{"PATH=/bin", "HOME=/", "TERM=xterm-256color", "LANG=C.UTF-8", "USER=nas", "PAGER=less", "GOGC=off", "GOMAXPROCS=1",
 		`PS1=\[\e[32m\]nas\[\e[0m\]:\w# `}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if hosted != nil {
+		cmd.SysProcAttr.Cloneflags = syscall.CLONE_NEWNS
+		cmd.Args = append(cmd.Args, strconv.Itoa(nasID))
+	}
 	if err := cmd.Start(); err != nil {
 		pty.Close()
 		return nil, err
@@ -323,20 +329,34 @@ func shellMain() {
 	if !mounted(dataDir) {
 		dir = "/"
 	}
+	killer, err := os.OpenFile(termCgroup+"/cgroup.kill", os.O_WRONLY, 0)
+	if err != nil {
+		logf("terminal: %v", err)
+		os.Exit(1)
+	}
 	last, _ := strconv.Atoi(sysStr("/proc/sys/kernel/cap_last_cap"))
 	caps := make([]uintptr, last+1)
 	for i := range caps {
 		caps[i] = uintptr(i)
 	}
+	if len(os.Args) == 2 { // บน Linux ที่มีอยู่แล้ว
+		nasID, _ = strconv.Atoi(os.Args[1])
+		runtime.LockOSThread() // ตัวกรองเป็นของเธรด ต้องเปิด shell จากเธรดเดียวกัน
+		if err := errors.Join(confineShell(), filterSyscalls()); err != nil {
+			logf("terminal: %v", err)
+			os.Exit(1)
+		}
+		caps = shellCaps
+	}
 	pid, err := syscall.ForkExec("/bin/busybox", []string{"-sh"}, &syscall.ProcAttr{Dir: dir, Env: os.Environ(), Files: []uintptr{tty, tty, tty},
 		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, UseCgroupFD: true, CgroupFD: cg,
-			Credential: &syscall.Credential{Uid: nasID, Gid: nasID}, AmbientCaps: caps}})
+			Credential: &syscall.Credential{Uid: uint32(nasID), Gid: uint32(nasID)}, AmbientCaps: caps}})
 	if err != nil {
 		logf("terminal: %v", err)
 		os.Exit(1)
 	}
 	syscall.Close(tty)
-	kill := func() { os.WriteFile(termCgroup+"/cgroup.kill", []byte("1"), 0644) }
+	kill := func() { killer.Write([]byte("1")) }
 	go func() { <-term; kill() }()
 	for {
 		switch p, err := syscall.Wait4(-1, nil, 0, nil); {
@@ -349,9 +369,10 @@ func shellMain() {
 	}
 }
 
+// mounted บอกว่ามี Btrfs เปิดอยู่ตรงนั้น (รากของ Btrfs เป็นเลข 256 เสมอ)
 func mounted(dir string) bool {
 	var a, b unix.Stat_t
-	return unix.Stat(dir, &a) == nil && unix.Stat("/", &b) == nil && a.Dev != b.Dev
+	return unix.Stat(dir, &a) == nil && unix.Stat("/", &b) == nil && a.Dev != b.Dev && a.Ino == 256
 }
 
 // open คืนตั๋วสำหรับต่อเข้า terminal ที่เปิดอยู่ หรือเปิดใหม่ถ้ายังไม่มี ตั๋วเก่าใช้ไม่ได้อีก
@@ -445,7 +466,12 @@ func (a *App) terminalRoutes(m *http.ServeMux) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws://"+
 			r.Host+" wss://"+r.Host+"; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
-		w.Write(terminalHTML)
+		page := terminalHTML
+		if hosted != nil {
+			page = bytes.Replace(page, []byte("มีสิทธิ์ครบทุกอย่างในเครื่อง ไม่มีการถามยืนยัน พิมพ์ผิดอาจลบข้อมูลทั้งหมดได้"),
+				[]byte("แก้และลบได้ทุกไฟล์ในแชร์โดยไม่ถามยืนยัน แต่ยุ่งกับส่วนอื่นของ Linux เครื่องนี้ไม่ได้"), 1)
+		}
+		w.Write(page)
 	})
 	m.HandleFunc("GET /admin/xterm.js", func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {

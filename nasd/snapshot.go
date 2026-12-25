@@ -373,7 +373,7 @@ func mkParents(r *os.Root, dir string) error {
 	if err := r.Mkdir(dir, 0770); err != nil {
 		return err
 	}
-	return r.Lchown(dir, 1000, 1000)
+	return r.Lchown(dir, nasID, nasID)
 }
 
 func (s *Snapshots) copyTree(src, dst *os.Root, from, to string, cancel <-chan struct{}) error {
@@ -448,7 +448,7 @@ func copyFile(in *os.File, fi fs.FileInfo, dst *os.Root, to string) error {
 
 // copyMeta คัดลอกเจ้าของ เวลา และ xattr (ksmbd เก็บคุณสมบัติไฟล์ของ Windows ไว้ใน xattr)
 func copyMeta(in, out *os.File, fi fs.FileInfo) error {
-	if err := out.Chown(1000, 1000); err != nil {
+	if err := out.Chown(nasID, nasID); err != nil {
 		return err
 	}
 	ip, op := fmt.Sprintf("/proc/self/fd/%d", in.Fd()), fmt.Sprintf("/proc/self/fd/%d", out.Fd())

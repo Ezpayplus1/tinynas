@@ -59,7 +59,7 @@ func (h *HTTPS) ready() string {
 
 func (a *App) appURL() string {
 	if n, v := a.https.ready(), a.vpn.status(); n != "" && v.State == "on" && v.Name == n { // เปลี่ยนชื่อเครื่องแล้วต้องรอใบใหม่
-		return "https://" + n
+		return "https://" + n + webPort(httpsPort(), 443)
 	}
 	return ""
 }
@@ -211,7 +211,7 @@ func (a *App) toHTTPS(w http.ResponseWriter, r *http.Request) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	name := strings.TrimPrefix(u, "https://")
+	name, _, _ := strings.Cut(strings.TrimPrefix(u, "https://"), ":")
 	short, _, _ := strings.Cut(name, ".")
 	if r.TLS != nil || u == "" || !fromVPN(r) || !strings.EqualFold(host, name) && !strings.EqualFold(host, short) {
 		return false
@@ -230,11 +230,15 @@ func (quietTLS) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (a *App) serveTLS(addr string, h http.Handler) error {
-	s := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+func (a *App) serveTLS(port int, h http.Handler) error {
+	s := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 		ErrorLog:     log.New(quietTLS{}, "", 0),
 		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, // HTTP/1.1 แบบเดียวกับพอร์ต 80 ที่ทดสอบการส่งไฟล์แล้ว
 		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: a.https.get}}
-	return s.ListenAndServeTLS("", "")
+	l, err := listenWeb(port)
+	if err != nil {
+		return err
+	}
+	return s.ServeTLS(l, "", "")
 }

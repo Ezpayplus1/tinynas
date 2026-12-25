@@ -327,7 +327,7 @@ func makeDir(root *os.Root, dir, name string) error {
 	if err := root.Chmod(p, 0770); err != nil {
 		return err
 	}
-	return root.Lchown(p, 1000, 1000)
+	return root.Lchown(p, nasID, nasID)
 }
 
 // renameTo ไม่เขียนทับของเดิม: ไฟล์ใช้ Link ซึ่งล้มเหลวเองเมื่อชื่อซ้ำ
@@ -447,7 +447,7 @@ func receiveFile(root *os.Root, dir, name string, body io.Reader, size int64, mt
 	if n != size {
 		return "", errors.New("ไฟล์มาไม่ครบ")
 	}
-	if err := errors.Join(f.Chmod(0660), f.Chown(1000, 1000)); err != nil {
+	if err := errors.Join(f.Chmod(0660), f.Chown(nasID, nasID)); err != nil {
 		return "", err
 	}
 	if ms, err := strconv.ParseInt(mtime, 10, 64); err == nil && ms > 0 && ms < time.Now().Add(24*time.Hour).UnixMilli() {

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/unix"
 )
 
 const dataDir = "/data"
@@ -25,6 +28,10 @@ type Pool struct {
 	detail   string
 	progress string
 	event    func(Alert) // แจ้งเหตุการณ์ครั้งเดียว
+
+	hold *os.File // บน Linux ที่มีอยู่แล้ว: เปิดค้างไว้ คนในเครื่องจะได้ umount พูลใต้เราไม่ได้
+	loop *os.File // พูลในไฟล์
+	file string
 }
 
 type PoolStatus struct {
@@ -153,12 +160,22 @@ func (p *Pool) open(uuid string, wait time.Duration) error {
 		opts, state = "degraded", "degraded"
 		detail = "ดิสก์หายไปหนึ่งลูก เปิดแบบอ่านอย่างเดียวเพื่อกันข้อมูลเสียหาย"
 	}
-	if err := syscall.Mount(dev, dataDir, "btrfs", flags, opts); err != nil {
+	mount := syscall.Mount
+	if hosted != nil {
+		mount = func(dev, _, _ string, flags uintptr, opts string) error { return hosted.mountPool(dev, flags, opts) }
+	}
+	if p.loop != nil {
+		opts = strings.TrimPrefix(opts+",nodiscard", ",") // discard จะคืนเนื้อที่ที่จองไว้ให้เครื่อง
+	}
+	if err := mount(dev, dataDir, "btrfs", flags, opts); err != nil {
 		p.set("error", "เปิดพูลไม่ได้: "+err.Error())
 		return err
 	}
 	p.mu.Lock()
 	p.mounted = true
+	if hosted != nil {
+		p.hold, _ = os.Open(dataDir)
+	}
 	p.mu.Unlock()
 	p.set(state, detail)
 	if resuming {
@@ -172,6 +189,9 @@ func mkfsArgs(names []string) ([]string, error) {
 	switch len(names) {
 	case 1:
 		a = append(a, "-d", "single", "-m", "dup")
+		if strings.HasPrefix(names[0], "loop") {
+			a = append(a, "-K")
+		}
 	case 2:
 		a = append(a, "-d", "raid1", "-m", "raid1")
 	default:
@@ -183,11 +203,54 @@ func mkfsArgs(names []string) ([]string, error) {
 	return a, nil
 }
 
+// wipe ล้างตารางพาร์ทิชันเดิมที่หัวและท้ายดิสก์ แล้วให้เคอร์เนลลืมพาร์ทิชันเก่า
+// ถ้าเหลือไว้ Linux และ Windows จะยังเห็นพาร์ทิชันเก่าทับอยู่บนพูล และมีคนเผลอเปิดเขียนได้
+// mkfs.btrfs ล้างให้เหมือนกัน แต่สั่ง TRIM ต่อทันที ศูนย์ที่ยังไม่ลงดิสก์จึงหายไป เหลือของเดิมในไดรฟ์ที่ไม่คืนศูนย์หลัง TRIM
+func wipe(dev string) error {
+	f, err := os.OpenFile(dev, os.O_RDWR|unix.O_EXCL, 0)
+	if err != nil {
+		return err
+	}
+	zero := make([]byte, 2<<20)
+	end, err := f.Seek(0, io.SeekEnd)
+	if err == nil {
+		_, err = f.WriteAt(zero, 0)
+	}
+	if err == nil {
+		_, err = f.WriteAt(zero, max(0, end-int64(len(zero))))
+	}
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	for range 20 { // udev ของเครื่องอาจกำลังอ่านพาร์ทิชันเก่าอยู่
+		if f, err = os.Open(dev); err != nil {
+			return err
+		}
+		err = unix.IoctlSetInt(int(f.Fd()), unix.BLKRRPART, 0)
+		f.Close()
+		if err != syscall.EBUSY {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err != nil { // ตารางบนดิสก์ถูกล้างแล้ว พาร์ทิชันเก่าจะหายไปเองเมื่อรีบูต
+		logf("%s: rescan partitions: %v", dev, err)
+	}
+	return nil
+}
+
 // format ล้างดิสก์แล้วคืน UUID ของพูลใหม่
 func format(names []string) (string, error) {
 	args, err := mkfsArgs(names)
 	if err != nil {
 		return "", err
+	}
+	for _, n := range names {
+		if !strings.HasPrefix(n, "loop") {
+			if err := wipe("/dev/" + n); err != nil {
+				return "", err
+			}
+		}
 	}
 	if err := run(5*time.Minute, "/bin/mkfs.btrfs", args...); err != nil {
 		return "", err
@@ -221,6 +284,9 @@ func (p *Pool) replace(name string) error {
 	}
 	if err := p.remountRW(); err != nil {
 		return fmt.Errorf("เปิดเขียนพูลไม่ได้: %w", err)
+	}
+	if err := wipe("/dev/" + name); err != nil {
+		return err
 	}
 	p.set("rebuilding", "")
 	go p.rebuild(missing, "/dev/"+name)
@@ -275,6 +341,10 @@ func (p *Pool) close() {
 	if !p.mounted {
 		return
 	}
+	if hosted != nil {
+		p.closeHosted()
+		return
+	}
 	syscall.Sync()
 	for range 20 {
 		if syscall.Unmount(dataDir, 0) == nil {
@@ -286,4 +356,24 @@ func (p *Pool) close() {
 	logf("cannot unmount pool, remounting read-only")
 	syscall.Mount("", dataDir, "", syscall.MS_REMOUNT|syscall.MS_RDONLY, "")
 	syscall.Sync()
+}
+
+// closeHosted: คนในเครื่องอาจเปิดไฟล์ค้างไว้ บริการต้องหยุดได้อยู่ดี พูลจะปิดจริงเมื่อเขาปิดไฟล์
+func (p *Pool) closeHosted() {
+	if p.hold != nil {
+		unix.Syncfs(int(p.hold.Fd()))
+		p.hold.Close()
+		p.hold = nil
+	}
+	err := syscall.Unmount(dataDir, 0)
+	for n := 0; err != nil && n < 20; n++ {
+		time.Sleep(250 * time.Millisecond)
+		err = syscall.Unmount(dataDir, 0)
+	}
+	if err != nil {
+		logf("someone on this computer still uses %s, it will close when they are done", hostPool)
+		syscall.Unmount(dataDir, unix.MNT_DETACH)
+	}
+	p.mounted = false
+	p.detach()
 }

@@ -1,0 +1,106 @@
+"""Ubuntu ใน QEMU สำหรับทดสอบ TinyNAS ที่ติดตั้งบน Linux ที่มีอยู่แล้ว
+ต้องมี $TINYNAS_UBUNTU/{base-<รุ่น>.qcow2,id} ซึ่งสร้างด้วย test/ubuntu.sh"""
+import fcntl, os, shutil, socket, subprocess, tempfile, time
+from vm import VM, OUT, free_port
+
+BASE = os.environ.get("TINYNAS_UBUNTU", os.path.join(os.path.dirname(OUT), "ubuntu"))
+RUN = os.path.join(OUT, "tinynas-linux.run")
+if os.path.exists(RUN):  # สำเนาของชุดนี้เอง บิลด์ใหม่ระหว่างทดสอบได้โดยตัวติดตั้งไม่เปลี่ยนกลางทาง
+    _copy = tempfile.NamedTemporaryFile(prefix="tinynas-", suffix=".run"); shutil.copyfile(RUN, _copy.name); RUN = _copy.name
+
+class Linux(VM):
+    def __init__(self, work, release="noble", mem=1024):
+        self.work, self.mem, self.p, self.cookie, self.release = work, mem, None, "", release
+        os.makedirs(work, exist_ok=True)
+        self.log = os.path.join(work, "console.log"); open(self.log, "w").close()
+        self.addr, self.fwd, self.ports, self.http = "127.0.0.1", [], {}, 80
+        self.root = os.path.join(work, "root.qcow2")
+
+    def _run(self, extra=()):
+        self.web, self.smb, self.sshp = (free_port() for _ in range(3))
+        self.ports = {p: free_port() for p in self.fwd}
+        fwd = "".join(f",hostfwd=tcp:127.0.0.1:{h}-:{g}" for g, h in {self.http: self.web, 445: self.smb, 22: self.sshp, **self.ports}.items())
+        self.mon = os.path.join(self.work, "mon.sock")
+        self.p = subprocess.Popen(["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-accel", "tcg,thread=multi", "-smp", "2", "-m", str(self.mem),
+             "-display", "none", "-serial", "file:" + self.log, "-monitor", f"unix:{self.mon},server,nowait", "-device", "virtio-scsi-pci,id=scsi",
+             "-drive", f"if=none,id=root,format=qcow2,file={self.root}", "-device", "virtio-blk,drive=root,bootindex=0", "-netdev", f"user,id=n{fwd}", "-device", "virtio-net,netdev=n", *extra])
+
+    def _up(self, limit=240):
+        t = time.time()
+        while self.sh("true", check=False)[0]:
+            if time.time() - t > limit: raise Exception("Ubuntu ไม่ขึ้น: " + open(self.log, errors="replace").read()[-2000:])
+            time.sleep(1)
+
+    def _ask(self, cmd):
+        """สั่ง QEMU แล้วรอคำตอบ"""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(60); s.connect(self.mon); f = s.makefile("rwb", buffering=0); b = b""
+            for c in (None, cmd):
+                if c: b = b""; f.write(c.encode() + b"\n")
+                while not b.endswith(b"(qemu) "): b += f.read(4096)
+            return b.decode(errors="replace")
+
+    def _resume(self):
+        """สถานะถูกเก็บขณะหยุดเครื่องไว้ จึงต้องสั่งให้เดินต่อ"""
+        for _ in range(100):
+            if os.path.exists(self.mon) and "running" in self._ask("info status"): return
+            if os.path.exists(self.mon): self._ask("cont")
+            time.sleep(.2)
+        raise Exception("เครื่องที่เก็บสถานะไว้ไม่เดินต่อ")
+
+    def start(self, disks=()):
+        """เริ่มต่อจาก Ubuntu ที่บูตเสร็จแล้ว (บูตจริงครั้งละเกือบสองนาที) แล้วเสียบดิสก์ การรีบูตหลังจากนี้เป็นของจริง"""
+        disk, state = warm(self.release, self.mem)
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", disk, "-F", "qcow2", self.root], check=True)
+        self._run(["-incoming", f"exec:cat {state}"]); self._resume(); self._up(60); self.sh(f"date -s @{time.time():.0f}")
+        for i, d in enumerate(disks):
+            self._ask(f"drive_add 0 if=none,id=d{i},format=raw,file={d}"); self._ask(f"device_add scsi-hd,drive=d{i},bus=scsi.0,serial=S{os.path.basename(d)}")
+            n = "sd" + chr(97 + i); self.sh(f"for i in $(seq 50); do [ -b /dev/{n} ] && exit 0; sleep .2; done; exit 1")
+        if disks: self.sh("udevadm settle")
+
+    def _ssh(self, prog, port):
+        return [prog, "-i", os.path.join(BASE, "id"), port, str(self.sshp), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10"]
+
+    def sh(self, cmd, check=True, limit=300, root=True):
+        """สั่งงานใน Ubuntu ผ่าน SSH คืน (รหัส, ข้อความ)"""
+        r = subprocess.run(self._ssh("ssh", "-p") + ["somchai@127.0.0.1", "sudo bash -s" if root else "bash -s"], input=cmd, capture_output=True, text=True, timeout=limit)
+        if check and r.returncode: raise AssertionError(f"คำสั่งล้มเหลว ({r.returncode}): {cmd}\n{r.stdout}{r.stderr}")
+        return r.returncode, r.stdout + r.stderr
+
+    def out(self, cmd, **k): return self.sh(cmd, **k)[1].strip()
+
+    def send(self, src, dst):
+        subprocess.run(self._ssh("scp", "-P") + [src, "somchai@127.0.0.1:" + dst], check=True, capture_output=True)
+
+    def tunnel(self, port):
+        """พอร์ตในเครื่องทดสอบที่ไปโผล่เป็น localhost ของ Ubuntu"""
+        p = free_port(); self.fw = subprocess.Popen(self._ssh("ssh", "-p") + ["-N", "-L", f"127.0.0.1:{p}:127.0.0.1:{port}", "somchai@127.0.0.1"])
+        for _ in range(40):
+            try: socket.create_connection(("127.0.0.1", p), 1).close(); return p
+            except OSError: time.sleep(.5)
+        raise AssertionError("ssh -L ไม่ขึ้น")
+
+    def unforward(self): self.fw.kill(); self.fw.wait()
+
+    def install(self, *a, run=RUN, check=True):
+        self.send(run, "/tmp/tinynas.run")
+        return self.sh("sh /tmp/tinynas.run " + " ".join(a), check=check)
+
+def warm(release, mem):
+    """คืน (ดิสก์, สถานะเครื่อง) ที่บูตเสร็จแล้ว สร้างครั้งแรกครั้งเดียวต่อรุ่น"""
+    disk, state = (os.path.join(BASE, f"warm-{release}.{x}") for x in ("qcow2", "state")); base = os.path.join(BASE, f"base-{release}.qcow2")
+    with open(os.path.join(BASE, f"warm-{release}.lock"), "w") as l:
+        fcntl.flock(l, fcntl.LOCK_EX)
+        if os.path.exists(state) and os.path.getmtime(state) > os.path.getmtime(base): return disk, state
+        v = Linux(os.path.join(BASE, "warm-" + release), release, mem); v.root = disk
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", base, "-F", "qcow2", disk], check=True)
+        try:
+            v._run(); v._up(); v.sh("systemctl is-system-running --wait; sync; sleep 3", check=False)
+            v._ask("stop"); v._ask("migrate_set_parameter max-bandwidth 4G"); v._ask(f"migrate \"exec:cat > {state}.new\"")
+            while "completed" not in (s := v._ask("info migrate")):
+                if "failed" in s: raise Exception(s)
+                time.sleep(.5)
+            v.monitor("quit"); v.p.wait(20); os.rename(state + ".new", state)
+        finally: v.kill()
+    return disk, state

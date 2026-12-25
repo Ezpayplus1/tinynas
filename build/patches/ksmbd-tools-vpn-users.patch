@@ -2,24 +2,39 @@ TinyNAS: ผู้ที่ต่อมาจากช่วง IP ของ VPN
 /etc/ksmbd/vpn.users อ่านไฟล์ไม่ได้ = ไม่ให้เข้า
 --- a/tools/management/tree_conn.c
 +++ b/tools/management/tree_conn.c
-@@ -16,6 +16,34 @@
+@@ -16,6 +16,49 @@
  #include "management/user.h"
  #include "tools.h"
  
 +#include <arpa/inet.h>
 +#include <stdio.h>
++#include <string.h>
 +#include <strings.h>
++#include <unistd.h>
 +
 +/* TinyNAS: peers inside the VPN range must be listed in vpn.users */
 +static int tinynas_vpn_denied(const char *peer, const char *account)
 +{
++	struct in6_addr a6;
 +	struct in_addr a;
 +	char line[128];
 +	int denied = 1;
 +	FILE *f;
 +
-+	if (inet_pton(AF_INET, peer, &a) != 1)
-+		return 1;
++	if (inet_pton(AF_INET6, peer, &a6) == 1) {
++		if (IN6_IS_ADDR_LOOPBACK(&a6))
++			return 0;
++		if (!IN6_IS_ADDR_V4MAPPED(&a6))
++			return 1;
++		/* IPv4 client on an IPv6 socket */
++		memcpy(&a, &a6.s6_addr[12], sizeof(a));
++	} else if (inet_pton(AF_INET, peer, &a) != 1) {
++		/*
++		 * No address: Linux 6.18 and later do not fill it in. nasd creates
++		 * this file only when its firewall already keeps unlisted users out.
++		 */
++		return access("/etc/ksmbd/unknown.peer", F_OK) != 0;
++	}
 +	if ((ntohl(a.s_addr) & 0xffc00000) != 0x64400000)
 +		return 0;
 +	f = fopen("/etc/ksmbd/vpn.users", "re");
@@ -37,7 +52,7 @@ TinyNAS: ผู้ที่ต่อมาจากช่วง IP ของ VPN
  static struct ksmbd_tree_conn *new_ksmbd_tree_conn(void)
  {
  	struct ksmbd_tree_conn *conn;
-@@ -62,6 +90,13 @@
+@@ -62,6 +105,13 @@
  		}
  	}
  

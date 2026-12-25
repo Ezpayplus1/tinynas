@@ -92,7 +92,7 @@ def rot(v):
     n = v.get("status")["pool"]["errors"]; ok(n > 0, f"หน้าเว็บนับข้อผิดพลาดของดิสก์ ({n})")
 
 def degraded(v):
-    a, b, c = v.disk("a"), v.disk("b"), v.disk("c")
+    a, b, c = v.windows_disk("a"), v.disk("b"), v.windows_disk("c")
     make(v, [a, b], ["sda", "sdb"])
     f, h = blob(v.work, 40); put(v, "docs", f"put {f} big.bin")
     v.post("power", action="off"); v.wait_off()
@@ -113,6 +113,7 @@ def degraded(v):
     v.post("power", action="off"); v.wait_off()
     v.start([c]); v.post("login", password=PW); v.wait_pool("degraded"); smb_ready(v)
     ok(fetch(v, "docs", "big.bin") == h and fetch(v, "docs", "new.bin") == h, "ดิสก์ใหม่ลูกเดียวมีข้อมูลครบ")
+    ok(all(not any(open(d, "rb").read(512)) for d in (a, c)), "ตารางพาร์ทิชันเดิมไม่ค้าง ทั้งตอนสร้างและตอนเปลี่ยนดิสก์")
 
 def uefi(v):
     v.uefi = True
@@ -483,6 +484,7 @@ def shipped(v, old="0.4.0"):
 def shipped5(v): shipped(v, "0.5.0")
 def shipped6(v): shipped(v, "0.6.0")
 def shipped7(v): shipped(v, "0.7.0")
+def shipped8(v): shipped(v, "0.8.0")
 
 def files(v):
     a, b = v.disk("a", 900), v.disk("b", 900); make(v, [a, b], ["sda", "sdb"])
@@ -602,13 +604,14 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [เบราว์เซอร์]", l, flush=True)
     ok(r.returncode == 0, "แอปในเบราว์เซอร์ " + r.stderr[-800:])
 
-ALL = dict(app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
-import plugins, term
+ALL = dict(app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+import plugins, term, hosted
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))
+ALL.update(hosted.suites(ok, refuses, make, put, fetch, blob, until, PW, U))
 if len(sys.argv) == 2:
     with tempfile.TemporaryDirectory(prefix="tinynas-") as w:
-        v = VM(w)
+        rel = getattr(ALL[sys.argv[1]], "release", None); v = hosted.Linux(w, rel) if rel else VM(w)  # Ubuntu จริง หรือ TinyNAS OS
         try: ALL[sys.argv[1]](v)
         except BaseException:
             print("--- จอของ NAS ---\n" + open(v.log, errors="replace").read()[-1500:], flush=True); raise

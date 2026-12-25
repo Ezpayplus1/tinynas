@@ -268,6 +268,9 @@ func resetNet(c *Config) {
 }
 
 func myIPs() (out []string) {
+	if hosted != nil {
+		return hostIPs()
+	}
 	addrs, _ := net.InterfaceAddrs()
 	for _, a := range addrs {
 		ip, _, _ := strings.Cut(a.String(), "/")

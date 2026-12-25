@@ -42,6 +42,7 @@ type Config struct {
 	AdminSalt []byte       `json:"admin_salt,omitempty"`
 	AdminHash []byte       `json:"admin_hash,omitempty"`
 	Pool      string       `json:"pool,omitempty"` // UUID ของ Btrfs
+	File      string       `json:"file,omitempty"` // พูลอยู่ในไฟล์นี้ของ Linux เจ้าบ้าน
 	Users     []User       `json:"users"`
 	Shares    []Share      `json:"shares"`
 	VPN       VPNConfig    `json:"vpn"`

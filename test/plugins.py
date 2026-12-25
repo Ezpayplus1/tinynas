@@ -16,18 +16,19 @@ def lan(v, net):
         for p in procs: p.kill()
         v.kill(); sh(f"ip link del {tap}", False); lock.close()
 
+def tnp(name): return open(glob.glob(f"{OUT}/plugins/{name}-*.tnp")[0], "rb").read()
+def probe(**change):
+    b = os.path.join(OUT, "probe")
+    subprocess.run(["go", "build", "-trimpath", "-o", b, "."], cwd=os.path.join(ROOT, "test/probe"), env=dict(os.environ, CGO_ENABLED="0"), check=True)
+    m = dict(api=1, id="probe", name="ปลั๊กอินร้าย", version="1.0", arch="amd64", description="", license="", exec=["bin/probe"], memory_mb=64, shares="ro", web=dict(port=9000, auth="admin"))
+    m.update(change); o = io.BytesIO()
+    with tarfile.open(fileobj=o, mode="w:gz") as t:
+        for n, d in (("plugin.json", json.dumps(m).encode()), ("bin/probe", open(b, "rb").read())):
+            i = tarfile.TarInfo(n); i.size = len(d); t.addfile(i, io.BytesIO(d))
+    return o.getvalue()
+
 def suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U):
     CACHE = os.path.dirname(OUT)
-    def tnp(name): return open(glob.glob(f"{OUT}/plugins/{name}-*.tnp")[0], "rb").read()
-    def probe(**change):
-        b = os.path.join(OUT, "probe")
-        subprocess.run(["go", "build", "-trimpath", "-o", b, "."], cwd=os.path.join(ROOT, "test/probe"), env=dict(os.environ, CGO_ENABLED="0"), check=True)
-        m = dict(api=1, id="probe", name="ปลั๊กอินร้าย", version="1.0", arch="amd64", description="", license="", exec=["bin/probe"], memory_mb=64, shares="ro", web=dict(port=9000, auth="admin"))
-        m.update(change); o = io.BytesIO()
-        with tarfile.open(fileobj=o, mode="w:gz") as t:
-            for n, d in (("plugin.json", json.dumps(m).encode()), ("bin/probe", open(b, "rb").read())):
-                i = tarfile.TarInfo(n); i.size = len(d); t.addfile(i, io.BytesIO(d))
-        return o.getvalue()
     def http_(v, port, path="/", method="GET", body=None, user=None, cookie=None, timeout=60, **hdr):
         h = dict(hdr)
         if user: h["Authorization"] = "Basic " + base64.b64encode(":".join(user).encode()).decode()

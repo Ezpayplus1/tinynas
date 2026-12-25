@@ -93,6 +93,9 @@ func firewallRules(plugins []fwPort) (rules [][]expr.Any) {
 
 // installFirewall เปลี่ยนกฎทั้งชุดในครั้งเดียว ไม่มีช่วงที่ไม่มีกฎ
 func installFirewall(plugins []fwPort) error {
+	if hosted != nil {
+		return hosted.setPluginPorts(plugins)
+	}
 	c, err := nftables.New()
 	if err != nil {
 		return err

@@ -23,6 +23,14 @@ class VM:
         with open(p, "wb") as f: f.truncate(mb << 20)
         return p
 
+    def windows_disk(self, name, mb=600):
+        """ดิสก์ที่เคยใช้กับ Windows: ตาราง MBR หนึ่งช่องชนิด NTFS ที่เซกเตอร์ 2048"""
+        p = self.disk(name, mb)
+        with open(p, "r+b") as f:
+            f.seek(446); f.write(bytes([0, 0, 0, 0, 7, 0, 0, 0]) + (2048).to_bytes(4, "little") + (200000).to_bytes(4, "little"))
+            f.seek(510); f.write(b"\x55\xaa"); f.seek(2048 * 512); f.write(b"\xeb\x52\x90NTFS    ")
+        return p
+
     def tap(self, dev, addr):
         """ต่อเข้าวงแลนจำลองบนเครื่องทดสอบแทนเครือข่ายในตัวของ QEMU"""
         self.lan, self.addr = dev, addr
