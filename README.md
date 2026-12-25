@@ -39,8 +39,12 @@ NAS ขนาดเล็กสำหรับ PC และ mini PC แบบ x8
 ### บน Linux ที่มีอยู่แล้ว
 
 ```bash
-sudo sh tinynas-0.9.0-linux.run
+git clone --depth 1 https://github.com/Ezpayplus1/tinynas
+cd tinynas
+sudo sh install.sh
 ```
+
+สคริปต์โหลดตัวติดตั้งรุ่นล่าสุดจากหน้า Releases ตรวจ SHA-256 แล้วติดตั้งให้ อัปเดตด้วยการรัน `sudo sh install.sh` ซ้ำ หรือจะโหลด `tinynas-*-linux.run` มาเองแล้วสั่ง `sudo sh` กับไฟล์นั้นก็ได้
 
 แล้วเปิดที่อยู่ที่ตัวติดตั้งบอก ใช้ดิสก์ว่างทั้งลูก หรือจองพื้นที่ว่างในเครื่องก็ได้ ไม่แตะ IP, ไฟร์วอลล์, Samba หรือไฟล์เดิม และถอนออกได้หมด ทดสอบกับ Ubuntu 24.04 และ 26.04 รายละเอียดอยู่ใน [คู่มือสำหรับ Linux](docs/LINUX.md)
 
