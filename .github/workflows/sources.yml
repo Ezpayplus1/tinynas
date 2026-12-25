@@ -1,8 +1,14 @@
 # เมื่อเผยแพร่ Release: แนบซอร์สของโปรแกรม GPL/LGPL/MPL ที่อยู่ในไฟล์ที่แจก (ข้อบังคับของใบอนุญาต)
+# ถ้าล้มหรือไฟล์หาย กดรันเองในแท็บ Actions โดยใส่ tag ของ Release เดิมได้ ไฟล์อื่นใน Release ไม่ถูกแตะ
 name: Attach GPL sources
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.9.0"
+        required: true
 permissions:
   contents: write
 jobs:
@@ -11,14 +17,20 @@ jobs:
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: ${{ github.event.release.tag_name }}
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Check tag
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+      - uses: actions/checkout@v4 # ตัวสคริปต์รุ่นล่าสุด
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/checkout@v4 # ซอร์สของรุ่นที่แจก
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: tag
       - name: Collect and attach
         run: |
-          export VERSION="${TAG#v}"
+          export VERSION="${TAG#v}" FROM="$PWD/tag"
           mkdir -p .cache/out
           gh release download "$TAG" --pattern ubuntu-sources.txt --dir .cache/out
           sudo -E bash build/build.sh sources
