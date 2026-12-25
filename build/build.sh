@@ -266,22 +266,38 @@ notices() { # ใบอนุญาตของทุกโปรแกรมใ
 ubuntu_sources() { # จดรุ่นของแพ็กเกจ Ubuntu ที่ถูกลิงก์เข้าไปตอนบิลด์ ซอร์สที่แนบจะได้ตรงรุ่น
   dpkg-query -W -f '${source:Package} ${source:Version}\n' libc6-dev libglib2.0-dev libnl-3-dev libblkid-dev zlib1g-dev grub-pc-bin | sort -u > "$OUT/ubuntu-sources.txt"
 }
-sources() { # ซอร์สของโปรแกรมแบบ GPL/LGPL/MPL ที่อยู่ในไฟล์ที่แจก ต้องมีให้โหลดคู่กัน
-  local r l d="$OUT/sources"; rm -rf "$d"; mkdir -p "$d/upstream" "$d/ubuntu"
+from_archive() { # คลัง ชื่อ รุ่น : โหลดซอร์สลงโฟลเดอร์ปัจจุบัน apt ตรวจลายเซ็นให้ ใช้รายการแพ็กเกจแยก จึงไม่แตะการตั้งค่า apt ของเครื่อง
+  local r l; l="$OUT/apt-src/$(basename "$1")"
+  local a=(-qq -o Dir::Etc::sourcelist="$l/sources.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$l/lists" -o Dir::Cache="$l/cache" -o APT::Sandbox::User=root)
+  if [ ! -e "$l/.ok" ]; then
+    mkdir -p "$l/lists/partial" "$l/cache/archives/partial"
+    for r in noble noble-updates noble-security; do echo "deb-src $1 $r main"; done > "$l/sources.list"
+    apt-get "${a[@]}" update < /dev/null && touch "$l/.ok" || return 1
+  fi
+  apt-get "${a[@]}" source --download-only "$2=$3" < /dev/null
+}
+ubuntu_source() { # ชื่อ รุ่น : คลังหลักเก็บเฉพาะรุ่นล่าสุด ถ้าไม่มีแล้วให้ย้อนหาในคลังย้อนหลังของ Ubuntu ไม่เกินครึ่งปี
+  local n
+  from_archive http://archive.ubuntu.com/ubuntu "$1" "$2" 2>/dev/null && return
+  echo "คลังหลักไม่มี $1 $2 แล้ว กำลังย้อนหา"
+  for n in $(seq 1 3 181); do
+    from_archive "https://snapshot.ubuntu.com/ubuntu/$(date -u -d "$n days ago" +%Y%m%d)T000000Z" "$1" "$2" 2>/dev/null && return
+  done
+  echo "หาซอร์ส $1 $2 ไม่ได้ จึงไม่สร้างไฟล์ ให้ลองใหม่ หรือบิลด์ไฟล์ที่แจกใหม่" >&2; return 1
+}
+sources() { # ซอร์สของโปรแกรมแบบ GPL/LGPL/MPL ที่อยู่ในไฟล์ที่แจก ต้องมีให้โหลดคู่กัน  FROM = โฟลเดอร์ซอร์สของรุ่นที่แจก ถ้าไม่ใช่ชุดนี้
+  local r v from="${FROM:-$ROOT}" d="$OUT/sources"; rm -rf "$d" "$OUT/apt-src"; mkdir -p "$d/upstream" "$d/ubuntu"
+  v=$(grep -E '^(KERNEL|RESTIC)_VER=[A-Za-z0-9_.= -]+$' "$from/build/build.sh") && [ "$(wc -l <<< "$v")" = 2 ] || { echo "อ่านรุ่นของโปรแกรมจาก $from ไม่ได้" >&2; exit 1; }
+  eval "$v" # ใช้รุ่นตามที่รุ่นที่แจกใช้ ไม่ใช่ตามไฟล์นี้
   for r in gregkh/linux@$KERNEL_VER cifsd-team/ksmbd-tools@$KSMBD_VER kdave/btrfs-progs@$BTRFS_VER smartmontools/smartmontools@$SMART_VER mirror/busybox@$BUSYBOX_VER syncthing/syncthing@v$SYNCTHING_VER; do
     curl -fsSL --retry 3 "https://codeload.github.com/${r%@*}/tar.gz/refs/tags/${r#*@}" -o "$d/upstream/$(basename "${r%@*}")-${r#*@}.tar.gz"
   done
-  # ไลบรารีและ GRUB ที่มาจาก Ubuntu ใช้รายการแพ็กเกจแยก จึงไม่แตะการตั้งค่า apt ของเครื่อง
-  l="$OUT/apt-src"; mkdir -p "$l/lists/partial"
-  for r in noble noble-updates noble-security; do echo "deb-src http://archive.ubuntu.com/ubuntu $r main universe"; done > "$l/sources.list"
-  local a=(-o Dir::Etc::sourcelist="$l/sources.list" -o Dir::Etc::sourceparts=- -o Dir::State::lists="$l/lists" -o APT::Sandbox::User=root)
-  apt-get "${a[@]}" -qq update
   [ -f "$OUT/ubuntu-sources.txt" ] || ubuntu_sources
   cp "$OUT/ubuntu-sources.txt" "$d/ubuntu/"
-  ( cd "$d/ubuntu"; while read -r r l; do
-      apt-get "${a[@]}" -qq source --download-only "$r=$l" || { echo "คลังของ Ubuntu ไม่มี $r $l แล้ว ให้บิลด์ไฟล์ที่แจกใหม่"; exit 1; }
-    done < ubuntu-sources.txt )
-  cp -r "$ROOT/build" "$d/build"
+  cd "$d/ubuntu"
+  while read -r r v; do ubuntu_source "$r" "$v" || exit 1; done < ubuntu-sources.txt
+  cd "$ROOT"
+  cp -r "$from/build" "$d/build"
   tar cf "$OUT/tinynas-$VERSION-gpl-sources.tar" --owner=0 --group=0 -C "$d" .
   ls -l "$OUT/tinynas-$VERSION-gpl-sources.tar"
 }
