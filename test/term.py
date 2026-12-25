@@ -61,7 +61,8 @@ class Term:
         self.text = ""; self.n = getattr(self, "n", 0) + 1; k = f"{id(self) % 9999}x{self.n}"
         self.type(f"{cmd}; echo \"<$?>\"'{k}'\r")
         m = self.wait(r"\r\n(.*?)<(\d+)>" + k, limit); self.code = int(m[2])
-        return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", m[1]).replace("\r\n", "\n").strip()
+        out = m[1].split(f"'{k}'\r\n")[-1]  # พิมพ์ทันก่อน shell ขึ้น prompt คำสั่งจะถูกสะท้อนสองรอบ เอาเฉพาะหลังรอบสุดท้าย
+        return re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", out).replace("\r\n", "\n").strip()
 
     def closed(self, limit=15):
         end = time.time() + limit

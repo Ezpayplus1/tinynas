@@ -10,7 +10,7 @@ def free_port():
 
 class VM:
     def __init__(self, work, mem=512, uefi=False):
-        self.work, self.mem, self.uefi, self.p = work, mem, uefi, None
+        self.work, self.mem, self.uefi, self.p, self.usblog = work, mem, uefi, None, None
         os.makedirs(work, exist_ok=True)
         self.usb = os.path.join(work, "usb.img"); shutil.copy(os.path.join(OUT, "tinynas.img"), self.usb)
         self.log = os.path.join(work, "console.log"); open(self.log, "w").close()
@@ -49,7 +49,7 @@ class VM:
         self.mon = os.path.join(self.work, "mon.sock")
         a = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-accel", "tcg,thread=multi", "-smp", "2", "-m", str(self.mem),
              "-display", "none", "-serial", "file:" + self.log, "-monitor", f"unix:{self.mon},server,nowait",
-             "-device", "qemu-xhci", "-drive", f"if=none,id=usb,format=raw,file={self.usb}", "-device", "usb-storage,drive=usb,bootindex=1",
+             "-device", "qemu-xhci", "-drive", f"if=none,id=usb,format=raw,file={self.usb}" if not self.usblog else f"if=none,id=usb,driver=blklogwrites,file.driver=raw,file.file.driver=file,file.file.filename={self.usb},log.driver=raw,log.file.driver=file,log.file.filename={self.usblog}", "-device", "usb-storage,drive=usb,bootindex=1",
              "-netdev", nic, "-device", "e1000e,netdev=n"]
         if self.uefi:
             v = os.path.join(self.work, "vars.fd")

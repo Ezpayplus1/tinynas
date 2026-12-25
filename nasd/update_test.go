@@ -64,23 +64,25 @@ func TestSpool(t *testing.T) {
 	}
 }
 
+func plain(write func() error) error { return write() }
+
 func TestInstallSlotInterrupted(t *testing.T) {
 	src, dst := t.TempDir(), t.TempDir()
 	spool(bytes.NewReader(bundle(info("tinynas", "amd64", "2", "K", "T"), part{"kernel", "K"}, part{"tailscaled.gz", "T"})), src)
-	if err := installSlot(src, dst); err != nil {
+	if err := installSlot(src, dst, plain); err != nil {
 		t.Fatal(err)
 	}
 	if s, err := verifySlot(dst); err != nil || s.Version != "2" {
 		t.Fatal(s, err)
 	}
 	os.Remove(src + "/tailscaled.gz") // เขียนไม่จบ
-	if installSlot(src, dst) == nil {
+	if installSlot(src, dst, plain) == nil {
 		t.Fatal("ต้องล้มเหลว")
 	}
 	if _, err := readSlot(dst); err == nil {
 		t.Fatal("ช่องที่เขียนไม่จบต้องใช้ไม่ได้")
 	}
-	installSlot(src, dst)
+	installSlot(src, dst, plain)
 	os.WriteFile(dst+"/info.json", []byte(info("tinynas", "amd64", "2", "K", "T").body), 0600)
 	os.WriteFile(dst+"/kernel", []byte("X"), 0600)
 	if _, err := verifySlot(dst); err == nil {
