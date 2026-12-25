@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -91,7 +93,57 @@ func TestSmbConf(t *testing.T) {
 	got := smbConf(Config{Shares: []Share{{Name: "all"}, {Name: "mine", Users: []string{"ann", "bob"}}}})
 	all, mine, _ := strings.Cut(got, "[mine]")
 	if strings.Contains(all, "valid users") || !strings.Contains(mine, "valid users = ann, bob\n") ||
-		!strings.Contains(all, "path = /data/all\n") || strings.Contains(got, "guest ok = yes") {
+		!strings.Contains(all, "path = /data/all\n") || strings.Contains(got, "guest ok = yes") || strings.Contains(got, "read only = yes") {
 		t.Error(got)
+	}
+	got = smbConf(Config{Shares: []Share{{Name: "mix", Users: []string{"ann"}, Readers: []string{"bob", "cat"}}, {Name: "look", Readers: []string{"bob"}}}})
+	mix, look, _ := strings.Cut(got, "[look]")
+	if !strings.Contains(mix, "read only = yes\n") || !strings.Contains(mix, "valid users = ann, bob, cat\n") || !strings.Contains(mix, "write list = ann\n") ||
+		!strings.Contains(look, "read only = yes\n") || !strings.Contains(look, "valid users = bob\n") || strings.Contains(look, "write list") || strings.Contains(got, "read only = no") {
+		t.Error(got)
+	}
+}
+
+func TestShareAccess(t *testing.T) {
+	all, mix := Share{}, Share{Users: []string{"ann"}, Readers: []string{"bob"}}
+	look, shut := Share{Readers: []string{"bob"}}, Share{Users: []string{nobodyMark}}
+	for _, c := range []struct {
+		s    Share
+		who  string
+		r, w bool
+	}{{all, "ann", true, true}, {mix, "ann", true, true}, {mix, "bob", true, false}, {mix, "cat", false, false},
+		{look, "bob", true, false}, {look, "ann", false, false}, {shut, "ann", false, false}} {
+		if c.s.canRead(c.who) != c.r || c.s.canWrite(c.who) != c.w {
+			t.Errorf("%+v %s", c.s, c.who)
+		}
+	}
+}
+
+// รุ่น 0.9 และก่อนหน้าไม่รู้จัก readers และถือว่า users ว่างคือทุกคนแก้ไขได้ การย้อนกลับรุ่นจึงต้องไม่เปิดกว้างขึ้น
+func TestReadersSurviveOldVersions(t *testing.T) {
+	type oldShare struct {
+		Name  string   `json:"name"`
+		Users []string `json:"users"`
+	}
+	b, err := json.Marshal(Config{Shares: []Share{{Name: "look", Readers: []string{"bob"}}, {Name: "mix", Users: []string{"ann"}, Readers: []string{"bob"}}, {Name: "all"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old struct{ Shares []oldShare }
+	var now Config
+	if json.Unmarshal(b, &old) != nil || json.Unmarshal(b, &now) != nil {
+		t.Fatal(string(b))
+	}
+	if len(old.Shares[0].Users) == 0 || checkUserName(old.Shares[0].Users[0]) == nil || len(old.Shares[1].Users) != 1 || len(old.Shares[2].Users) != 0 {
+		t.Fatal("รุ่นเก่าเปิดกว้างกว่าที่ตั้งไว้", string(b))
+	}
+	if s := now.Shares[0]; len(s.Users) != 0 || !s.canRead("bob") || s.canWrite("bob") || s.canRead("ann") {
+		t.Fatal(string(b), now)
+	}
+	// รุ่นเก่าบันทึกทับแล้วกลับมารุ่นนี้: readers หายไป แชร์ต้องปิดอยู่ ไม่ใช่เปิดให้ทุกคน
+	b, _ = json.Marshal(old)
+	now = Config{}
+	if err := json.Unmarshal(bytes.ReplaceAll(b, []byte(`"Shares"`), []byte(`"shares"`)), &now); err != nil || len(now.Shares) != 3 || now.Shares[0].canRead("bob") || now.Shares[0].canRead("ann") {
+		t.Fatal(err, string(b), now)
 	}
 }

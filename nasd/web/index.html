@@ -13,7 +13,7 @@ button{font:inherit;padding:7px 14px;border-radius:7px;border:1px solid var(--li
 button.go{background:var(--go);border-color:var(--go);color:var(--card);font-weight:600}button.bad{color:var(--bad)}button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:2px solid var(--go);outline-offset:2px}
 input:not([type=checkbox]):not([type=radio]){font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}
-label{display:block;margin:10px 0}label.pick{display:flex;gap:10px;align-items:baseline;margin:6px 0}
+label{display:block;margin:10px 0}label.pick{display:flex;gap:10px;align-items:baseline;margin:6px 0}label.who{display:flex;gap:12px;align-items:center}.who span{flex:1;min-width:0;overflow-wrap:anywhere}.who select{width:auto}[hidden]{display:none!important}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:var(--go)}
 .warn{background:var(--badbg);color:var(--bad);border-radius:7px;padding:10px 12px;margin:8px 0}code{background:var(--bg);padding:2px 6px;border-radius:4px}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:inherit;width:min(460px,calc(100vw - 32px));padding:20px}dialog::backdrop{background:#0008}
@@ -56,10 +56,17 @@ function pickDisks(title,free,max,okText,path,note){
   h('label',{},'ข้อมูลทั้งหมดในดิสก์ที่เลือกจะหายถาวร พิมพ์ ',need,' เพื่อยืนยัน',conf)],okText,
   f=>{const c=chosen(f);if(!c.length||c.length>max)throw Error(max===1?'เลือกดิสก์หนึ่งลูก':'เลือกดิสก์ 1 หรือ 2 ลูก');return api(path,{disks:c.map(d=>({name:d.name,seq:d.seq})),confirm:conf.value})},{danger:true})}
 
-function shareForm(s){form(s?'สิทธิ์ของแชร์ '+s.name:'เพิ่มแชร์',[!s&&field('ชื่อแชร์','n','text',{autocomplete:'off'}),
-  h('p',{class:'dim'},'เลือกคนที่เข้าได้ ถ้าไม่เลือกเลย ผู้ใช้ทุกคนที่มีรหัสผ่านจะเข้าได้'),
-  S.users.map(({name:u})=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'u_'+u,checked:!!s&&s.users.includes(u)}),u))],'บันทึก',
-  f=>api('share',{name:s?s.name:f.n.value.trim(),users:S.users.map(u=>u.name).filter(u=>f.elements['u_'+u].checked)}))}
+// รายชื่อว่างทั้งสองแบบ = ทุกคนแก้ไขได้ ชื่อที่ไม่มีจริงคือเครื่องหมายว่าปิดอยู่ (ค้างจากการสลับไปรุ่นเก่า)
+const isOpen=s=>!s.users.length&&!s.readers.length,real=l=>l.filter(n=>S.users.some(u=>u.name===n));
+const whoText=s=>isOpen(s)?'ทุกคนแก้ไขได้':[['แก้ไขได้',real(s.users)],['ดูอย่างเดียว',real(s.readers)]].filter(x=>x[1].length).map(([t,l])=>t+': '+l.join(', ')).join(' · ')||'ยังไม่มีใครเข้าได้';
+function shareForm(s){const all=!s||isOpen(s),level=u=>all||s.users.includes(u)?'w':s.readers.includes(u)?'r':'';
+ const people=h('div',{hidden:all},S.users.map(({name:u})=>h('label',{class:'who'},h('span',{},u),h('select',{name:'u_'+u},[['','เข้าไม่ได้'],['r','ดูอย่างเดียว'],['w','แก้ไขได้']].map(([v,t])=>h('option',{value:v,selected:v===level(u)},t))))),
+  h('p',{class:'dim'},'ผู้ใช้ที่เพิ่มทีหลังจะยังเข้าแชร์นี้ไม่ได้จนกว่าจะมาเปิดให้ที่นี่'));
+ form(s?'สิทธิ์ของแชร์ '+s.name:'เพิ่มแชร์',[!s&&field('ชื่อแชร์','n','text',{autocomplete:'off'}),
+  h('label',{},'ใครเข้าได้',h('select',{name:'mode',onchange:e=>{people.hidden=e.target.value==='all'}},h('option',{value:'all',selected:all},'ผู้ใช้ทุกคนแก้ไขได้ รวมคนที่เพิ่มทีหลัง'),h('option',{value:'each',selected:!all},'กำหนดทีละคน'))),people,
+  s&&h('p',{class:'dim'},'มีผลทันทีทั้ง SMB และหน้าเว็บ คนที่กำลังเชื่อมต่อจะหลุดชั่วครู่')],'บันทึก',
+  f=>{const pick=v=>f.mode.value==='all'?[]:S.users.map(u=>u.name).filter(u=>f.elements['u_'+u].value===v),users=pick('w'),readers=pick('r');
+   if(f.mode.value!=='all'&&!users.length&&!readers.length)throw Error('ยังไม่ได้ให้สิทธิ์ใครเลย ถ้าไม่ต้องการให้ใครเข้า ให้กดเลิกแชร์แทน');return api('share',{name:s?s.name:f.n.value.trim(),users,readers})})}
 function userForm(u){form(u?'เปลี่ยนรหัสผ่านของ '+u:'เพิ่มผู้ใช้',[!u&&field('ชื่อผู้ใช้ (a-z, 0-9)','n','text',{autocomplete:'off',autocapitalize:'off'}),newPw()],'บันทึก',f=>api('user',{name:u||f.n.value,password:samePw(f)}))}
 
 const when=t=>{const d=new Date(t*1000),z=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+' '+z(d.getHours())+'.'+z(d.getMinutes())};
@@ -205,7 +212,7 @@ function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,
     free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('สร้างที่เก็บข้อมูล',free,2,'ล้างดิสก์แล้วสร้าง','pool','1 ลูก = ได้พื้นที่เต็มแต่ดิสก์พังข้อมูลหาย · 2 ลูก = เก็บสำเนาคู่ พังได้หนึ่งลูก')},S.host?'ใช้ดิสก์ว่างทั้งลูก':'สร้างที่เก็บข้อมูล'),
     S.host&&!S.host.file&&S.host.places.length>0&&h('button',{class:free.length?'':'go',onclick:placeForm},'ใช้พื้นที่ว่างในเครื่องนี้')],
    mounted&&S.host&&S.host.file&&h('button',{disabled:!growRoom(),onclick:growForm},'ขยายพื้นที่'))),
- h('section',{},h('h2',{},'แชร์'),S.host&&S.host.smb&&h('div',{class:'warn'},S.host.smb),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+(s.users.length?s.users.join(', '):'ผู้ใช้ทุกคน'))),
+ h('section',{},h('h2',{},'แชร์'),S.host&&S.host.smb&&h('div',{class:'warn'},S.host.smb),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+whoText(s))),
    h('button',{onclick:()=>shareForm(s)},'สิทธิ์'),h('button',{class:'bad',onclick:()=>confirmBox('เลิกแชร์ '+s.name+'?','ไฟล์ยังอยู่ในดิสก์ เพิ่มแชร์ชื่อเดิมเพื่อเปิดอีกครั้ง คนที่กำลังเชื่อมต่อจะหลุดชั่วครู่','เลิกแชร์','share/delete',{name:s.name})},'เลิกแชร์'))),
   S.host&&S.shares.length>0&&h('p',{class:'dim'},'จาก Linux เครื่องนี้เองเปิดได้ที่ smb://localhost ตัวไฟล์อยู่ที่ '+S.host.dir),
   !S.shares.length&&h('p',{class:'dim'},!mounted?'สร้างที่เก็บข้อมูลก่อน':S.users.length?'ยังไม่มีแชร์':'เพิ่มผู้ใช้ก่อน แล้วค่อยเพิ่มแชร์'),

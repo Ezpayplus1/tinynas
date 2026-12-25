@@ -27,9 +27,40 @@ type User struct {
 	VPN    bool   `json:"vpn"`     // เข้าไฟล์ผ่าน VPN ได้
 }
 
+// Share ถ้าไม่ระบุใครเลยทั้งสองรายชื่อ ผู้ใช้ทุกคนที่มีรหัสผ่านจะแก้ไขได้
 type Share struct {
-	Name  string   `json:"name"`
-	Users []string `json:"users"` // ว่าง = ผู้ใช้ทุกคนที่มีรหัสผ่าน
+	Name    string   `json:"name"`
+	Users   []string `json:"users"`             // แก้ไขได้
+	Readers []string `json:"readers,omitempty"` // ดูได้อย่างเดียว
+}
+
+func (s Share) open() bool { return len(s.Users)+len(s.Readers) == 0 }
+
+func (s Share) canWrite(name string) bool { return s.open() || slices.Contains(s.Users, name) }
+
+func (s Share) canRead(name string) bool { return s.canWrite(name) || slices.Contains(s.Readers, name) }
+
+// nobodyMark ไม่มีทางเป็นชื่อผู้ใช้ รุ่น 0.9 และก่อนหน้าไม่รู้จัก readers และถือว่า users ว่างคือทุกคนแก้ไขได้
+// จึงใส่ไว้แทนที่ว่างในไฟล์ เมื่อย้อนกลับไปรุ่นเก่าแชร์จะเข้าไม่ได้ แทนที่จะเปิดให้ทุกคน
+const nobodyMark = "-"
+
+func (s Share) MarshalJSON() ([]byte, error) {
+	type plain Share
+	if len(s.Users) == 0 && len(s.Readers) > 0 {
+		s.Users = []string{nobodyMark}
+	}
+	return json.Marshal(plain(s))
+}
+
+func (s *Share) UnmarshalJSON(b []byte) error {
+	type plain Share
+	if err := json.Unmarshal(b, (*plain)(s)); err != nil {
+		return err
+	}
+	if len(s.Readers) > 0 { // ถ้า readers หายไปเพราะรุ่นเก่าบันทึกทับ ต้องคงเครื่องหมายไว้ แชร์จึงยังปิดอยู่
+		s.Users = slices.DeleteFunc(s.Users, func(u string) bool { return u == nobodyMark })
+	}
+	return nil
 }
 
 type VPNConfig struct {

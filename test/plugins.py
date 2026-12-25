@@ -76,6 +76,9 @@ def suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U):
         ok(fetch(v, "docs", "รูป.bin") == h, "เปิดผ่าน SMB ได้ไฟล์เดียวกัน"); v.smbc("docs", "ann", U, "rename รูป.bin b.bin")
         ok(v.smbc("docs", "ann", U, "allinfo b.bin")[1].count("2023") >= 1, "วันที่ของรูปอยู่ครบ และ SMB แก้ไฟล์ที่ WebDAV สร้างได้")
         ok(http_(v, 8081, "/ลับ/x", "PUT", b"x", ann)[0] in (403, 404, 409) and v.smbc("ลับ", "bob", U + "b", "ls x")[0] != 0 and http_(v, 8081, "/ลับ/x", "PUT", b"x", bob)[0] == 201, "สิทธิ์เขียนตรงกับ SMB")
+        v.post("share", name="ลับ", users=["bob"], readers=["ann"]); ok("/ลับ/" in ls(ann) and http_(v, 8081, "/ลับ/x", user=ann)[:2] == (200, b"x"), "คนที่ดูอย่างเดียวเห็นแชร์และเปิดไฟล์ผ่าน WebDAV ได้")
+        dst = f"http://127.0.0.1:{v.ports[8081]}/" + urllib.parse.quote("ลับ/y"); no = [http_(v, 8081, "/ลับ/x", "PUT", b"y", ann)[0], http_(v, 8081, "/ลับ/y", "PUT", b"y", ann)[0], http_(v, 8081, "/ลับ/x", "DELETE", user=ann)[0], http_(v, 8081, "/ลับ/d", "MKCOL", user=ann)[0], http_(v, 8081, "/docs/b.bin", "COPY", user=ann, Destination=dst)[0], http_(v, 8081, "/docs/b.bin", "MOVE", user=ann, Destination=dst)[0], http_(v, 8081, "/ลับ/x", "LOCK", user=ann)[0]]
+        ok(no == [403] * 7 and http_(v, 8081, "/ลับ/x", user=bob)[1] == b"x" and http_(v, 8081, "/ลับ/x", "PUT", b"x", bob)[0] in (201, 204), f"แต่แก้ไขไม่ได้สักทาง {no}"); v.post("share", name="ลับ", users=["bob"])
         if shutil.which("litmus"):
             r = subprocess.run(["litmus", "-k", f"http://127.0.0.1:{v.ports[8081]}/docs/", *ann], capture_output=True, text=True, timeout=300, cwd=v.work)
             fails = re.findall(r"^ *\d+\. (\S+?)\.+ (FAIL.*)", r.stdout, re.M); open(os.path.join(ROOT, ".cache/out/litmus.txt"), "w").write(r.stdout)

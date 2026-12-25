@@ -98,6 +98,65 @@ func TestDAV(t *testing.T) {
 	}
 }
 
+func TestReadOnlyShare(t *testing.T) {
+	base := t.TempDir()
+	s := shares{}
+	for _, n := range []string{"งาน", "ดู"} {
+		os.Mkdir(base+"/"+n, 0755)
+		os.WriteFile(base+"/"+n+"/a", []byte(n), 0644)
+		s[n], _ = os.OpenRoot(base + "/" + n)
+	}
+	os.Mkdir(base+"/ดู/d", 0755)
+	ts := httptest.NewServer(handler(s))
+	defer ts.Close()
+	do := func(method, p, dest string) (int, string) {
+		esc := func(p string) string { return ts.URL + (&url.URL{Path: p}).EscapedPath() }
+		body := ""
+		if method == "PUT" {
+			body = "new"
+		}
+		r, _ := http.NewRequest(method, esc(p), strings.NewReader(body))
+		r.Header.Set("X-Tinynas-User", "ann")
+		r.Header.Set("X-Tinynas-Shares", url.QueryEscape(`["งาน"]`))
+		r.Header.Set("X-Tinynas-Readonly", url.QueryEscape(`["ดู"]`))
+		if r.Header.Set("Depth", "1"); dest != "" {
+			r.Header.Del("Depth")
+			r.Header.Set("Destination", esc(dest))
+		}
+		w, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer w.Body.Close()
+		b, _ := io.ReadAll(w.Body)
+		return w.StatusCode, string(b)
+	}
+	if c, b := do("PROPFIND", "/", ""); c != 207 || !strings.Contains(b, url.PathEscape("ดู")) || !strings.Contains(b, url.PathEscape("งาน")) {
+		t.Error("ต้องเห็นทั้งสองแชร์", c, b)
+	}
+	if c, b := do("GET", "/ดู/a", ""); c != 200 || b != "ดู" {
+		t.Error("ต้องอ่านได้", c, b)
+	}
+	for _, x := range [][3]string{{"PUT", "/ดู/a"}, {"PUT", "/ดู/new"}, {"PUT", "//ดู/./a"}, {"DELETE", "/ดู/a"}, {"DELETE", "/ดู/d"}, {"MKCOL", "/ดู/n"}, {"LOCK", "/ดู/new"}, {"PROPPATCH", "/ดู/a"},
+		{"MOVE", "/ดู/a", "/ดู/b"}, {"MOVE", "/ดู/a", "/งาน/b"}, {"MOVE", "/งาน/a", "/ดู/b"}, {"COPY", "/งาน/a", "/ดู/b"}, {"COPY", "/งาน/a", "/ดู/a"}, {"COPY", "/ดู/a", "/ดู/b"}} {
+		if c, b := do(x[0], x[1], x[2]); c != 403 {
+			t.Error(x, c, b)
+		}
+	}
+	if ents, _ := os.ReadDir(base + "/ดู"); len(ents) != 2 {
+		t.Error("แชร์ที่ดูได้อย่างเดียวถูกเปลี่ยน", ents)
+	}
+	if b, _ := os.ReadFile(base + "/ดู/a"); string(b) != "ดู" {
+		t.Error("ไฟล์ถูกเขียนทับ", string(b))
+	}
+	if b, _ := os.ReadFile(base + "/งาน/a"); string(b) != "งาน" {
+		t.Error("ต้นทางหาย", string(b))
+	}
+	if c, b := do("COPY", "/ดู/a", "/งาน/b"); c != 201 {
+		t.Error("คัดลอกออกมาได้", c, b)
+	}
+}
+
 // สายหลุดกลางทางต้องไม่ทับไฟล์เดิม และไม่ทิ้งไฟล์ชั่วคราวไว้
 func TestBrokenUploadKeepsOld(t *testing.T) {
 	dir := t.TempDir()

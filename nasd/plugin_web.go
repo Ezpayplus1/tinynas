@@ -28,7 +28,8 @@ import (
 
 const (
 	userHeader   = "X-Tinynas-User"
-	sharesHeader = "X-Tinynas-Shares" // JSON ที่เข้ารหัสแบบ URL เพราะชื่อแชร์เป็นภาษาไทยได้
+	sharesHeader = "X-Tinynas-Shares"   // แชร์ที่แก้ไขได้ เป็น JSON ที่เข้ารหัสแบบ URL เพราะชื่อแชร์เป็นภาษาไทยได้
+	readHeader   = "X-Tinynas-Readonly" // แชร์ที่ดูได้อย่างเดียว แยกไว้เพื่อให้ปลั๊กอินรุ่นเก่าที่ไม่รู้จักมองไม่เห็น แทนที่จะยอมให้เขียน
 )
 
 var systemCookies = []string{"s", userCookie, "__Host-s", "__Host-" + userCookie}
@@ -168,6 +169,7 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 		}
 		r.Header.Del(userHeader)
 		r.Header.Del(sharesHeader)
+		r.Header.Del(readHeader)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		switch p.Web.Auth {
 		case "admin":
@@ -198,15 +200,24 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 					return
 				}
 			}
-			c, shares := a.config(), []string{}
-			for _, s := range c.Shares {
-				if s.allows(u.Name) && slices.Contains(p.st.Shares, s.Name) {
-					shares = append(shares, s.Name)
+			write, read := []string{}, []string{}
+			for _, s := range a.config().Shares {
+				if !slices.Contains(p.st.Shares, s.Name) {
+					continue
+				}
+				if s.canWrite(u.Name) {
+					write = append(write, s.Name)
+				} else if s.canRead(u.Name) {
+					read = append(read, s.Name)
 				}
 			}
-			b, _ := json.Marshal(shares)
+			list := func(names []string) string {
+				b, _ := json.Marshal(names)
+				return url.QueryEscape(string(b))
+			}
 			r.Header.Set(userHeader, u.Name)
-			r.Header.Set(sharesHeader, url.QueryEscape(string(b)))
+			r.Header.Set(sharesHeader, list(write))
+			r.Header.Set(readHeader, list(read))
 		}
 		if r.Body != nil && r.Body != http.NoBody {
 			r.Body = steadyBody{r.Body, http.NewResponseController(w)}

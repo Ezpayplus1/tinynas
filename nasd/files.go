@@ -66,7 +66,13 @@ func (c Config) user(name string) (User, bool) {
 	return c.Users[i], true
 }
 
-func (s Share) allows(name string) bool { return len(s.Users) == 0 || slices.Contains(s.Users, name) }
+func (c Config) share(name string) (Share, bool) {
+	i := slices.IndexFunc(c.Shares, func(s Share) bool { return s.Name == name })
+	if i < 0 {
+		return Share{}, false
+	}
+	return c.Shares[i], true
+}
 
 // fileUser ตรวจกับค่าปัจจุบันทุกคำขอ การลบผู้ใช้ เปลี่ยนรหัส หรือถอน VPN จึงมีผลทันที
 func (a *App) fileUser(r *http.Request) (User, bool) {
@@ -113,11 +119,13 @@ func (a *App) userLogin(w http.ResponseWriter, r *http.Request, name, pw string)
 }
 
 // openFor เปิดแชร์ที่ผู้ใช้มีสิทธิ์ ข้อความเหมือนกันทั้งกรณีไม่มีแชร์และไม่มีสิทธิ์
-func (a *App) openFor(u User, share string) (*os.Root, error) {
-	c := a.config()
-	i := slices.IndexFunc(c.Shares, func(s Share) bool { return s.Name == share })
-	if i < 0 || !c.Shares[i].allows(u.Name) {
+func (a *App) openFor(u User, share string, write bool) (*os.Root, error) {
+	s, ok := a.config().share(share)
+	if !ok || !s.canRead(u.Name) {
 		return nil, errors.New("ไม่พบแชร์นี้ หรือคุณไม่มีสิทธิ์")
+	}
+	if write && !s.canWrite(u.Name) {
+		return nil, fmt.Errorf("คุณดูแชร์ “%s” ได้อย่างเดียว ถ้าต้องการแก้ไข ให้ผู้ดูแลเปิดสิทธิ์", share)
 	}
 	if _, _, mounted := a.pool.get(); !mounted { // ไม่เช่นนั้นไฟล์จะลงแรมแล้วหาย
 		return nil, errors.New("ที่เก็บข้อมูลยังไม่พร้อม")
@@ -282,7 +290,7 @@ type fileEntry struct {
 	MTime int64  `json:"mtime"`
 }
 
-func listDir(root *os.Root, rel string) (out []fileEntry, more bool, err error) {
+func listDir(root *os.Root, rel string, onlyDirs bool) (out []fileEntry, more bool, err error) {
 	d, err := root.Open(rel)
 	if err != nil {
 		return nil, false, err
@@ -299,7 +307,7 @@ func listDir(root *os.Root, rel string) (out []fileEntry, more bool, err error) 
 			if strings.HasPrefix(e.Name(), uploadPrefix) && time.Since(fi.ModTime()).Abs() > 48*time.Hour {
 				root.Remove(path.Join(rel, e.Name())) // ค้างจากไฟดับระหว่างอัปโหลด
 			}
-			if e.Name()[0] == '.' || !(fi.IsDir() || fi.Mode().IsRegular()) {
+			if e.Name()[0] == '.' || !(fi.IsDir() || fi.Mode().IsRegular() && !onlyDirs) {
 				continue
 			}
 			if len(out) == listMax {
@@ -467,6 +475,8 @@ type fileReq struct {
 	Share    string   `json:"share"`
 	Path     string   `json:"path"`
 	Paths    []string `json:"paths"`
+	To       string   `json:"to"` // แชร์ปลายทางของการย้าย
+	user     User
 }
 
 func (a *App) fileRoutes(m *http.ServeMux) {
@@ -493,7 +503,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 		}
 	})
 
-	// ทุกคำขอที่แตะไฟล์ผ่านตรงนี้: ต้องเข้าสู่ระบบ มีสิทธิ์ในแชร์ และเส้นทางต้องปกติ
+	// ทุกคำขอที่แตะไฟล์ผ่านตรงนี้: ต้องเข้าสู่ระบบ มีสิทธิ์ในแชร์ และเส้นทางต้องปกติ ทุก POST ต้องมีสิทธิ์แก้ไข
 	on := func(pattern, contentType string, h func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, q fileReq) (any, error)) {
 		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if contentType != "" && !strings.HasPrefix(r.Header.Get("Content-Type"), contentType) {
@@ -511,13 +521,14 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 					return
 				}
 			}
+			q.user = u
 			rel, err := cleanRel(q.Path)
 			if err != nil {
 				reply(w, nil, err)
 				return
 			}
 			var v any
-			root, err := a.openFor(u, q.Share)
+			root, err := a.openFor(u, q.Share, r.Method == http.MethodPost)
 			if err == nil {
 				v, err = h(w, r, root, rel, q)
 				root.Close() // ปิดก่อนรับส่วนที่เหลือทิ้ง จะได้ไม่ขวางการถอดดิสก์
@@ -556,18 +567,31 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 		if c, err := r.Cookie(cookieName(r, userCookie)); err == nil && a.app.extend(c.Value) {
 			setCookie(w, r, userCookie, c.Value, userLife)
 		}
-		shares := []string{}
+		shares, view := []string{}, []string{}
 		for _, s := range a.config().Shares {
-			if s.allows(u.Name) {
+			if s.canRead(u.Name) {
 				shares = append(shares, s.Name)
+				if !s.canWrite(u.Name) {
+					view = append(view, s.Name)
+				}
 			}
 		}
 		p := a.pool.status()
-		reply(w, map[string]any{"name": u.Name, "shares": shares, "ready": p.Total > 0, "readonly": p.State == "degraded", "free": p.Free, "app": a.appURL()}, nil)
+		reply(w, map[string]any{"name": u.Name, "shares": shares, "view": view, "ready": p.Total > 0, "readonly": p.State == "degraded", "free": p.Free, "app": a.appURL()}, nil)
 	})
-	on("GET /api/files/list", "", func(_ http.ResponseWriter, _ *http.Request, root *os.Root, rel string, _ fileReq) (any, error) {
-		l, more, err := listDir(root, rel)
-		return map[string]any{"entries": l, "more": more}, err
+	on("GET /api/files/list", "", func(_ http.ResponseWriter, r *http.Request, root *os.Root, rel string, q fileReq) (any, error) {
+		l, more, err := listDir(root, rel, r.URL.Query().Has("dirs"))
+		s, _ := a.config().share(q.Share)
+		return map[string]any{"entries": l, "more": more, "write": s.canWrite(q.user.Name)}, err
+	})
+	on("GET /api/files/info", "", func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, _ fileReq) (any, error) {
+		c, done, err := a.transfers.begin(w)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		a.transfers.extend(c) // ไม่เช่นนั้นครบ 30 วินาทีแล้ว Go จะถือว่าผู้ใช้ปิดหน้าไปแล้ว
+		return describe(r.Context(), root, rel, a.transfers.stopping)
 	})
 	on("GET /api/files/get", "", func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, _ fileReq) (any, error) {
 		return nil, a.getFile(w, r, root, rel)
@@ -584,6 +608,20 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 			return nil, errors.New("เปลี่ยนชื่อแชร์จากหน้านี้ไม่ได้")
 		}
 		return okay, renameTo(root, rel, q.Name)
+	})
+	on("POST /api/files/move", "application/json", func(w http.ResponseWriter, _ *http.Request, root *os.Root, rel string, q fileReq) (any, error) {
+		_, done, err := a.transfers.begin(w)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
+		to, err := a.openFor(q.user, q.To, true)
+		if err != nil {
+			return nil, err
+		}
+		defer to.Close()
+		moved, err := moveAll(root, q.Paths, to, rel)
+		return map[string]any{"moved": moved}, err
 	})
 	on("POST /api/files/delete", "application/json", func(w http.ResponseWriter, _ *http.Request, root *os.Root, _ string, q fileReq) (any, error) {
 		_, done, err := a.transfers.begin(w)

@@ -157,10 +157,10 @@ func TestPluginClash(t *testing.T) {
 func fakePlugin(t *testing.T, auth string) (*App, http.Handler) {
 	a := &App{sessions: map[string]time.Time{"admintoken": time.Now().Add(time.Hour)}}
 	a.cfg = Config{Users: []User{{Name: "ann", NTHash: ntHash("ann-password"), VPN: true}, {Name: "bob", NTHash: ntHash("bob-password")}},
-		Shares: []Share{{Name: "รูป"}, {Name: "ลับ", Users: []string{"bob"}}, {Name: "อื่น"}}}
+		Shares: []Share{{Name: "รูป"}, {Name: "ลับ", Users: []string{"bob"}}, {Name: "อื่น"}, {Name: "look", Users: []string{"bob"}, Readers: []string{"ann"}}}}
 	p := demo(t)
 	p.Web.Auth = auth
-	p.st.Shares = []string{"รูป", "ลับ"}
+	p.st.Shares = []string{"look", "รูป", "ลับ"}
 	sock := filepath.Join(t.TempDir(), "s")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
@@ -169,7 +169,7 @@ func fakePlugin(t *testing.T, auth string) (*App, http.Handler) {
 	s := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Set-Cookie", "s=evil; Path=/")
 		w.Header().Add("Set-Cookie", "theme=dark")
-		w.Header().Set("X-Seen", strings.Join([]string{r.Header.Get("Cookie"), r.Header.Get("Authorization"), r.Header.Get(userHeader), r.Header.Get(sharesHeader)}, "|"))
+		w.Header().Set("X-Seen", strings.Join([]string{r.Header.Get("Cookie"), r.Header.Get("Authorization"), r.Header.Get(userHeader), r.Header.Get(sharesHeader), r.Header.Get(readHeader)}, "|"))
 		io.Copy(w, r.Body)
 	})}
 	go s.Serve(l)
@@ -200,9 +200,9 @@ func TestPluginProxy(t *testing.T) {
 		t.Error("รหัสผิด", w.Code)
 	}
 	w := do(h, "PUT", "192.168.1.9", "Authorization", basic("ann", "ann-password"), "Cookie", "s=admintoken; theme=x; u=abc",
-		"X-Tinynas-User", "bob", "X-Tinynas-Shares", "all")
-	// ann ไม่มีสิทธิ์ใน "ลับ" และปลั๊กอินไม่ได้รับ "อื่น" คุกกี้และรหัสของระบบต้องไม่ถึงปลั๊กอิน
-	if got, want := w.Header().Get("X-Seen"), "theme=x||ann|%5B%22%E0%B8%A3%E0%B8%B9%E0%B8%9B%22%5D"; w.Code != 200 || got != want || w.Body.String() != "body" {
+		"X-Tinynas-User", "bob", "X-Tinynas-Shares", "all", "X-Tinynas-Readonly", "all")
+	// ann ไม่มีสิทธิ์ใน "ลับ" ดู "look" ได้อย่างเดียว และปลั๊กอินไม่ได้รับ "อื่น" คุกกี้และรหัสของระบบต้องไม่ถึงปลั๊กอิน
+	if got, want := w.Header().Get("X-Seen"), "theme=x||ann|%5B%22%E0%B8%A3%E0%B8%B9%E0%B8%9B%22%5D|%5B%22look%22%5D"; w.Code != 200 || got != want || w.Body.String() != "body" {
 		t.Errorf("%d %q %q", w.Code, got, w.Body)
 	}
 	if c := w.Header().Values("Set-Cookie"); len(c) != 1 || c[0] != "theme=dark" {
@@ -225,7 +225,7 @@ func TestPluginProxy(t *testing.T) {
 	if w := do(h, "GET", "192.168.1.9"); w.Code != 401 || !strings.Contains(w.Body.String(), "http://192.168.1.5/admin") {
 		t.Error("ไม่ใช่ผู้ดูแล", w.Code, w.Body)
 	}
-	if w := do(h, "GET", "192.168.1.9", "Cookie", "s=admintoken"); w.Code != 200 || w.Header().Get("X-Seen") != "|||" {
+	if w := do(h, "GET", "192.168.1.9", "Cookie", "s=admintoken"); w.Code != 200 || w.Header().Get("X-Seen") != "||||" {
 		t.Error("ผู้ดูแล", w.Code, w.Header().Get("X-Seen"))
 	}
 }

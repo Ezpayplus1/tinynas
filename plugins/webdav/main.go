@@ -3,10 +3,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +32,16 @@ func handler(s shares) http.Handler {
 			http.Error(w, "ไม่มีผู้ใช้", http.StatusForbidden)
 			return
 		}
-		q := &request{shares: allowed}
+		q := &request{readonly: readOnly(r)}
+		q.shares = slices.Concat(allowed, q.readonly)
+		share, _, _ := strings.Cut(strings.Trim(path.Clean("/"+r.URL.Path), "/"), "/")
+		switch r.Method {
+		case "PUT", "DELETE", "MKCOL", "MOVE", "LOCK", "PROPPATCH": // ชั้นไฟล์ก็ปฏิเสธ แต่ไลบรารีจะตอบ 404 หรือ 405 ซึ่งโปรแกรมเข้าใจผิด
+			if slices.Contains(q.readonly, share) {
+				http.Error(w, "ดูแชร์นี้ได้อย่างเดียว", http.StatusForbidden)
+				return
+			}
+		}
 		switch r.Method {
 		case "PROPFIND":
 			// ไล่ทั้งดิสก์ในคำขอเดียวกินแรมไม่จำกัด โปรแกรมทั่วไปขอทีละชั้นอยู่แล้ว
@@ -61,6 +74,14 @@ func handler(s shares) http.Handler {
 		}
 		dav.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, q)))
 	})
+}
+
+// readOnly คือแชร์ที่ดูได้อย่างเดียว TinyNAS ก่อน 0.10 ไม่ส่งเฮดเดอร์นี้
+func readOnly(r *http.Request) (names []string) {
+	if s, err := url.QueryUnescape(r.Header.Get("X-Tinynas-Readonly")); err == nil {
+		json.Unmarshal([]byte(s), &names)
+	}
+	return names
 }
 
 func main() {

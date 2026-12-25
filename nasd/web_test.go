@@ -103,6 +103,22 @@ func TestLastUserOfShare(t *testing.T) {
 	if _, err := c.putShare(Share{Name: "x", Users: []string{"ghost"}}); err == nil {
 		t.Fatal("ผู้ใช้ไม่มีจริง")
 	}
+	if _, err := c.putShare(Share{Name: "x", Readers: []string{"ghost"}}); err == nil {
+		t.Fatal("ผู้ใช้ไม่มีจริง")
+	}
+	if _, err := c.putShare(Share{Name: "x", Users: []string{"ann"}, Readers: []string{"ann"}}); err == nil {
+		t.Fatal("คนเดียวมีสองสิทธิ์")
+	}
+	c.putShare(Share{Name: "mine", Readers: []string{"ann"}})
+	c.putShare(Share{Name: "both", Users: []string{"ann"}, Readers: []string{"bob"}})
+	d = c.clone()
+	if d.deleteUser("ann") == nil {
+		t.Fatal("คนดูคนเดียวของแชร์ ลบแล้วแชร์จะเปิดให้ทุกคน")
+	}
+	d = c.clone()
+	if err := d.deleteUser("bob"); err != nil || len(d.Shares[1].Readers) != 0 || len(c.Shares[1].Readers) != 1 || !d.Shares[1].canWrite("ann") {
+		t.Fatal(err, d, c)
+	}
 }
 
 func TestUserVPNDefaultsOffAndSurvivesPasswordChange(t *testing.T) {
