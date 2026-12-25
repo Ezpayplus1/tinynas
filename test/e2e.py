@@ -1,5 +1,5 @@
 """ทดสอบอิมเมจจริงใน QEMU:  python3 test/e2e.py [ชื่อชุด ...]   ไม่ใส่ชื่อ = ทุกชุดพร้อมกัน"""
-import hashlib, http.client, http.server, json, os, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import hashlib, http.client, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vm import VM, OUT, ROOT
 
@@ -387,7 +387,10 @@ def updatebad(v):
     n = os.stat(v.usb).st_mtime; until(lambda: os.stat(v.usb).st_mtime > n, "เริ่มเขียน USB"); time.sleep(.3); v.kill(); t.join()
     v.start([a]); u = settled(v, base); ok(True, f"ไฟดับระหว่างเขียนรุ่นใหม่ รุ่นเดิมบูตได้ (ช่องสำรอง: {u.get('other')})")
     v.upload(bundle("good")); switch(v)
-    until(lambda: quiet(lambda: v.get("state")["fatal"] is not None), "รุ่นใหม่เริ่มตอบ", 90); v.kill()
+    def trying():  # ถามสั้น ๆ คำขอที่ส่งไประหว่างรีบูตค้างได้นานจนรุ่นใหม่ยืนยันตัวเองไปก่อน
+        c = http.client.HTTPConnection(v.addr, v.web, timeout=2); c.request("GET", "/api/state"); c.getresponse().read(); c.close()
+        v.post("login", password=PW); s = v.get("status"); return s["version"] == base + "-good" and s["update"]["trial"]
+    until(lambda: quiet(trying), "รุ่นใหม่เริ่มทดลอง", 90); v.kill()
     v.start([a]); u = settled(v, base); ok("ก่อนยืนยัน" in u["notice"], "ไฟดับก่อนยืนยันรุ่นใหม่ กลับรุ่นเดิม")
     switch(v); settled(v, base + "-good"); ok(True, "ลองอีกครั้งแล้วเปลี่ยนรุ่นสำเร็จ (UEFI)")
 
@@ -491,6 +494,18 @@ def shipped9(v): shipped(v, "0.9.0", lambda new, old: perms.rollback(v, ok, unti
 def access2(v):
     """สิทธิ์รายคนและการย้ายไฟล์"""
     make(v, [v.disk("a", 900)], ["sda"]); perms.check(v, ok, refuses, until, blob)
+
+def usbio(v):
+    """ส่งไฟล์อัปเดตต้องเขียน USB บูตไม่กี่ร้อยครั้ง ไม่ใช่ครั้งละ 2 KB และไฟดับหลังการเขียนครั้งไหนก็ได้ ระบบไฟล์ต้องสมบูรณ์และรุ่นที่ใช้อยู่ไม่ถูกแตะ"""
+    import fatcut
+    from term import Term
+    a = v.disk("a", 900); make(v, [a], ["sda"])
+    for kind, what in (("good", "ช่องว่าง"), ("app", "ช่องที่มีรุ่นเดิม")):
+        v.post("power", action="off"); v.wait_off(); shutil.copy(v.usb, v.work + "/before"); v.usblog = v.work + "/usb.log"; open(v.usblog, "w").close(); v.start([a]); v.post("login", password=PW)
+        t = time.time(); v.upload(bundle(kind), limit=400); t = time.time() - t; term = Term(v, PW); m = term.run("grep ' /boot ' /proc/mounts").split()[3].split(","); term.close(); v.post("power", action="off"); v.wait_off()
+        n, bad, lost = fatcut.check(v.work + "/before", v.usblog, "a", "b"); v.usblog = None
+        ok(n < 1500, f"อัปเดตลง{what} เขียน USB {n} ครั้งใน {t:.1f} วินาที"); ok(not bad, f"ไฟดับหลังการเขียนครั้งไหนก็ไม่ทำให้ USB เสีย {bad[:3]}"); ok(not lost, f"ไม่มีที่ว่างรั่ว {lost}")
+        ok("ro" in m and "sync" in m, "เขียนเสร็จแล้ว USB กลับเป็นอ่านอย่างเดียว"); v.start([a]); v.post("login", password=PW)
 
 def filesui(v):
     """ลากย้ายไฟล์ รายละเอียด และหน้าของคนดูอย่างเดียว ในเบราว์เซอร์จริง"""
@@ -618,7 +633,7 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [เบราว์เซอร์]", l, flush=True)
     ok(r.returncode == 0, "แอปในเบราว์เซอร์ " + r.stderr[-800:])
 
-ALL = dict(app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, access2=access2, filesui=filesui, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+ALL = dict(app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
 import plugins, term, hosted, perms
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))

@@ -34,17 +34,18 @@ NAS ขนาดเล็กสำหรับ PC และ mini PC แบบ x8
 | แบบ | เหมาะกับ | ไฟล์ |
 |---|---|---|
 | [บูตจาก USB](#บูตจาก-usb) | เครื่องที่ใช้เป็น NAS อย่างเดียว | `tinynas-*.img.gz` |
-| [บน Linux ที่มีอยู่แล้ว](#บน-linux-ที่มีอยู่แล้ว) | เครื่องที่ใช้งานอย่างอื่นด้วย | `tinynas-*-linux.run` |
+| [บน Linux ที่มีอยู่แล้ว](#บน-linux-ที่มีอยู่แล้ว) | เครื่องที่ใช้งานอย่างอื่นด้วย | `git clone` หรือ `tinynas-*-linux.run` |
 
 ### บน Linux ที่มีอยู่แล้ว
 
 ```bash
-git clone --depth 1 https://github.com/Ezpayplus1/tinynas
-cd tinynas
-sudo sh install.sh
+git clone --depth 1 -b installer https://github.com/Ezpayplus1/tinynas
+```
+```bash
+sudo sh tinynas/tinynas-linux.run
 ```
 
-สคริปต์โหลดตัวติดตั้งรุ่นล่าสุดจากหน้า Releases ตรวจ SHA-256 แล้วติดตั้งให้ อัปเดตด้วยการรัน `sudo sh install.sh` ซ้ำ หรือจะโหลด `tinynas-*-linux.run` มาเองแล้วสั่ง `sudo sh` กับไฟล์นั้นก็ได้
+หรือโหลด `tinynas-*-linux.run` จากหน้า [Releases](../../releases) แล้วรันด้วย `sudo sh` เหมือนกัน
 
 แล้วเปิดที่อยู่ที่ตัวติดตั้งบอก ใช้ดิสก์ว่างทั้งลูก หรือจองพื้นที่ว่างในเครื่องก็ได้ ไม่แตะ IP, ไฟร์วอลล์, Samba หรือไฟล์เดิม และถอนออกได้หมด ทดสอบกับ Ubuntu 24.04 และ 26.04 รายละเอียดอยู่ใน [คู่มือสำหรับ Linux](docs/LINUX.md)
 

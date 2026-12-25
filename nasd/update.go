@@ -214,7 +214,7 @@ func spool(r io.Reader, dir string) (SlotInfo, error) {
 }
 
 // installSlot ลบ info.json ก่อนและเขียนกลับเป็นไฟล์สุดท้าย ช่องที่เขียนไม่จบจึงไม่มีวันถูกบูต
-func installSlot(src, dst string) error {
+func installSlot(src, dst string, bulk func(func() error) error) error {
 	if err := os.MkdirAll(dst, 0700); err != nil {
 		return err
 	}
@@ -224,29 +224,68 @@ func installSlot(src, dst string) error {
 		}
 	}
 	for _, n := range append(slotFiles[:len(slotFiles):len(slotFiles)], "info.json") {
-		if err := copySync(filepath.Join(src, n), filepath.Join(dst, n)); err != nil {
+		if err := copySlot(filepath.Join(src, n), filepath.Join(dst, n), bulk); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func copySync(src, dst string) error {
+// copySlot จองที่ทั้งไฟล์ก่อนแล้วจึงเขียน USB บูตเปิดแบบ sync ถ้าปล่อยให้ไฟล์ยาวขึ้นเอง FAT จะเขียนตารางลงสื่อทุก 2 KB
+// อัปเดตหนึ่งครั้งจึงกลายเป็นการเขียนหลายหมื่นครั้ง ช้าเป็นนาทีและ USB สึกเปล่า
+func copySlot(src, dst string, bulk func(func() error) error) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	st, err := in.Stat()
 	if err != nil {
 		return err
 	}
-	_, err = io.CopyBuffer(struct{ io.Writer }{out}, struct{ io.Reader }{in}, make([]byte, 1<<20))
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	if err = bulk(func() error { return reserve(out, st.Size()) }); err == nil {
+		_, err = io.CopyBuffer(struct{ io.Writer }{out}, struct{ io.Reader }{in}, make([]byte, 1<<20))
+	}
 	if err == nil {
 		err = out.Sync()
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
+	}
+	return err
+}
+
+// reserve จองที่ให้ไฟล์ว่างที่เพิ่งสร้าง ตาราง FAT ต้องลงสื่อครบก่อนชื่อไฟล์ชี้มา ไม่อย่างนั้นถ้าไฟดับตรงกลางไฟล์จะชี้ไปที่ว่าง
+// แล้วเคอร์เนลเปลี่ยน USB เป็นอ่านอย่างเดียวตอนลบไฟล์นั้น fsync ของไฟล์เขียนกลับลำดับกัน จึง fsync โฟลเดอร์ก่อน
+// ซึ่งบน FAT เขียนตารางของทั้งพาร์ทิชัน (test/fatcut.py ตรวจทุกจังหวะที่ไฟดับได้)
+func reserve(f *os.File, size int64) error {
+	const keepSize = 1 // FALLOC_FL_KEEP_SIZE
+	if err := syscall.Fallocate(int(f.Fd()), keepSize, 0, size); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(f.Name()))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return err
+	}
+	return f.Sync()
+}
+
+// bootBulk ปิดโหมด sync ของ USB บูตระหว่างจองที่ เรียกภายใน withBootWritable เท่านั้น
+func bootBulk(f func() error) error {
+	if err := syscall.Mount("", bootDir, "", syscall.MS_REMOUNT|bootFlags&^syscall.MS_SYNCHRONOUS, ""); err != nil {
+		return err
+	}
+	err := f()
+	if e := syscall.Mount("", bootDir, "", syscall.MS_REMOUNT|bootFlags, ""); err == nil {
+		err = e
 	}
 	return err
 }
@@ -288,7 +327,7 @@ func (a *App) receiveUpdate(r io.Reader, size int64) (string, error) {
 		if err := setEnv(bootDir, u.slot, ""); err != nil {
 			return err
 		}
-		return installSlot(tmp, dst)
+		return installSlot(tmp, dst, bootBulk)
 	})
 	if err != nil {
 		return "", err

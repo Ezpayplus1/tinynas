@@ -27,4 +27,5 @@ jobs:
           for f in build/linux/*.sh; do sh -n "$f"; done
           python3 -m compileall -q test
           for f in test/*.js; do node --check "$f"; done
+          bash test/installer.sh
           cd test/probe && go vet ./...

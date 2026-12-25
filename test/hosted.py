@@ -152,8 +152,8 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U):
         def view(id): return next(p for p in v.get("status")["plugins"] if p["id"] == id)
         def enable(id, shares, vpn=True, **st):
             v.post("plugin/save", name=id, enabled=True, vpn=vpn, shares=shares, settings=st); return until(lambda: (p := view(id))["state"] == "running" and p, id + " ทำงาน", 40)
-        def http_(port, path="/", method="GET", body=None, **h):
-            c = http.client.HTTPConnection(v.addr, v.ports[port], timeout=30); c.request(method, path, body, h); r = c.getresponse(); return r.status, r.read()
+        def http_(port, path="/", method="GET", body=None, timeout=30, **h):
+            c = http.client.HTTPConnection(v.addr, v.ports[port], timeout=timeout); c.request(method, path, body, h); r = c.getresponse(); return r.status, r.read()
         for n in ("web", "webdav"): v.upload(plugins.tnp(n), path="plugin/upload")
         v.sh("nohup python3 -m http.server 8081 >/dev/null 2>&1 & for i in $(seq 100); do ss -Hltn 'sport = :8081' | grep -q . && exit 0; sleep .3; done; exit 1"); enable("web", [], site="เว็บ")
         v.post("plugin/save", name="webdav", enabled=True, vpn=True, shares=["docs"], settings={}); s = until(lambda: (p := view("webdav"))["state"] not in ("off", "starting") and p, "พอร์ตชน", 40)
@@ -169,7 +169,7 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U):
         v.upload(plugins.probe(), path="plugin/upload"); enable("probe", ["docs"]); until(lambda: http_(9000)[0] == 401, "ปลั๊กอินร้ายเปิด", 20)
         g = json.loads(until(lambda: (r := http_(9000, Cookie=v.cookie))[0] == 200 and r[1], "ผลการแหกกล่อง"))
         ok(g["broke"] is None and g["uid"] == int(nas) and g["ifaces"] == "lo" and "CapBnd:0000000000000000" in g["caps"] and g["doc"] == "สวัสดี" and len(g["pids"]) <= 2, f"ปลั๊กอินแหกกล่องไม่ได้ {g}")
-        n = int(http_(9000, "/fork", Cookie=v.cookie)[1]); ok(n < 512, f"เพดานจำนวนโปรเซสมีผล ({n})")
+        n = int(http_(9000, "/fork", Cookie=v.cookie, timeout=90)[1]); ok(n < 512, f"เพดานจำนวนโปรเซสมีผล ({n})")
         try: http_(9000, "/bomb", Cookie=v.cookie)
         except OSError: pass
         s = until(lambda: (p := view("probe"))["state"] == "error" and p, "ถูกฆ่าเพราะแรม", 40); ok("64 MB" in s["detail"], "เพดานแรมมีผลเฉพาะปลั๊กอินนั้น: " + s["detail"])

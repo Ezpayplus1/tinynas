@@ -33,10 +33,11 @@ bash build/build.sh nasd && bash build/build.sh image
 
 1. แท็บ Actions → Build release → Run workflow → ใส่เลขรุ่น
 2. เมื่อเสร็จจะมี Release แบบร่าง ลองไฟล์กับเครื่องทดสอบก่อน แล้วกด Publish
-3. เมื่อเผยแพร่แล้ว workflow "Attach GPL sources" จะแนบซอร์สของส่วนที่เป็น GPL ให้เอง
+3. เมื่อเผยแพร่แล้ว workflow สองตัวทำต่อให้เอง: "Attach GPL sources" แนบซอร์สของส่วนที่เป็น GPL และ "Update installer branch" เปลี่ยนตัวติดตั้งใน branch `installer` ที่ใช้กับ `git clone` เป็นรุ่นนั้น
 
 ถ้าบิลด์เองแล้วแนบไฟล์ใน Release ด้วยมือ ให้แนบทุกไฟล์ใน `dist/v<รุ่น>/` รวมทั้ง `ubuntu-sources.txt` ซึ่ง workflow ใช้หาซอร์สให้ตรงรุ่น
 ถ้าขั้นแนบซอร์สล้ม ให้เปิดแท็บ Actions → Attach GPL sources → Run workflow → ใส่ tag เดิม เช่น `v0.9.0` ไฟล์อื่นใน Release ไม่ถูกแตะ
+branch `installer` ถูกเขียนทับทั้ง branch ทุกครั้งและมี commit เดียวเสมอ อย่าเก็บอย่างอื่นไว้ในนั้น ถ้าต้องการย้อนไปรุ่นเก่า ให้รัน "Update installer branch" เองแล้วใส่ tag ของรุ่นนั้น
 ถ้าคลังของ Ubuntu ไม่มีซอร์สรุ่นที่ใช้บิลด์แล้ว สคริปต์จะย้อนหาในคลังย้อนหลังให้ไม่เกินครึ่งปี
 
 ## ทดสอบ
@@ -58,7 +59,7 @@ python3 test/e2e.py access update plug
 
 | ชุด | ต้องมี |
 |---|---|
-| `update`, `updatebad` | `bash build/build.sh testupdates` ก่อน |
+| `update`, `updatebad`, `usbio` | `bash build/build.sh testupdates` ก่อน |
 | `isocd`, `isousb` และแบบ `efi` | `bash build/build.sh iso` ก่อน |
 | `vpn`, `app` | root, `.cache/hs/headscale`, `.cache/tsbin/{tailscale,tailscaled,derper}` ที่บิลด์จากซอร์ส Tailscale |
 | `app` | `.cache/hs/pebble` จาก `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
@@ -66,7 +67,7 @@ python3 test/e2e.py access update plug
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
 | `termui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped8` | อิมเมจรุ่นเก่า 0.3.0 และ 0.4.0-0.8.0 ใน `dist/` |
+| `upgrade`, `shipped`, `shipped5`-`shipped9` | อิมเมจรุ่นเก่า 0.3.0 และ 0.4.0-0.9.0 ใน `dist/` |
 | `linux*` | `bash test/ubuntu.sh` ก่อน (โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
 
 ## แผนที่โค้ด
