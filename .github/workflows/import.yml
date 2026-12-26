@@ -1,0 +1,23 @@
+name: Import 0.11.0
+on:
+  push:
+    branches: [release-0.11.0]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          zip=$(ls *.zip)
+          echo "3abe640dc42922c04994037a552560bbf9c3a5ba4a5d12c1901e8e9e86be95e4  $zip" | sha256sum -c
+          unzip -q "$zip" -d "$RUNNER_TEMP/x"
+          rsync -a --delete --exclude=/.git --exclude=/.github "$RUNNER_TEMP/x/tinynas/" ./
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -q -m "TinyNAS 0.11.0"
+          git push origin HEAD:release-0.11.0
