@@ -45,6 +45,7 @@ type sandboxSpec struct {
 	MemoryMB int
 	Binds    []sandboxBind
 	Config   json.RawMessage
+	Docker   string // ว่าง, own หรือ host ดู docker.go
 }
 
 func (s sandboxSpec) cgroup() string { return cgroupRoot + "/plugin." + s.ID }
@@ -54,6 +55,9 @@ func (s sandboxSpec) runDir() string { return filepath.Join(pluginRunDir, s.ID, 
 func (s sandboxSpec) memory() uint64 {
 	want := uint64(s.MemoryMB) << 20
 	if _, total := memory(); total > 0 {
+		if s.Docker == dockerOwn {
+			return dockerMemory(total)
+		}
 		want = min(want, total/2)
 	}
 	return want
@@ -81,12 +85,18 @@ func cgroupOOM(dir string) bool {
 // command เตรียมทุกอย่างฝั่งระบบ ถ้าตั้งเพดานแรมไม่ได้จะไม่เปิดปลั๊กอิน
 func (s sandboxSpec) command() (cmd *exec.Cmd, cleanup func(), err error) {
 	cg := s.cgroup()
-	os.WriteFile(cg+"/cgroup.kill", []byte("1"), 0644)
-	os.Remove(cg)
+	removeCgroup(cg)
+	limits := map[string]string{"memory.max": strconv.FormatUint(s.memory(), 10), "memory.oom.group": "1", "pids.max": "512"}
+	if s.Docker == dockerOwn { // แรมเต็มแล้วฆ่าแค่คอนเทนเนอร์ที่กินมากที่สุด และให้ซีพียูกับการเก็บไฟล์ก่อน
+		if err := os.WriteFile(cgroupRoot+"/cgroup.subtree_control", []byte("+cpu +cpuset +io"), 0644); err != nil {
+			return nil, nil, err
+		}
+		limits["memory.oom.group"], limits["pids.max"], limits["cpu.weight"] = "0", "16384", "50"
+	}
 	if err := os.Mkdir(cg, 0755); err != nil {
 		return nil, nil, err
 	}
-	for f, v := range map[string]string{"memory.max": strconv.FormatUint(s.memory(), 10), "memory.oom.group": "1", "pids.max": "512"} {
+	for f, v := range limits {
 		if err := os.WriteFile(filepath.Join(cg, f), []byte(v), 0644); err != nil {
 			return nil, nil, err
 		}
@@ -119,7 +129,10 @@ func (s sandboxSpec) command() (cmd *exec.Cmd, cleanup func(), err error) {
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/app/bin", "HOME=/data", "TMPDIR=/tmp", "LANG=C.UTF-8", "TINYNAS_CONFIG=/etc/tinynas.json",
 		"TINYNAS_SOCKET=/run/http.sock", "TINYNAS_STATUS=/run/status.json",
-		"GOGC=50", fmt.Sprintf("GOMEMLIMIT=%dMiB", s.memory()>>20*8/10)}
+	}
+	if s.Docker != dockerOwn {
+		cmd.Env = append(cmd.Env, "GOGC=50", fmt.Sprintf("GOMEMLIMIT=%dMiB", s.memory()>>20*8/10))
+	}
 	flags := uintptr(syscall.CLONE_NEWNS | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC)
 	if !s.Network {
 		flags |= syscall.CLONE_NEWNET
@@ -128,7 +141,7 @@ func (s sandboxSpec) command() (cmd *exec.Cmd, cleanup func(), err error) {
 	return cmd, func() {
 		r.Close()
 		dir.Close()
-		os.WriteFile(cg+"/cgroup.kill", []byte("1"), 0644)
+		removeCgroup(cg)
 	}, nil
 }
 
@@ -179,56 +192,31 @@ func mountPoints(info string) (out []string) {
 	return
 }
 
-func enterSandbox() error {
-	var s sandboxSpec
-	f := os.NewFile(3, "spec")
-	if err := json.NewDecoder(f).Decode(&s); err != nil {
-		return err
-	}
-	f.Close()
-	syscall.Umask(0022)
-	const ro, noexec, nodev = unix.MS_RDONLY, unix.MS_NOEXEC, unix.MS_NODEV
-	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
-		return err
-	}
-	if err := unix.Mount("plugin", sandboxRoot, "tmpfs", unix.MS_NOSUID|nodev|noexec, "size=1m,mode=755"); err != nil {
-		return err
-	}
-	in := func(p string) string { return sandboxRoot + p }
-	for _, d := range []string{"/dev", "/etc/ssl/certs", "/proc", "/shares", "/share"} {
-		if err := os.MkdirAll(in(d), 0755); err != nil {
+// layout สร้างโฟลเดอร์และไฟล์ที่กล่องทุกแบบมีเหมือนกัน
+func (s sandboxSpec) layout(more ...string) error {
+	for _, d := range append([]string{"/etc/ssl/certs", "/proc", "/shares", "/share"}, more...) {
+		if err := os.MkdirAll(sandboxRoot+d, 0755); err != nil {
 			return err
 		}
 	}
 	for p, b := range map[string][]byte{"/etc/tinynas.json": s.Config, "/etc/hosts": []byte("127.0.0.1 localhost tinynas\n"),
 		"/etc/passwd": fmt.Appendf(nil, "nas:x:%d:%d::/data:/bin/false\n", s.UID, s.UID), "/etc/group": fmt.Appendf(nil, "nas:x:%d:\n", s.UID)} {
-		if err := os.WriteFile(in(p), b, 0644); err != nil {
+		if err := os.WriteFile(sandboxRoot+p, b, 0644); err != nil {
 			return err
 		}
 	}
-	err := errors.Join(
-		bindInto(s.Dir+"/pkg", in("/app"), ro|nodev),
-		bindInto(s.Dir+"/data", in("/data"), nodev|noexec),
-		bindInto(s.Dir+"/tmp", in("/tmp"), nodev|noexec),
-		bindInto(s.runDir(), in("/run"), nodev|noexec),
-		bindInto("/etc/resolv.conf", in("/etc/resolv.conf"), ro|nodev|noexec),
-		bindInto("/etc/ssl/certs/ca-certificates.crt", in("/etc/ssl/certs/ca-certificates.crt"), ro|nodev|noexec),
-		unix.Mount("proc", in("/proc"), "proc", unix.MS_NOSUID|nodev|noexec, ""))
-	for _, d := range []string{"null", "zero", "random", "urandom"} {
-		err = errors.Join(err, bindInto("/dev/"+d, in("/dev/"+d), noexec))
-	}
-	for _, b := range s.Binds {
-		flags := uintptr(nodev | noexec)
-		if !b.Write {
-			flags |= ro
-		}
-		err = errors.Join(err, bindInto(b.Src, in(b.Dst), flags))
-	}
-	if err != nil {
-		return err
-	}
+	return nil
+}
 
-	// ถอดทุกอย่างของระบบออกจากมุมมองนี้ แล้วสลับราก (pivot_root ใช้กับ initramfs ไม่ได้)
+func (s sandboxSpec) common() (err error) {
+	for _, f := range []string{"/etc/resolv.conf", "/etc/ssl/certs/ca-certificates.crt"} {
+		err = errors.Join(err, bindInto(f, sandboxRoot+f, unix.MS_RDONLY|unix.MS_NODEV|unix.MS_NOEXEC))
+	}
+	return
+}
+
+// switchRoot ถอดทุกอย่างของระบบออกจากมุมมองนี้ แล้วสลับราก (pivot_root ใช้กับ initramfs ไม่ได้)
+func switchRoot() error {
 	info, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return err
@@ -243,8 +231,52 @@ func enterSandbox() error {
 			return fmt.Errorf("unmount %s: %w", p, err)
 		}
 	}
-	if err := errors.Join(unix.Chdir(sandboxRoot), unix.Mount(".", "/", "", unix.MS_MOVE, ""), unix.Chroot("."), unix.Chdir("/"),
-		unix.Mount("", "/", "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_NOSUID|ro|nodev|noexec, "")); err != nil {
+	return errors.Join(unix.Chdir(sandboxRoot), unix.Mount(".", "/", "", unix.MS_MOVE, ""), unix.Chroot("."), unix.Chdir("/"))
+}
+
+func enterSandbox() error {
+	var s sandboxSpec
+	f := os.NewFile(3, "spec")
+	if err := json.NewDecoder(f).Decode(&s); err != nil {
+		return err
+	}
+	f.Close()
+	syscall.Umask(0022)
+	if s.Docker == dockerOwn {
+		return enterDocker(s)
+	}
+	const ro, noexec, nodev = unix.MS_RDONLY, unix.MS_NOEXEC, unix.MS_NODEV
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		return err
+	}
+	if err := unix.Mount("plugin", sandboxRoot, "tmpfs", unix.MS_NOSUID|nodev|noexec, "size=1m,mode=755"); err != nil {
+		return err
+	}
+	in := func(p string) string { return sandboxRoot + p }
+	if err := s.layout("/dev"); err != nil {
+		return err
+	}
+	err := errors.Join(
+		bindInto(s.Dir+"/pkg", in("/app"), ro|nodev),
+		bindInto(s.Dir+"/data", in("/data"), nodev|noexec),
+		bindInto(s.Dir+"/tmp", in("/tmp"), nodev|noexec),
+		bindInto(s.runDir(), in("/run"), nodev|noexec),
+		s.common(),
+		unix.Mount("proc", in("/proc"), "proc", unix.MS_NOSUID|nodev|noexec, ""))
+	for _, d := range []string{"null", "zero", "random", "urandom"} {
+		err = errors.Join(err, bindInto("/dev/"+d, in("/dev/"+d), noexec))
+	}
+	for _, b := range s.Binds {
+		flags := uintptr(nodev | noexec)
+		if !b.Write {
+			flags |= ro
+		}
+		err = errors.Join(err, bindInto(b.Src, in(b.Dst), flags))
+	}
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(switchRoot(), unix.Mount("", "/", "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_NOSUID|ro|nodev|noexec, "")); err != nil {
 		return fmt.Errorf("root: %w", err)
 	}
 

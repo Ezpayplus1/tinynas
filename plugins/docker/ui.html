@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Docker</title>
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--ink:#1d2420;--dim:#5e6963;--line:#dce0dc;--go:#1c6b4a;--bad:#a92a20;--badbg:#fbeae8;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2320;--ink:#e6ebe7;--dim:#9aa69f;--line:#323b36;--go:#58b48a;--bad:#ff8d80;--badbg:#3a201d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,"Noto Sans Thai",Thonburi,sans-serif}
+main{max-width:760px;margin:auto;padding:20px 16px 60px}h1{font-size:22px;margin:0 0 16px}h2{font-size:17px;margin:0 0 10px}.dim{color:var(--dim);font-size:14px}[hidden]{display:none!important}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.row>div:first-child{flex:1;min-width:150px;overflow-wrap:anywhere}
+button,select,input,textarea{font:inherit;color:inherit;border-radius:7px;border:1px solid var(--line)}button{padding:7px 14px;background:none;cursor:pointer}
+input:not([type=checkbox]),select,textarea{width:100%;padding:8px 10px;background:var(--bg)}textarea,pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}textarea{resize:vertical;white-space:pre;overflow-x:auto}
+button.go{background:var(--go);border-color:var(--go);color:var(--card);font-weight:600}button.bad{color:var(--bad)}button:disabled{opacity:.5;cursor:default}button.link{border:0;padding:0;color:var(--go)}
+:focus-visible{outline:2px solid var(--go);outline-offset:2px}.end{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-top:16px}a{color:var(--go)}
+.warn{background:var(--badbg);color:var(--bad);border-radius:7px;padding:10px 12px;margin:8px 0;overflow-wrap:anywhere;white-space:pre-wrap}label{display:block;margin:10px 0}label.pick{display:flex;gap:10px;align-items:baseline}
+pre{max-height:55vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:10px;border-radius:7px;margin:8px 0}
+dialog{width:min(640px,calc(100vw - 24px));max-height:calc(100dvh - 24px);border:1px solid var(--line);border-radius:12px;padding:20px;background:var(--card);color:inherit}dialog::backdrop{background:#0008}
+.set{display:grid;gap:8px;border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0}.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}.ports{grid-template-columns:1fr 1fr 5em}.set label,.two label{margin:0}fieldset{border:0;padding:0;margin:14px 0}legend{font-weight:600;padding:0}
+</style></head><body><main><h1>Docker</h1><div id="top"></div><div id="apps"></div><div id="more"></div></main><dialog></dialog>
+<script>
+const $=s=>document.querySelector(s),dlg=$('dialog');
+function h(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k.startsWith('on'))e[k]=v;else if(k==='class')e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...kids.flat(Infinity).filter(x=>x!=null&&x!==false));return e}
+async function api(p,body){let r;try{r=await fetch('/api/'+p,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch{throw Error('ติดต่อ NAS ไม่ได้')}
+ if(r.status===401){location.reload();throw Error('กรุณาเข้าสู่ระบบ')}const j=await r.json().catch(()=>({error:'ปลั๊กอินยังไม่พร้อม รอสักครู่'}));if(!r.ok)throw Error(j.error);return j}
+const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+' '+u[i]};
+let S,timer;
+async function refresh(){clearTimeout(timer);try{S=await api('state');draw()}catch(e){$('#top').replaceChildren(h('div',{class:'warn'},e.message))}timer=setTimeout(refresh,S&&(!S.ready||S.apps.some(a=>a.job&&a.job.busy))?1500:5000)}
+function show(title,...body){dlg.replaceChildren(h('h2',{},title),h('div',{},body),h('div',{class:'end'},h('button',{type:'button',onclick:()=>dlg.close()},'ปิด')));if(!dlg.open)dlg.showModal()}
+function form(title,body,okText,submit,cls='go'){const err=h('div',{role:'alert'}),ok=h('button',{class:cls,type:'submit'},okText),label=ok.textContent;
+ const f=h('form',{onsubmit:async e=>{e.preventDefault();ok.disabled=true;ok.textContent='รอสักครู่…';err.className='';err.textContent='';try{if(await submit(f)!==true){dlg.close();refresh()}}catch(x){err.className='warn';err.textContent=x.message;err.scrollIntoView({block:'nearest'})}ok.disabled=false;ok.textContent=label}},
+  h('h2',{},title),body,err,h('div',{class:'end'},h('button',{type:'button',onclick:()=>dlg.close()},'ยกเลิก'),ok));dlg.replaceChildren(f);if(!dlg.open)dlg.showModal();return f}
+const field=(label,name,x={})=>h('label',{},label,h('input',{name,type:'text',autocomplete:'off',autocapitalize:'off',spellcheck:false,...x}));
+
+// ---- แอป ----
+const states={new:'ยังไม่เคยเปิด',running:'ทำงานอยู่',partial:'ทำงานบางส่วน',stopped:'หยุดอยู่',trouble:'มีปัญหา'},busy={start:'กำลังเปิด…',stop:'กำลังหยุด…',restart:'กำลังเริ่มใหม่…',update:'กำลังอัปเดต…',remove:'กำลังลบ…'};
+const act=(id,todo)=>api('act',{id,do:todo}).catch(x=>alert(x.message)).then(refresh);
+function appRow(a){const j=a.job||{},on=a.state==='running'||a.state==='partial'||a.state==='trouble';
+ return h('div',{class:'row'},h('div',{},h('b',{},a.id),' ',h('span',{class:'dim'},j.busy?busy[j.kind]:states[a.state]),
+   !j.busy&&j.error&&h('div',{class:'warn'},j.error),
+   on&&a.links.length>0&&h('div',{class:'dim'},a.links.map((p,i)=>[i?' · ':'เปิดที่พอร์ต ',h('a',{href:'http://'+location.hostname+':'+p,target:'_blank',rel:'noopener'},String(p))])),
+   a.services.length>1&&h('div',{class:'dim'},a.services.map(s=>s.name+': '+s.status).join(' · '))),
+  j.busy?h('button',{onclick:()=>jobLog(a.id)},'ดูความคืบหน้า'):[!on||a.state==='partial'?h('button',{class:'go',onclick:()=>act(a.id,'start')},'เปิด'):h('button',{onclick:()=>act(a.id,'stop')},'หยุด'),
+   h('button',{onclick:()=>menu(a)},'จัดการ')])}
+function menu(a){const go=(t,f,c='')=>h('button',{type:'button',class:c,onclick:f},t);
+ show(a.id,h('p',{class:'dim'},a.services.map(s=>s.image).filter((x,i,l)=>l.indexOf(x)===i).join(', ')||'ยังไม่ได้โหลดอิมเมจ'),
+  h('div',{class:'end',style:'justify-content:flex-start'},go('อัปเดตเป็นรุ่นใหม่',()=>{dlg.close();act(a.id,'update')}),go('เริ่มใหม่',()=>{dlg.close();act(a.id,'restart')}),go('แก้ไข',()=>edit(a.id)),go('ผลของคำสั่งล่าสุด',()=>jobLog(a.id)),
+   go('ลบแอป',()=>form('ลบ '+a.id+'?',h('p',{},'การตั้งค่าและข้อมูลทั้งหมดของแอปนี้จะหายถาวร ไฟล์ในแชร์ไม่ถูกแตะ ถ้าแค่อยากหยุดชั่วคราวให้กดหยุดแทน'),'ลบถาวร',()=>api('act',{id:a.id,do:'remove'}),'bad'),'bad')),
+  a.services.map(s=>h('div',{class:'row'},h('div',{},s.name,h('div',{class:'dim'},s.status)),h('button',{type:'button',onclick:()=>logs(s)},'บันทึก'),h('button',{type:'button',disabled:s.state!=='running',onclick:()=>exec(s)},'รันคำสั่ง'))))}
+function follow(title,load){const out=h('pre',{},'กำลังอ่าน…'),err=h('div',{});show(title,err,out);let first=true;
+ (async function loop(){if(!out.isConnected||!dlg.open)return;let more=true;try{const r=await load(err),end=first||out.scrollTop+out.clientHeight>=out.scrollHeight-30;if(out.textContent!==r.log)out.textContent=r.log||'ยังไม่มีข้อความ';if(end)out.scrollTop=out.scrollHeight;more=r.busy!==false;first=false}catch(x){err.className='warn';err.textContent=x.message}if(more)setTimeout(loop,1500)})()}
+const jobLog=id=>follow('ความคืบหน้าของ '+id,async err=>{const j=await api('job?id='+encodeURIComponent(id));err.className=j.error?'warn':'dim';err.textContent=j.error||(j.busy?busy[j.kind]:j.log?'เสร็จแล้ว':'');return j});
+const logs=s=>follow('บันทึกของ '+s.name,()=>api('logs?id='+s.id));
+function exec(s){const out=h('pre',{hidden:true});form('รันคำสั่งใน '+s.name,[h('p',{class:'dim'},'รันผ่าน sh ในคอนเทนเนอร์ รอผลไม่เกินหนึ่งนาที'),field('คำสั่ง','cmd',{required:true,placeholder:'ls -la /config'}),out],'รัน',async f=>{const r=await api('exec',{id:s.id,cmd:f.cmd.value});out.hidden=false;out.textContent=r.log||'(ไม่มีข้อความ)';return true})}
+async function edit(id){try{const a=await api('app?id='+id);composeForm('แก้ไข '+id,id,a.compose,a.env_file)}catch(x){alert(x.message)}}
+const hint=()=>h('p',{class:'dim'},'เก็บข้อมูลของแอปใช้ ',h('code',{},'./ชื่อโฟลเดอร์'),' ใช้แชร์ของ NAS ใช้ ',h('code',{},'${SHARES}/ชื่อแชร์'),S.shares.length?' (ใช้ได้: '+S.shares.join(', ')+')':' (ยังไม่ได้เลือกแชร์ในการตั้งค่าปลั๊กอิน)',' และมี ',h('code',{},'${PUID} ${PGID} ${TZ}'),' ให้ใช้');
+function composeForm(title,id,compose='',env=''){form(title,[!id&&field('ชื่อแอป (a-z 0-9)','id',{required:true,pattern:'[a-z0-9][a-z0-9_\\-]*',maxLength:31}),
+  h('label',{},'compose.yaml',h('textarea',{name:'compose',rows:16,required:true,spellcheck:false,value:compose})),hint(),h('details',{open:!!env.trim()},h('summary',{},'ตัวแปร (.env)'),h('textarea',{name:'env',rows:5,spellcheck:false,value:env}))],id?'บันทึกแล้วเปิดใหม่':'สร้างแล้วเปิด',
+  f=>api('app',{id:id||f.elements.id.value.trim(),compose:f.compose.value,env_file:f.env.value,manual:true,create:!id}))}
+
+// ---- เพิ่มแอปจากแบบฟอร์ม ----
+// ตัวอย่างเป็นแค่ค่าเริ่มต้นของแบบฟอร์ม แก้ได้ทุกช่อง
+const samples=[['','กรอกเอง',{}],
+ ['jellyfin','Jellyfin · ดูหนังฟังเพลงผ่านเว็บและทีวี',{image:'jellyfin/jellyfin:latest',ports:[[8096,8096]],folders:[['','config','/config'],['','cache','/cache'],['*','','/media',true]]}],
+ ['navidrome','Navidrome · ฟังเพลงของตัวเอง',{image:'deluan/navidrome:latest',ports:[[4533,4533]],folders:[['','data','/data'],['*','','/music',true]]}],
+ ['homeassistant','Home Assistant · บ้านอัจฉริยะ',{image:'ghcr.io/home-assistant/home-assistant:stable',host:true,ports:[[8123,8123]],folders:[['','config','/config']]}],
+ ['uptime-kuma','Uptime Kuma · เฝ้าดูว่าเว็บล่มหรือไม่',{image:'louislam/uptime-kuma:2',ports:[[3001,3001]],folders:[['','data','/app/data']]}]];
+function addForm(){const body=h('div',{}),pick=h('select',{name:'sample',onchange:()=>fill(samples[pick.value])},samples.map((s,i)=>h('option',{value:i},s[1])));let kill=[];
+ const many=(title,btn,make)=>{const box=h('div',{}),add=v=>{const e=make(v);e.append(h('button',{type:'button',class:'link',style:'justify-self:start',onclick:()=>e.remove()},'เอาออก'));box.append(e)};return{el:h('fieldset',{},h('legend',{},title),box,h('button',{type:'button',onclick:()=>add([])},btn)),add,all:()=>[...box.children].map(e=>e.read())}};
+ const num={type:'number',min:1,max:65535,required:true};let ports,folders,envs,host,owner;
+ function fill([id,,s]){
+  ports=many('พอร์ต','+ เพิ่มพอร์ต',([out,inn,proto='tcp'])=>{const a=h('input',{...num,value:out||''}),b=h('input',{...num,value:inn||''}),c=h('select',{},['tcp','udp'].map(p=>h('option',{selected:p===proto},p)));
+   const l=h('label',{},'พอร์ตของ NAS',a),e=h('div',{class:'set'},h('div',{class:'two ports'},l,h('label',{},'พอร์ตในแอป',b),h('label',{},'ชนิด',c)));e.sync=()=>{l.hidden=a.disabled=host.checked};e.sync();e.read=()=>({out:+a.value,in:+b.value,proto:c.value});return e});
+  folders=many('โฟลเดอร์','+ เพิ่มโฟลเดอร์',([share='',path='',inn='',ro=false])=>{const a=h('select',{onchange:()=>sync()},h('option',{value:''},'เก็บไว้กับแอป'),S.shares.map(n=>h('option',{value:n,selected:share==='*'?n===S.shares[0]:n===share},'แชร์ '+n))),b=h('input',{value:path,autocomplete:'off'}),c=h('input',{value:inn,required:true,pattern:'/.+',placeholder:'/config',autocomplete:'off',spellcheck:false}),d=h('input',{type:'checkbox',checked:ro});
+   const sync=()=>{b.required=!a.value;b.placeholder=a.value?'ทั้งแชร์':'config'};sync();const e=h('div',{class:'set'},h('div',{class:'two'},h('label',{},'เก็บที่',a),h('label',{},'โฟลเดอร์',b)),h('label',{},'ที่อยู่ในแอป',c),h('label',{class:'pick'},d,'ให้อ่านอย่างเดียว'));
+   e.read=()=>({share:a.value,path:b.value.trim(),in:c.value.trim(),ro:d.checked});return e});
+  envs=many('ตัวแปร','+ เพิ่มตัวแปร',([k='',v=''])=>{const a=h('input',{value:k,required:true,autocomplete:'off',spellcheck:false}),b=h('input',{value:v,autocomplete:'off',spellcheck:false});const e=h('div',{class:'set'},h('div',{class:'two'},h('label',{},'ชื่อ',a),h('label',{},'ค่า',b)));e.read=()=>({key:a.value.trim(),value:b.value});return e});
+  host=h('input',{type:'checkbox',checked:!!s.host,onchange:()=>{for(const e of ports.el.querySelectorAll('.set'))e.sync()}});owner=h('input',{type:'checkbox'});
+  for(const p of s.ports||[])ports.add(p);for(const f of s.folders||[])if(f[0]!=='*'||S.shares.length)folders.add(f);
+  body.replaceChildren(field('ชื่อแอป (a-z 0-9)','id',{required:true,pattern:'[a-z0-9][a-z0-9_\\-]*',maxLength:31,value:id}),field('อิมเมจ','image',{required:true,value:s.image||'',placeholder:'jellyfin/jellyfin:latest'}),
+   (s.folders||[]).some(f=>f[0]==='*')&&!S.shares.length?h('p',{class:'warn'},'แอปนี้ควรได้เห็นไฟล์ในแชร์ เลือกแชร์ในการตั้งค่าปลั๊กอินก่อน แล้วกลับมาเพิ่มแอป'):'',ports.el,folders.el,
+   h('details',{},h('summary',{},'ตัวเลือกเพิ่มเติม'),envs.el,h('label',{class:'pick'},host,h('div',{},'ใช้เครือข่ายของ NAS โดยตรง',h('div',{class:'dim'},'สำหรับแอปที่ต้องค้นหาอุปกรณ์ในบ้าน'))),h('label',{class:'pick'},owner,h('div',{},'รันเป็นเจ้าของไฟล์ในแชร์',h('div',{class:'dim'},'ใช้เมื่อไฟล์ที่แอปสร้างในแชร์แก้ผ่าน SMB ไม่ได้ บางแอปไม่รองรับ')))))}
+ form('เพิ่มแอป',[h('label',{},'เริ่มจาก',pick),body,h('p',{class:'dim'},'มีไฟล์ compose อยู่แล้ว? ',h('button',{type:'button',class:'link',onclick:()=>composeForm('เพิ่มแอปจาก compose')},'วางที่นี่'))],'สร้างแล้วเปิด',
+  f=>api('app',{create:true,id:f.elements.id.value.trim(),image:f.image.value.trim(),host:host.checked,owner:owner.checked,ports:ports.all(),folders:folders.all(),env:envs.all()}));fill(samples[0])}
+
+// ---- ทั้งหน้า ----
+function ownForm(){const say=h('p',{class:'dim',role:'status'});form('คืนสิทธิ์ไฟล์ในแชร์',[h('p',{},'ใช้เมื่อไฟล์ที่แอปสร้างไว้แก้หรือลบผ่าน SMB ไม่ได้ เนื้อหาไฟล์ไม่เปลี่ยน แอปที่รันด้วยผู้ใช้อื่นอาจเขียนไฟล์พวกนั้นไม่ได้อีก'),h('label',{},'แชร์',h('select',{name:'share'},S.shares.map(s=>h('option',{},s)))),say],'คืนสิทธิ์',
+  async f=>{const n=f.share.value;await api('own',{share:n});for(;;){await new Promise(r=>setTimeout(r,700));const j=await api('job?id='+encodeURIComponent(' '+n));if(!j.busy){if(j.error)throw Error(j.error);return}say.textContent='กำลังทำ แชร์ใหญ่ใช้เวลาหลายนาที'}})}
+const cmds=h('pre',{},'curl -fsSL https://get.docker.com | sudo sh');
+function draw(){if(!S.ready){$('#top').replaceChildren(h('section',{},S.own?h('p',{},'กำลังเริ่ม Docker… ครั้งแรกอาจใช้เวลาครึ่งนาที'):[h('h2',{},'ยังไม่มี Docker ใน Linux เครื่องนี้'),h('p',{},'ปลั๊กอินนี้ใช้ Docker ของเครื่อง ติดตั้งด้วยคำสั่งนี้ใน terminal ของ Linux แล้วหน้านี้จะพร้อมใช้เอง'),cmds,h('p',{class:'dim'},'หรือใช้แพ็กเกจของดิสโทร เช่น ',h('code',{},'sudo apt install docker.io'))]));$('#apps').replaceChildren();$('#more').replaceChildren();return}
+ $('#top').replaceChildren();
+ $('#apps').replaceChildren(h('section',{},h('h2',{},'แอป'),S.apps.length?S.apps.map(appRow):h('p',{class:'dim'},'ยังไม่มีแอป'),h('div',{class:'end'},h('button',{class:'go',onclick:addForm},'เพิ่มแอป'))));
+ $('#more').replaceChildren(S.others.length?h('section',{},h('h2',{},'คอนเทนเนอร์อื่น'),h('p',{class:'dim'},'ไม่ได้สร้างจากหน้านี้'),S.others.map(c=>{const on=c.state==='running',go=todo=>api('container',{id:c.id,do:todo}).catch(x=>alert(x.message)).then(refresh);return h('div',{class:'row'},h('div',{},h('b',{},c.name),h('div',{class:'dim'},c.image+' · '+c.status)),h('button',{onclick:()=>logs(c)},'บันทึก'),h('button',{onclick:e=>{e.target.disabled=true;go(on?'stop':'start')}},on?'หยุด':'เปิด'),
+   !on&&h('button',{class:'bad',onclick:()=>form('ลบ '+c.name+'?',h('p',{},'ข้อมูลที่เก็บในคอนเทนเนอร์นี้เองจะหาย volume และโฟลเดอร์ที่ผูกไว้ยังอยู่'),'ลบ',()=>api('container',{id:c.id,do:'remove'}),'bad')},'ลบ'))})):'',
+  h('section',{},h('div',{class:'dim'},'Docker '+S.version+(S.own?'':' ของ Linux เครื่องนี้')),h('div',{class:'end',style:'justify-content:flex-start;margin-top:8px'},S.shares.length>0&&h('button',{onclick:ownForm},'คืนสิทธิ์ไฟล์ในแชร์'),
+   S.own&&h('button',{onclick:()=>form('ล้างอิมเมจที่ไม่ใช้?',h('p',{},'ลบเฉพาะอิมเมจที่ไม่มีแอปใช้ โหลดใหม่ได้เมื่อต้องการ ข้อมูลของแอปไม่ถูกแตะ'),'ล้าง',async()=>{const r=await api('prune',{});setTimeout(()=>show('ล้างแล้ว',h('p',{},'ได้พื้นที่คืน '+size(r.freed))),0)})},'ล้างอิมเมจที่ไม่ใช้'))))}
+refresh();
+</script></body></html>

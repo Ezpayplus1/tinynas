@@ -173,7 +173,9 @@ func findAlerts(now time.Time, hasPool bool, p PoolStatus, disks []Disk, health 
 	switch {
 	case !hasPool:
 	case p.State == "degraded":
-		add("pool", "ดิสก์หายไปหนึ่งลูก", "ข้อมูลเหลือสำเนาเดียว รีบเปลี่ยนดิสก์ "+p.Detail, true)
+		add("pool", "ดิสก์ในที่เก็บข้อมูลหายไป", p.Detail, true)
+	case p.State == "readonly":
+		add("pool", "ที่เก็บข้อมูลหยุดเขียน", p.Detail, true)
 	case p.State == "missing" || p.State == "error":
 		add("pool", "เปิดที่เก็บข้อมูลไม่ได้", p.Detail, true)
 	}

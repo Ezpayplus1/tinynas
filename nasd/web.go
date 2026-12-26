@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
@@ -51,6 +52,8 @@ type App struct {
 	plugins   Plugins
 	logins    goodLogins
 	terminal  Terminal
+	extras    Extras
+	wifi      Wifi
 }
 
 func newApp() *App {
@@ -59,6 +62,7 @@ func newApp() *App {
 	a.vpn.save = saveBootFile
 	a.app.save = func(b []byte) error { return saveBootFile(webAppSaved, b) }
 	a.pool.event = a.notifier.event
+	a.wifi.extras = &a.extras
 	return a
 }
 
@@ -133,11 +137,17 @@ func (a *App) mountBoot() string {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	if n, err := freeLostClusters("/dev/" + part); err != nil {
+		logf("boot USB: %v", err)
+	} else if n > 0 {
+		logf("boot USB: freed %d KB left by an interrupted update", n>>10)
+	}
 	if err := syscall.Mount("/dev/"+part, bootDir, "vfat", bootFlags|syscall.MS_RDONLY, "umask=0077"); err != nil {
 		a.setFatal("เปิด USB บูตไม่ได้: " + err.Error())
 		return ""
 	}
 	a.vpn.archive = filepath.Join(bootDir, a.updater.slot, "tailscaled.gz")
+	a.extras.archive = a.vpn.archive
 	a.checkRollback()
 	return disk
 }
@@ -149,6 +159,8 @@ func (a *App) boot() {
 			return
 		}
 		where = "USB"
+	} else {
+		a.checkRollback()
 	}
 	c, err := loadConfig(bootDir)
 	if err != nil {
@@ -157,6 +169,10 @@ func (a *App) boot() {
 	}
 	if hosted == nil {
 		resetNet(&c)
+		wifiFromUSB(&c)
+		a.wifi.cfg = c.Wifi
+		go a.extras.watchDevices()
+		go a.wifi.run(context.Background())
 	}
 	a.app.load(bootDir)
 	a.net.set(c.Net)
@@ -284,6 +300,7 @@ type req struct {
 	Users    []string  `json:"users"`
 	Readers  []string  `json:"readers"`
 	Disks    []Disk    `json:"disks"`
+	Raid     string    `json:"raid"`
 	Confirm  string    `json:"confirm"`
 	UUID     string    `json:"uuid"`
 	Action   string    `json:"action"`
@@ -348,8 +365,10 @@ func (a *App) handler() http.Handler {
 	}
 	locked := func(h func(q req) error) func(http.ResponseWriter, req) error {
 		return func(_ http.ResponseWriter, q req) error {
-			if !a.op.TryLock() {
-				return errors.New("ระบบกำลังทำงานอื่นอยู่ ลองใหม่อีกครั้ง")
+			for end := time.Now().Add(5 * time.Second); !a.op.TryLock(); time.Sleep(50 * time.Millisecond) { // รอบดูแลประจำนาทีถือไว้แค่ครู่เดียว
+				if time.Now().After(end) {
+					return errors.New("ระบบกำลังทำงานอื่นอยู่ ลองใหม่อีกครั้ง")
+				}
 			}
 			defer a.op.Unlock()
 			return h(q)
@@ -360,7 +379,11 @@ func (a *App) handler() http.Handler {
 	a.updateRoutes(m, post, locked)
 	a.pluginRoutes(m, post, locked)
 	a.terminalRoutes(m)
-	a.netRoutes(m, locked, func(w http.ResponseWriter, r *http.Request) (req, bool) { return a.readBody(w, r, false) })
+	signedIn := func(w http.ResponseWriter, r *http.Request) (req, bool) { return a.readBody(w, r, false) }
+	a.netRoutes(m, locked, signedIn)
+	if hosted == nil {
+		a.wifiRoutes(m, signedIn)
+	}
 	post("setup", true, func(w http.ResponseWriter, q req) error {
 		a.op.Lock()
 		defer a.op.Unlock()
@@ -408,7 +431,7 @@ func (a *App) handler() http.Handler {
 		if err != nil {
 			return err
 		}
-		uuid, err := format(names)
+		uuid, err := format(names, q.Raid)
 		if err != nil {
 			return err
 		}
@@ -438,6 +461,29 @@ func (a *App) handler() http.Handler {
 			return errors.New("เลือกดิสก์ใหม่หนึ่งลูก")
 		}
 		return a.pool.replace(names[0])
+	}))
+	post("pool/raid", false, locked(func(q req) error {
+		disks, names := a.disks(), []string(nil)
+		if len(q.Disks) > 0 {
+			var err error
+			if names, err = checkTargets(disks, q.Disks, q.Confirm); err != nil {
+				return err
+			}
+		}
+		return a.pool.reshape(q.Raid, names, disks)
+	}))
+	// เลิกใช้พูลโดยไม่ลบข้อมูล เริ่มใหม่ทั้งระบบเพื่อให้แน่ใจว่าไม่มีใครเปิดไฟล์ค้างอยู่
+	post("pool/forget", false, locked(func(req) error {
+		if a.config().Pool == "" || a.config().File != "" {
+			return errors.New("ไม่มีดิสก์ให้เลิกใช้")
+		}
+		c := a.config()
+		c.Pool = ""
+		if err := a.save(c); err != nil {
+			return err
+		}
+		time.AfterFunc(500*time.Millisecond, func() { a.shutdown(syscall.LINUX_REBOOT_CMD_RESTART) })
+		return nil
 	}))
 	post("share", false, locked(func(q req) error {
 		if _, state, mounted := a.pool.get(); !mounted || state == "degraded" {
@@ -778,7 +824,7 @@ func (a *App) status() map[string]any {
 	used, total := memory()
 	up, _, _ := strings.Cut(sysStr("/proc/uptime"), ".")
 	upSec, _ := strconv.Atoi(up)
-	return map[string]any{"host": a.hostStatus(c), "version": version, "ips": myIPs(), "uptime": upSec, "mem_used": used, "mem_total": total,
+	return map[string]any{"host": a.hostStatus(c), "version": version, "ips": append([]string{}, myIPs()...), "ips6": append([]string{}, myIP6s()...), "uptime": upSec, "mem_used": used, "mem_total": total,
 		"pool": a.pool.status(), "disks": disks, "found": found, "users": users, "vpn": a.vpn.status(),
 		"health": health, "scrub": a.scrub.status(), "snaps": snaps, "notify": notify, "shares": shares,
 		"app": map[string]any{"https": a.httpsStatus(), "devices": a.app.view()}, "net": a.netStatus(), "update": a.updater.status(), "plugins": a.pluginViews()}

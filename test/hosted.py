@@ -8,7 +8,7 @@ import perms, plugins
 HOST = "ip -4 -o addr | grep -v tailscale | sed 's/ *valid_lft.*//'; ip route; readlink -f /etc/resolv.conf; cat /etc/resolv.conf; hostname; swapon --noheadings; findmnt -rno TARGET,SOURCE / /boot; systemctl is-active ssh systemd-resolved systemd-timesyncd systemd-networkd"
 ETC = "cd /etc && find . -type f ! -name '*-' ! -path './ssl/*' ! -name ld.so.cache ! -name .pwd.lock -print0 | sort -z | xargs -0 sha256sum"
 
-def suites(ok, refuses, make, put, fetch, blob, until, PW, U):
+def suites(ok, refuses, make, put, fetch, blob, until, PW, U, admin_ui=None):
     def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
     def setup(v, disks, pool="sda"):
@@ -115,11 +115,67 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U):
         until(lambda: v.out("losetup -n -O BACK-FILE | grep -c pool.img || true") == "0", "ปล่อย loop device", 20); ok(True, "ไม่มี loop device ค้าง")
         v.install(); v.post("login", password=PW); v.wait_pool("ok"); smb(v, "ls"); ok(v.out("sha256sum /srv/tinynas/docs/big.bin").split()[0] == h, "ลงใหม่แล้วใช้ต่อได้ทันที ด้วยผู้ใช้และแชร์เดิม")
 
-    def broken(work):
-        d = work + "/bad"; os.makedirs(d); b = open(RUN, "rb").read(); i = b.index(b"\n__PAYLOAD__\n") + 13
-        open(d + "/p", "wb").write(b[i:]); subprocess.run("mkdir x && tar xzf p -C x && printf '#!/bin/busybox sh\nexit 3\n' > x/bin/nasd && printf '#!/bin/sh\nexit 3\n' > x/bin/nasd && tar czf q -C x .", shell=True, check=True, cwd=d)
-        q = open(d + "/q", "rb").read(); head = re.sub(rb'cut -c1-64\)" = [0-9a-f]{64}', b'cut -c1-64)" = ' + hashlib.sha256(q).hexdigest().encode(), b[:i])
-        open(d + "/bad.run", "wb").write(head + q); return d + "/bad.run"
+    def repack(work, name, edit, version=None):
+        """แก้โปรแกรมในไฟล์ติดตั้งแล้วคิดแฮชใหม่ ใช้จำลองรุ่นที่เสีย"""
+        d = work + "/" + name; os.makedirs(d); b = open(RUN, "rb").read(); i = b.index(b"\n__PAYLOAD__\n") + 13; old = re.search(rb"^# tinynas-linux amd64 (\S+) ([0-9a-f]{64})$", b[:i], re.M)
+        open(d + "/p", "wb").write(b[i:]); subprocess.run("mkdir x && tar xzf p -C x && " + edit + " && tar czf q --owner=0 --group=0 -C x .", shell=True, check=True, cwd=d) if not version else \
+            subprocess.run(f"mkdir x && tar xzf p -C x && {edit} && sed -i 's/\"version\":\"[^\"]*/\"version\":\"{version}/' x/info.json && tar czf q --owner=0 --group=0 -C x .", shell=True, check=True, cwd=d)
+        q = open(d + "/q", "rb").read(); head = b[:i].replace(old[2], hashlib.sha256(q).hexdigest().encode())
+        if version: head = head.replace(old[0].split(old[2])[0], b"# tinynas-linux amd64 " + version.encode() + b" ")
+        open(d + "/x.run", "wb").write(head + q); return d + "/x.run"
+
+    def broken(work): return repack(work, "bad", "printf '#!/bin/sh\nexit 3\n' > x/bin/nasd")
+
+    def settled(v, want, notice="", limit=90):
+        """รอจนรุ่นที่ต้องการทำงานและไม่ได้ทดลองอยู่ โปรเซสเดิมยังตอบอีกหลายวินาทีหลังสั่งเปลี่ยน จึงต้องดูข้อความแจ้งด้วย"""
+        t = time.time(); last = None
+        while time.time() - t < limit:
+            try:
+                v.post("login", password=PW); s = v.get("status"); last = (s["version"], s["update"])
+                if s["version"] == want and not s["update"]["trial"] and notice in s["update"]["notice"]: return s["update"]
+            except (OSError, ValueError, http.client.HTTPException): pass
+            time.sleep(1)
+        raise AssertionError(f"ไม่กลับมาเป็นรุ่น {want}: {last}\n" + v.out("journalctl -u tinynas -n 40 --no-pager -o cat; ls -la /opt/tinynas", check=False))
+
+    def switch(v, want, notice): v.post("update/switch", password=PW); return settled(v, want, notice)
+
+    def ready(v, run=None):
+        """พูลหนึ่งลูก ผู้ใช้หนึ่งคน แชร์หนึ่งอัน ไฟล์หนึ่งไฟล์"""
+        v.start([v.disk("a", 700)]); v.install(**({"run": run} if run else {})); alive(v); v.post("setup", password=PW); v.post("pool", disks=v.pick("sda"), confirm="sda"); v.post("user", name="ann", password=U); v.post("share", name="docs", users=[]); f, h = blob(v.work, 5); smb(v, f"put {f} big.bin"); return h
+
+    read = lambda p: open(p, "rb").read()
+
+    def update(v):
+        """อัปเดตและย้อนรุ่นจากหน้าเว็บ เริ่มจากเครื่องที่ใช้ 0.10.0"""
+        old = os.path.join(ROOT, "dist/v0.10.0/tinynas-0.10.0-linux.run"); h = ready(v, old)
+        ok(v.sh("test ! -L /opt/tinynas/app && test -d /opt/tinynas/app", check=False)[0] == 0, "เริ่มจากรุ่น 0.10.0 ที่ติดตั้งแบบช่องเดียว")
+        v.install(); alive(v); v.post("login", password=PW); s = v.get("status"); base = s["version"]
+        ok(v.out("readlink /opt/tinynas/app; ls /opt/tinynas").split() == ["b", "app", "b", "guard.sh"] and s["update"]["ok"] and not s["update"].get("other"), f"รันไฟล์ {base} ทับแล้วเปลี่ยนเป็นแบบสองช่อง"); v.wait_pool("ok"); smb(v, "ls")
+        good = read(os.path.join(OUT, "test-good.run"))
+        refuses("ไม่รับไฟล์ที่มาไม่ครบ", v.upload, good[:9 << 20]); flip = bytearray(good); flip[9 << 20] ^= 1; refuses("ไม่รับไฟล์ที่เพี้ยนหนึ่งบิต", v.upload, bytes(flip))
+        refuses("ไม่รับไฟล์อัปเดตของแบบ USB", v.upload, read(os.path.join(OUT, "tinynas.update"))); refuses("ไม่รับรุ่นที่ย้อนกลับเองไม่ได้", v.upload, read(old)); refuses("ยังไม่มีรุ่นสำรอง เปลี่ยนไม่ได้", v.post, "update/switch", password=PW)
+        t = time.time(); ok(v.upload(good) == base + "-good", f"รับรุ่นใหม่ใน {time.time() - t:.0f} วินาที"); ok(v.out("ls /opt/tinynas").split() == ["a", "app", "b", "guard.sh"], "ไม่มีของค้างจากไฟล์ที่ไม่รับ")
+        refuses("เปลี่ยนรุ่นต้องใส่รหัสผู้ดูแลอีกครั้ง", v.post, "update/switch"); refuses("รหัสผิดเปลี่ยนรุ่นไม่ได้", v.post, "update/switch", password="wrong-pass-1")
+        boot = v.out("cat /proc/sys/kernel/random/boot_id"); t = time.time(); u = switch(v, base + "-good", "เรียบร้อย")
+        ok(u["other"] == base, f"เปลี่ยนเป็นรุ่นใหม่จากหน้าเว็บและยืนยันเองใน {time.time() - t:.0f} วินาที"); ok(v.out("cat /proc/sys/kernel/random/boot_id") == boot, "Linux ไม่รีบูต")
+        v.wait_pool("ok"); smb(v, "ls"); ok(v.out("sha256sum /srv/tinynas/docs/big.bin").split()[0] == h, "ไฟล์ ผู้ใช้ และแชร์อยู่ครบ")
+        reboot(v, 0); ok(settled(v, base + "-good")["other"] == base, "รีบูตแล้วยังเป็นรุ่นใหม่"); u = switch(v, base, "เรียบร้อย"); ok(u["other"] == base + "-good", "ย้อนกลับรุ่นเดิมด้วยปุ่มได้")
+        ok(not v.sh("ls /opt/tinynas/tr*", check=False)[1].startswith("/opt"), "ไม่มีเครื่องหมายทดลองค้าง")
+
+    def updatebad(v):
+        """รุ่นที่เปิดไม่ขึ้น รุ่นที่ค้าง ไฟดับกลางการทดลอง และเจ้าของเครื่องปิดไว้"""
+        h = ready(v); base = v.get("status")["version"]; good = read(os.path.join(OUT, "test-good.run"))
+        v.upload(read(repack(v.work, "crash", "printf '#!/bin/sh\nexit 3\n' > x/bin/nasd", base + "-crash"))); u = switch(v, base, base + "-crash"); ok("ใช้งานไม่ได้" in u["notice"] and u["other"] == base + "-crash", "รุ่นที่เปิดไม่ขึ้น กลับรุ่นเดิมเอง: " + u["notice"])
+        v.upload(read(repack(v.work, "hang", "printf '#!/bin/sh\nexec sleep infinity\n' > x/bin/nasd", base + "-hang"))); v.sh("sed -i s/on-active=7min/on-active=15s/ /opt/tinynas/guard.sh"); u = switch(v, base, base + "-hang"); ok(True, "รุ่นที่ค้าง กลับรุ่นเดิมเอง: " + u["notice"])
+        v.upload(good); v.post("update/switch", password=PW); until(lambda: v.sh("test -f /opt/tinynas/trying && test $(readlink /opt/tinynas/app) != $(cat /opt/tinynas/trying)", check=False)[0] == 0, "เริ่มทดลอง", 40); v.monitor("system_reset"); time.sleep(5)
+        t = time.time()
+        while v.sh("systemctl is-system-running --wait", check=False, limit=120)[0] == 255 and time.time() - t < 240: time.sleep(2)
+        u = settled(v, base, "ก่อนยืนยัน"); ok(u["other"] == base + "-good", "ไฟดับระหว่างทดลอง กลับรุ่นเดิม: " + u["notice"]); v.wait_pool("ok"); smb(v, "ls")
+        ok(switch(v, base + "-good", "เรียบร้อย")["other"] == base, "ลองใหม่แล้วเปลี่ยนได้"); ok(v.out("sha256sum /srv/tinynas/docs/big.bin").split()[0] == h, "ไฟล์อยู่ครบ"); ok(not v.sh("ls /opt/tinynas/tr*", check=False)[1].startswith("/opt"), "ไม่มีเครื่องหมายทดลองค้าง")
+        web = lambda: (alive(v), v.post("login", password=PW), v.get("status")["update"]["ok"])[2]
+        v.install("--no-web-update"); ok(not web(), "เจ้าของเครื่องปิดการอัปเดตจากหน้าเว็บได้"); refuses("ปิดแล้วส่งไฟล์ไม่ได้", v.upload, b"x"); refuses("ปิดแล้วเปลี่ยนรุ่นไม่ได้", v.post, "update/switch", password=PW)
+        v.install(); ok(not web(), "ติดตั้งทับแล้วยังปิดอยู่"); v.install("--web-update"); ok(web(), "เปิดกลับได้")
+        v.sh("sh /opt/tinynas/app/uninstall.sh"); left = v.out("ls -d /opt/tinynas /etc/systemd/system/tinynas* 2>/dev/null; systemctl list-units --all --no-legend '*tinynas*' | grep -v '[.]device '", check=False); ok(not left, "ถอนแล้วไม่มีของค้าง " + left)
 
     def box(v):
         """terminal และปลั๊กอินต้องเห็นแค่ NAS ไม่ใช่ทั้งเครื่อง"""
@@ -251,11 +307,12 @@ systemctl enable -q --now tailscaled; tailscale up --login-server {net.url} --au
 
     def ui(v):
         """หน้าผู้ดูแลจริงในเบราว์เซอร์ บนเครื่องที่ใช้พื้นที่ว่าง"""
-        v.start([v.disk("a", 700)]); v.install("--port", "80"); shots = os.path.join(OUT, "shots"); os.makedirs(shots, exist_ok=True)
+        v.start([v.disk("a", 700)]); v.install("--port", "80"); shots = os.environ.get("SHOTS") or os.path.join(OUT, "shots"); os.makedirs(shots, exist_ok=True)
         r = subprocess.run(["node", os.path.join(ROOT, "test/hosted_ui.js"), f"http://127.0.0.1:{v.web}", PW, shots], timeout=240, capture_output=True, text=True); print(r.stdout, flush=True); ok(r.returncode == 0, "ตั้งค่าครั้งแรกในเบราว์เซอร์ " + r.stderr[-1500:])
+        admin_ui(f"http://127.0.0.1:{v.web}", "test-good.run")
 
     def of(rel, f):
         g = lambda v: f(v); g.release = rel; return g
     return {"linuxdisk": of("noble", disk), "linuxdisk26": of("resolute", disk), "linuxfile": of("noble", file), "linuxfile26": of("resolute", file), "linuxbox": of("noble", box), "linuxbox26": of("resolute", box),
             "linuxbusy": of("busy", busy), "linuxvpn": of("noble", lambda v: vpn_(v, False)), "linuxvpn26": of("resolute", lambda v: vpn_(v, False)),
-            "linuxvpnhost": of("noble", lambda v: vpn_(v, True)), "linuxui": of("resolute", ui)}
+            "linuxvpnhost": of("noble", lambda v: vpn_(v, True)), "linuxui": of("resolute", ui), "linuxupdate": of("noble", update), "linuxupdate26": of("resolute", update), "linuxupdatebad": of("noble", updatebad), "linuxupdatebad26": of("resolute", updatebad)}

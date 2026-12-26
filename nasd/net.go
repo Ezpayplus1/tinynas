@@ -55,8 +55,10 @@ type rtentry struct {
 	mtu, window, irtt uint64
 }
 
+func dropLease(name string) { ifAddr(name, syscall.SIOCSIFADDR, net.IPv4zero) } // ลบที่อยู่พร้อมเส้นทาง
+
 func setLease(name string, l lease, first bool) error {
-	ifAddr(name, syscall.SIOCSIFADDR, net.IPv4zero) // ลบของเดิมพร้อมเส้นทาง
+	dropLease(name)
 	if err := ifAddr(name, syscall.SIOCSIFADDR, l.IP); err != nil {
 		return err
 	}
@@ -70,6 +72,9 @@ func setLease(name string, l lease, first bool) error {
 	r := rtentry{flags: syscall.RTF_UP | syscall.RTF_GATEWAY, dev: &dev[0], metric: 2}
 	if first { // เส้นทางของ IP คงที่มาก่อนพอร์ตที่ใช้ DHCP
 		r.metric = 1
+	}
+	if isWifi(name) { // มีสายแลนก็ออกทางสายก่อน
+		r.metric += 2
 	}
 	r.dst[0], r.gw[0], r.mask[0] = syscall.AF_INET, syscall.AF_INET, syscall.AF_INET
 	copy(r.gw[4:], l.Router.To4())
@@ -89,7 +94,34 @@ func writeResolv(l lease) error {
 	return os.WriteFile("/etc/resolv.conf", []byte(b.String()), 0644)
 }
 
-func carrier(name string) bool { return sysStr("/sys/class/net", name, "carrier") == "1" }
+// carrier บอกว่าพอร์ตพร้อมส่งข้อมูล Wi-Fi ขึ้น carrier ก่อนรหัสผ่าน จึงดูสถานะที่ wpa_supplicant ตั้งให้
+func carrier(name string) bool {
+	if isWifi(name) {
+		return sysStr("/sys/class/net", name, "operstate") == "up"
+	}
+	return sysStr("/sys/class/net", name, "carrier") == "1"
+}
+
+// wiredTo หาสายแลนที่ต่ออยู่และอยู่วงเดียวกับ ip สองพอร์ตในวงเดียวกันทำให้คำตอบออกผิดทาง Wi-Fi จึงหลีกให้สาย
+func wiredTo(ip net.IP, all []Port) string {
+	for _, p := range all {
+		if _, n, err := net.ParseCIDR(p.IP); err == nil && !p.Wifi && p.Up && n.Contains(ip) {
+			return p.Name
+		}
+	}
+	return ""
+}
+
+func setIPv6(name string, on bool) {
+	v := "1"
+	if on {
+		v = "0"
+	}
+	f := "/proc/sys/net/ipv6/conf/" + name + "/disable_ipv6"
+	if sysStr(f) != v {
+		os.WriteFile(f, []byte(v), 0644)
+	}
+}
 
 // dhcpExchange ส่งแล้วรอคำตอบที่ต้องการ ลองซ้ำ 3 ครั้ง
 func dhcpExchange(name string, pkt []byte, xid uint32, mac net.HardwareAddr, ok byte) (lease, error) {
@@ -147,7 +179,13 @@ func acquire(name string, mac net.HardwareAddr) (lease, error) {
 
 // serve ดูแลพอร์ตแลนหนึ่งพอร์ตตลอดอายุเครื่อง ทั้งแบบ DHCP และ IP คงที่
 func (n *Network) serve(name string, changed func()) {
-	ifUp(name)
+	wifi := isWifi(name)
+	if wifi {
+		setIPv6(name, false) // จนกว่าจะรู้ว่าไม่ชนกับสายแลน
+	} else {
+		ifUp(name) // ส่วน Wi-Fi นั้น wpa_supplicant เปิดเอง
+	}
+	n.setStandby(name, "")
 	for {
 		ifc, err := net.InterfaceByName(name)
 		if err != nil {
@@ -170,6 +208,20 @@ func (n *Network) serve(name string, changed func()) {
 		if stale() {
 			continue
 		}
+		wired := func() string {
+			if !wifi {
+				return ""
+			}
+			return wiredTo(l.IP, ports())
+		}
+		if by := wired(); err == nil && by != "" {
+			n.setStandby(name, by)
+			for !stale() && wired() != "" {
+				time.Sleep(time.Second)
+			}
+			n.setStandby(name, "")
+			continue
+		}
 		if err == nil {
 			err = setLease(name, l, fixed)
 		}
@@ -183,11 +235,19 @@ func (n *Network) serve(name string, changed func()) {
 			}
 			n.markApplied(gen)
 		}
+		if wifi {
+			setIPv6(name, true)
+		}
 		changed()
 		expire := time.Now().Add(l.Time)
 		renew := time.Now().Add(l.Time / 2)
 		for !stale() && (fixed || time.Now().Before(expire)) {
 			time.Sleep(time.Second)
+			if wired() != "" { // เพิ่งเสียบสายแลน
+				dropLease(name)
+				setIPv6(name, false)
+				break
+			}
 			if fixed || time.Now().Before(renew) {
 				continue
 			}
@@ -224,11 +284,12 @@ func (n *Network) watch(changed func()) {
 	seen := map[string]bool{}
 	warned := false
 	for ; ; time.Sleep(3 * time.Second) {
+		followLAN6()
 		ents, _ := os.ReadDir("/sys/class/net")
 		now := map[string]bool{}
 		for _, e := range ents {
 			name := e.Name()
-			if _, err := os.Stat("/sys/class/net/" + name + "/device"); err != nil {
+			if !ownPort(name) {
 				continue
 			}
 			key := name + sysStr("/sys/class/net", name, "ifindex") // ถอดเสียบใหม่ได้เลขใหม่
@@ -271,11 +332,17 @@ func myIPs() (out []string) {
 	if hosted != nil {
 		return hostIPs()
 	}
-	addrs, _ := net.InterfaceAddrs()
-	for _, a := range addrs {
-		ip, _, _ := strings.Cut(a.String(), "/")
-		if p := net.ParseIP(ip); p != nil && !p.IsLoopback() && p.To4() != nil && !isVPN(p) {
-			out = append(out, ip)
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if !ownPort(i.Name) { // เช่นเครือข่ายภายในของ Docker
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, a := range addrs {
+			ip, _, _ := strings.Cut(a.String(), "/")
+			if p := net.ParseIP(ip); p != nil && p.To4() != nil {
+				out = append(out, ip)
+			}
 		}
 	}
 	return

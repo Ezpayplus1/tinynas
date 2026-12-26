@@ -51,6 +51,7 @@ type Manifest struct {
 	MemoryMB    int             `json:"memory_mb"`
 	Network     bool            `json:"network"` // ต่ออินเทอร์เน็ตและวงแลนได้
 	Shares      string          `json:"shares"`  // "" = ไม่ขอ, ro, rw
+	Docker      bool            `json:"docker"`  // สั่ง Docker ได้ เท่ากับสิทธิ์ root ดู docker.go
 	Web         *PluginWeb      `json:"web"`
 	Ports       []PluginPort    `json:"ports"`
 	Settings    []PluginSetting `json:"settings"`
@@ -130,6 +131,9 @@ func (m Manifest) check() error {
 	case len(m.Ports) > 0 && !m.Network:
 		return bad("ports ต้องขอ network ด้วย")
 	}
+	if m.Docker && (!m.Network || m.Web == nil || m.Web.Auth != "admin") {
+		return bad("docker ต้องมีหน้าเว็บสำหรับผู้ดูแลและ network")
+	}
 	if w := m.Web; w != nil && (w.Port < 1024 || w.Auth != "none" && w.Auth != "user" && w.Auth != "admin" || !text(w.Open, 40)) {
 		return bad("web")
 	}
@@ -192,6 +196,9 @@ func (s PluginSetting) clean(v string) (string, error) {
 
 // permissions เป็นรหัสที่หน้าเว็บแปลเป็นข้อความ และใช้เทียบว่ารุ่นใหม่ขอเพิ่มหรือไม่
 func (m Manifest) permissions() (out []string) {
+	if m.Docker {
+		out = append(out, "docker")
+	}
 	if m.Shares != "" {
 		out = append(out, "shares:"+m.Shares)
 	}
@@ -394,9 +401,13 @@ func (m Manifest) clash(others []installed) error {
 		return nil
 	}
 	for _, o := range others {
-		if o.ID != m.ID {
-			add(o.Name, o.openPorts(false))
+		if o.ID == m.ID {
+			continue
 		}
+		if o.Docker && m.Docker {
+			return fmt.Errorf("มีปลั๊กอินที่ใช้ Docker อยู่แล้ว (%s) ใช้ได้ทีละตัว", o.Name)
+		}
+		add(o.Name, o.openPorts(false))
 	}
 	return add(m.Name, m.openPorts(false))
 }
@@ -407,7 +418,8 @@ type Plugins struct {
 	mu        sync.Mutex
 	run       map[string]*pluginProc
 	receiving bool
-	ports     []fwPort
+	declared  []fwPort // พอร์ตในแพ็กเกจของตัวที่เปิดอยู่
+	opened    fwSet    // ที่ไฟร์วอลล์เปิดอยู่จริง
 	stopped   bool
 }
 
@@ -422,6 +434,9 @@ type pluginProc struct {
 	state  string // starting, running, error
 	detail string
 	fails  int
+
+	vpn   bool     // สองช่องนี้คุมด้วย Plugins.mu
+	ports []string // พอร์ตของคอนเทนเนอร์ที่ปลั๊กอินรายงาน
 }
 
 func (p *pluginProc) set(state, detail string) {
@@ -447,8 +462,16 @@ func (p installed) plan(c Config) (s sandboxSpec, problem string) {
 	has := func(n string) bool { return slices.ContainsFunc(c.Shares, func(x Share) bool { return x.Name == n }) }
 	s = sandboxSpec{ID: p.ID, Dir: p.dir, Exec: p.Exec, Network: p.Network, MemoryMB: p.MemoryMB}
 	shares := []shareInfo{}
+	if p.Docker {
+		if err := dockerAllowed(); err != nil {
+			return s, err.Error()
+		}
+		if s.Docker = dockerMode(); s.Docker == dockerHost {
+			s.Binds = append(s.Binds, sandboxBind{p.dir + "/data", p.dockerInfo().Data, true}) // compose กับ dockerd ต้องเห็นที่อยู่เดียวกัน
+		}
+	}
 	if p.Shares != "" {
-		if len(p.st.Shares) == 0 {
+		if len(p.st.Shares) == 0 && !p.Docker {
 			return s, "ยังไม่ได้เลือกแชร์"
 		}
 		for _, n := range p.st.Shares {
@@ -473,7 +496,11 @@ func (p installed) plan(c Config) (s sandboxSpec, problem string) {
 		}
 		settings[f.Key] = v
 	}
-	s.Config, _ = json.Marshal(map[string]any{"settings": settings, "shares": shares})
+	conf := map[string]any{"settings": settings, "shares": shares}
+	if p.Docker {
+		conf["docker"] = p.dockerInfo()
+	}
+	s.Config, _ = json.Marshal(conf)
 	return s, ""
 }
 
@@ -522,20 +549,24 @@ func (a *App) syncPlugins() {
 	for _, p := range gone {
 		<-p.done
 	}
-	if !slices.Equal(ports, pl.ports) {
-		if err := installFirewall(ports); err != nil { // กฎเดิมยังอยู่ พอร์ตใหม่จึงยังปิด
-			logf("plugin firewall: %v", err)
-			return
-		}
-		pl.ports = ports
+	for id, p := range pl.run {
+		p.vpn = want[id].st.VPN
+	}
+	pl.declared = ports
+	if err := pl.openPorts(); err != nil { // กฎเดิมยังอยู่ พอร์ตใหม่จึงยังปิด
+		logf("plugin firewall: %v", err)
+		return
 	}
 	for id, p := range want {
 		if pl.run[id] != nil {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		pr := &pluginProc{key: key(id), name: p.Name, spec: specs[id], cancel: cancel, done: make(chan struct{}), state: "starting", log: tailBuffer{max: 32 << 10}}
+		pr := &pluginProc{key: key(id), name: p.Name, spec: specs[id], cancel: cancel, done: make(chan struct{}), state: "starting", log: tailBuffer{max: 32 << 10}, vpn: p.st.VPN}
 		pl.run[id] = pr
+		if pr.spec.Docker != "" {
+			go pr.followPorts(ctx, pl)
+		}
 		go pr.supervise(ctx, a, p)
 	}
 }
@@ -585,7 +616,7 @@ func (p *pluginProc) supervise(ctx context.Context, a *App, in installed) {
 	}
 	for ctx.Err() == nil {
 		began := time.Now()
-		err := p.once(ctx)
+		err := p.once(ctx, a)
 		if ctx.Err() != nil {
 			return
 		}
@@ -602,12 +633,31 @@ func (p *pluginProc) supervise(ctx context.Context, a *App, in installed) {
 	}
 }
 
-func (p *pluginProc) once(ctx context.Context) error {
+func (p *pluginProc) once(ctx context.Context, a *App) error {
+	grace := 10 * time.Second
+	if p.spec.Docker == dockerOwn {
+		grace = dockerGrace
+		if err := a.extras.load(dockerModules...); err != nil {
+			return err
+		}
+		if err := dockerNet(); err != nil {
+			closeDockerNet()
+			return fmt.Errorf("ตั้งเครือข่ายของคอนเทนเนอร์ไม่ได้: %w", err)
+		}
+		defer closeDockerNet()
+	}
 	cmd, cleanup, err := p.spec.command()
 	if err != nil {
 		return err
 	}
 	defer cleanup()
+	if p.spec.Docker == dockerHost {
+		relay, stop := context.WithCancel(context.Background())
+		defer stop()
+		if err := relayDocker(relay, p.spec.runDir()+"/docker.sock", hostRoot+"/run/docker.sock", nasID); err != nil {
+			return err
+		}
+	}
 	cmd.Stdout, cmd.Stderr = &p.log, &p.log
 	if err := cmd.Start(); err != nil {
 		return err
@@ -621,7 +671,7 @@ func (p *pluginProc) once(ctx context.Context) error {
 		cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case err = <-exited:
-		case <-time.After(10 * time.Second):
+		case <-time.After(grace):
 			cmd.Process.Kill() // เป็น PID 1 ของกลุ่ม ตัวอื่นในนั้นจึงถูกฆ่าไปด้วย
 			err = <-exited
 		}
@@ -642,8 +692,9 @@ func (p *pluginProc) once(ctx context.Context) error {
 // ---- สถานะที่ปลั๊กอินรายงานเอง ----
 
 type pluginReport struct {
-	Level string `json:"level"` // ok, warn, error
-	Text  string `json:"text"`
+	Level string   `json:"level"` // ok, warn, error
+	Text  string   `json:"text"`
+	Ports []string `json:"ports,omitempty"` // เช่น 8096/tcp ใช้ได้เฉพาะปลั๊กอินที่มีสิทธิ์ docker
 }
 
 // readReport อ่านไฟล์ที่ปลั๊กอินเขียนได้ จึงห้ามตาม symlink ห้ามค้างกับ FIFO และจำกัดขนาด
@@ -657,7 +708,7 @@ func readReport(id string) (r pluginReport) {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return
 	}
-	b, _ := io.ReadAll(io.LimitReader(f, 4096))
+	b, _ := io.ReadAll(io.LimitReader(f, 16<<10))
 	if json.Unmarshal(b, &r) != nil || r.Level != "ok" && r.Level != "warn" && r.Level != "error" {
 		return pluginReport{}
 	}
@@ -675,7 +726,8 @@ type pluginView struct {
 	Secrets  []string          `json:"secrets"` // รหัสที่ตั้งไว้แล้ว ค่าจริงไม่ถูกส่งออก
 	Perms    []string          `json:"perms"`
 	NewPerms bool              `json:"new_perms"`
-	State    string            `json:"state"` // off, waiting, starting, running, error
+	NeedPass bool              `json:"need_pass"` // เปิดใช้ต้องใส่รหัสผู้ดูแล
+	State    string            `json:"state"`     // off, waiting, starting, running, error
 	Detail   string            `json:"detail"`
 	Report   *pluginReport     `json:"report,omitempty"`
 }
@@ -693,7 +745,8 @@ func (a *App) pluginViews() []pluginView {
 	c := a.config()
 	for _, p := range listPlugins(pluginDir) {
 		v := pluginView{Manifest: p.Manifest, Enabled: p.st.Enabled, VPN: p.st.VPN, UsesVPN: p.usesVPN(), Granted: append([]string{}, p.st.Shares...),
-			Values: map[string]string{}, Secrets: []string{}, Perms: append([]string{}, p.permissions()...), NewPerms: newPerms(p), State: "off"}
+			Values: map[string]string{}, Secrets: []string{}, Perms: append([]string{}, p.permissions()...), NewPerms: newPerms(p),
+			NeedPass: p.Docker && !slices.Contains(p.st.Approved, "docker"), State: "off"}
 		if v.Settings == nil {
 			v.Settings = []PluginSetting{} // หน้าเว็บวนรายการนี้เสมอ null ทำให้เปิดหน้าตั้งค่าไม่ได้
 		}
@@ -863,6 +916,11 @@ func (a *App) savePlugin(q req) error {
 	if q.Enabled {
 		if _, problem := p.plan(a.config()); problem != "" {
 			return errors.New(problem)
+		}
+		if p.Docker && !slices.Contains(p.st.Approved, "docker") { // คนที่หยิบเครื่องที่เปิดหน้านี้ค้างไว้ต้องไม่ได้สิทธิ์ root ไปด้วย
+			if !a.checkAdmin(q.Password) {
+				return errors.New("รหัสผู้ดูแลไม่ถูกต้อง")
+			}
 		}
 		p.st.Approved = p.permissions()
 	}

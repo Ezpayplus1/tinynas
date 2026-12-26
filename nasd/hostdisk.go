@@ -194,7 +194,7 @@ func (a *App) useFile(path string, gb uint64) error {
 	if err != nil {
 		return undo(err)
 	}
-	uuid, err := format([]string{dev})
+	uuid, err := format([]string{dev}, "")
 	if err != nil {
 		a.pool.detach()
 		return undo(err)

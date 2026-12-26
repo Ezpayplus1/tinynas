@@ -2,7 +2,7 @@
 
 ## บิลด์
 
-ใช้ Ubuntu 24.04, Go 1.27.4 ขึ้นไป และที่ว่างประมาณ 10 GB ไม่ต้องใช้ root ยกเว้นตอนติดตั้งแพ็กเกจ
+ใช้ Ubuntu 24.04, Go 1.27.4 ขึ้นไป และที่ว่างประมาณ 12 GB ไม่ต้องใช้ root ยกเว้นตอนติดตั้งแพ็กเกจ
 
 ```bash
 sudo apt-get install -y $(cat build/packages.txt)
@@ -22,10 +22,11 @@ bash build/build.sh nasd && bash build/build.sh image
 | คำสั่ง | ได้อะไร |
 |---|---|
 | `tools`, `tailscale`, `nasd` | โปรแกรมแต่ละตัวในอิมเมจ |
-| `image` | `.img` และ `.update` (บิลด์เคอร์เนลด้วย) |
+| `image` | `.img` และ `.update` ใช้ผลของคำสั่งแถวบน กับ `kernel` และ `extras` |
 | `iso` | ตัวติดตั้งแบบ ISO (ทดลอง) |
 | `linux` | ตัวติดตั้งบน Linux ที่มีอยู่แล้ว (`.run`) ใช้ผลของ `tools`, `tailscale`, `nasd`, `notices` |
 | `plugins` | ไฟล์ `.tnp` ทุกตัว |
+| `kernel`, `extras` | เคอร์เนล และชุดไดรเวอร์กับ Wi-Fi ที่แตกเมื่อใช้ |
 | `notices`, `sources` | ข้อความใบอนุญาต และซอร์สของส่วนที่เป็น GPL |
 | `dist` | รวมไฟล์ที่แจก |
 
@@ -59,15 +60,18 @@ python3 test/e2e.py access update plug
 
 | ชุด | ต้องมี |
 |---|---|
-| `update`, `updatebad`, `usbio` | `bash build/build.sh testupdates` ก่อน |
+| `docker`, `dockernet`, `dockerui`, `dockerlinux` | `bash build/build.sh plugins` ก่อน โหลด busybox จาก Docker Hub ครั้งแรก `dockernet` และ `dockerui` ต้องมี root และ `dnsmasq-base` ส่วน `dockerlinux` ใช้ `bash test/ubuntu.sh docker` |
+| `wifi`, `wifisame` | `bash build/build.sh testwifi` ก่อน และ Node + Playwright |
+| `ipv6`, `ipv6linux` | `bash test/ubuntu.sh noble` และ `bash build/build.sh plugins` ก่อน |
+| `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` ก่อน |
 | `isocd`, `isousb` และแบบ `efi` | `bash build/build.sh iso` ก่อน |
 | `vpn`, `app` | root, `.cache/hs/headscale`, `.cache/tsbin/{tailscale,tailscaled,derper}` ที่บิลด์จากซอร์ส Tailscale |
 | `app` | `.cache/hs/pebble` จาก `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
 | `plug` | `litmus` (ไม่มีก็ข้ามส่วนนั้น) |
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
-| `termui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped9` | อิมเมจรุ่นเก่า 0.3.0 และ 0.4.0-0.9.0 ใน `dist/` |
+| `termui`, `raidui` | Node + Playwright |
+| `upgrade`, `shipped`, `shipped5`-`shipped10` | อิมเมจรุ่นเก่า 0.3.0 และ 0.4.0-0.10.0 ใน `dist/` |
 | `linux*` | `bash test/ubuntu.sh` ก่อน (โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
 
 ## แผนที่โค้ด
@@ -75,13 +79,16 @@ python3 test/e2e.py access update plug
 | ไฟล์ | หน้าที่ |
 |---|---|
 | `nasd/main.go` | init, ปุ่มเปิดปิด |
-| `nasd/disk.go`, `pool.go` | ดิสก์และ Btrfs |
+| `nasd/disk.go`, `pool.go`, `raid.go` | ดิสก์, Btrfs และ RAID |
 | `nasd/smb.go` | คุม ksmbd |
-| `nasd/dhcp.go`, `net.go`, `netcfg.go` | เครือข่าย, IP คงที่ |
-| `nasd/update.go`, `build/grub.cfg` | อัปเดตสองช่องและย้อนรุ่น |
+| `nasd/dhcp.go`, `net.go`, `netcfg.go`, `net6.go` | เครือข่าย, IP คงที่, IPv6 |
+| `nasd/wifi.go`, `extras.go`, `build/modindex.py` | Wi-Fi และการโหลดไดรเวอร์เมื่อใช้ |
+| `nasd/update.go`, `fatfix.go`, `build/grub.cfg` | อัปเดตสองช่องและย้อนรุ่น, คืนที่ใน USB หลังไฟดับ |
+| `nasd/hostupdate.go`, `build/linux/guard.sh` | อัปเดตและย้อนรุ่นบน Linux |
 | `nasd/vpn.go`, `firewall.go`, `ntp.go` | Tailscale, ไฟร์วอลล์, เวลา |
 | `nasd/plugin.go` | แพ็กเกจ สิทธิ์ และการเปิดปิดปลั๊กอิน |
 | `nasd/plugin_run.go` | กล่องแยกของปลั๊กอิน (namespace, cgroup) |
+| `nasd/docker.go`, `plugins/docker/` | สิทธิ์ docker: กล่องของ dockerd, เครือข่ายของคอนเทนเนอร์, ส่งต่อ socket ของเครื่อง |
 | `nasd/plugin_web.go` | ตรวจสิทธิ์และส่งต่อหน้าเว็บของปลั๊กอิน |
 | `nasd/snapshot.go`, `health.go`, `notify.go`, `care.go` | จุดกู้คืน, SMART/scrub, แจ้งเตือน, รอบดูแลประจำ |
 | `nasd/terminal.go`, `web/terminal.html`, `build/busybox.fragment` | Terminal และคำสั่งที่มีให้ใช้ |

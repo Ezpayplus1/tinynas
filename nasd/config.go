@@ -79,6 +79,7 @@ type Config struct {
 	VPN       VPNConfig    `json:"vpn"`
 	Notify    NotifyConfig `json:"notify"`
 	Net       NetConfig    `json:"net"`
+	Wifi      WifiConfig   `json:"wifi,omitzero"`
 }
 
 // clone คืนสำเนาที่แก้ได้โดยไม่กระทบของเดิม

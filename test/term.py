@@ -133,7 +133,7 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U):
         except (OSError, ValueError, http.client.HTTPException): return None
 
     def termui(v):
-        a = v.disk("a"); make(v, [a], ["sda"]); shots = os.path.join(OUT, "shots"); os.makedirs(shots, exist_ok=True)
+        a = v.disk("a"); make(v, [a], ["sda"]); shots = os.environ.get("SHOTS") or os.path.join(OUT, "shots"); os.makedirs(shots, exist_ok=True)
         r = subprocess.run(["node", os.path.join(ROOT, "test/term_ui.js"), f"http://127.0.0.1:{v.web}", PW, shots], timeout=200, capture_output=True, text=True)
         print(r.stdout, flush=True); ok(r.returncode == 0, "ใช้ terminal ในเบราว์เซอร์ได้ทั้งคอมและมือถือ " + r.stderr[-1500:])
 

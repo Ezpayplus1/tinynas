@@ -27,6 +27,14 @@ type Share struct {
 type Config struct {
 	Settings map[string]string `json:"settings"`
 	Shares   []Share           `json:"shares"`
+	Docker   *Docker           `json:"docker"` // nil ถ้าไม่ได้ขอสิทธิ์ docker หรือ TinyNAS เก่ากว่า 0.11
+}
+
+type Docker struct {
+	Own    bool   `json:"own"`    // ปลั๊กอินต้องเปิด dockerd เอง ไม่อย่างนั้นใช้ของเครื่องที่ /run/docker.sock
+	Data   string `json:"data"`   // ที่เก็บของปลั๊กอิน มองจาก dockerd
+	Shares string `json:"shares"` // โฟลเดอร์รวมของแชร์ มองจาก dockerd
+	UID    int    `json:"uid"`    // เจ้าของไฟล์ในแชร์
 }
 
 func (c Config) Bool(key string) bool { return c.Settings[key] == "true" }
@@ -79,10 +87,15 @@ var statusMu sync.Mutex
 
 // Status แสดงในหน้าผู้ดูแล ระดับ error จะส่งแจ้งเตือนไปมือถือด้วย
 func Status(level, format string, a ...any) {
+	StatusPorts(level, fmt.Sprintf(format, a...), nil)
+}
+
+// StatusPorts บอกด้วยว่าคอนเทนเนอร์เปิดพอร์ตไหนอยู่ เช่น "8096/tcp" ใช้ได้เฉพาะปลั๊กอินที่มีสิทธิ์ docker
+func StatusPorts(level, text string, ports []string) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
 	p := os.Getenv("TINYNAS_STATUS")
-	b, _ := json.Marshal(map[string]string{"level": level, "text": fmt.Sprintf(format, a...)})
+	b, _ := json.Marshal(map[string]any{"level": level, "text": text, "ports": ports})
 	if err := os.WriteFile(p+".new", b, 0600); err == nil {
 		os.Rename(p+".new", p)
 	}

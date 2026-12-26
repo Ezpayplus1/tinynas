@@ -84,12 +84,17 @@ func TestDHCP(t *testing.T) {
 }
 
 func TestMkfsArgs(t *testing.T) {
-	a, _ := mkfsArgs([]string{"sdb", "sdc"})
+	a, _ := mkfsArgs([]string{"sdb", "sdc"}, "")
 	if !strings.Contains(strings.Join(a, " "), "-d raid1 -m raid1 /dev/sdb /dev/sdc") {
 		t.Fatal(a)
 	}
-	if _, err := mkfsArgs([]string{"a", "b", "c"}); err == nil {
-		t.Fatal("3 ลูกยังไม่รองรับ")
+	for in, want := range map[string]string{"a": "-d single -m dup /dev/a", "a b c": "-d raid1 -m raid1 /dev/a", "a b/single": "-d single -m raid1 /dev/a", "a b/raid0": "-d raid0 -m raid1", "a b c/raid1c3": "-d raid1c3 -m raid1c3", "a b c d/raid10": "-d raid10 -m raid1",
+		"a/raid1": "", "a b/raid1c3": "", "a b c/raid10": "", "a b c/raid5": "", "a b/-x": ""} {
+		names, level, _ := strings.Cut(in, "/")
+		a, err := mkfsArgs(strings.Fields(names), level)
+		if (err != nil) != (want == "") || !strings.Contains(strings.Join(a, " "), want) {
+			t.Errorf("%s: %v %v", in, a, err)
+		}
 	}
 }
 

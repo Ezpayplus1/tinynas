@@ -1,6 +1,6 @@
 #!/bin/bash
-# เตรียม Ubuntu สำหรับชุดทดสอบ linux*:  bash test/ubuntu.sh [noble|resolute|busy ...]
-# noble, resolute = Ubuntu เปล่า   busy = noble ที่มี Samba, nginx, LVM, ufw และ nftables อยู่ก่อนแล้ว
+# เตรียม Ubuntu สำหรับชุดทดสอบ linux*:  bash test/ubuntu.sh [noble|resolute|busy|docker ...]
+# noble, resolute = Ubuntu เปล่า   busy = noble ที่มี Samba, nginx, LVM, ufw และ nftables อยู่ก่อนแล้ว   docker = noble ที่มี Docker ของ Ubuntu
 set -euo pipefail
 D=${TINYNAS_UBUNTU:-$(cd "$(dirname "$0")/.." && pwd)/.cache/ubuntu}; mkdir -p "$D/seed"; cd "$D"
 [ -f id ] || ssh-keygen -q -t ed25519 -N '' -C test -f id
@@ -35,6 +35,12 @@ printf "[old]\npath = /srv/old\nread only = no\n" >> /etc/samba/smb.conf; mkdir 
 printf "oldpass1\noldpass1\n" | smbpasswd -s -a somchai; mkdir -p /var/www/html; echo original-site > /var/www/html/index.html; systemctl is-active smbd nginx'
 }
 
+docker() {
+  [ -f base-noble.qcow2 ] || plain noble 24.04 2401
+  rm -f base-docker.qcow2; qemu-img create -q -f qcow2 -b "$D/base-noble.qcow2" -F qcow2 base-docker.qcow2
+  boot base-docker.qcow2 2403 'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update; apt-get -qq install -y --no-install-recommends docker.io nftables >/dev/null; docker version --format "{{.Server.Version}}"'
+}
+
 cat > seed/meta-data <<E
 instance-id: tinynas-test
 local-hostname: mypc
@@ -55,6 +61,6 @@ runcmd:
   - touch /etc/cloud/cloud-init.disabled
 E
 xorriso -as mkisofs -quiet -V CIDATA -J -r -o seed.iso seed 2>/dev/null
-for n in ${*:-noble resolute busy}; do
-  case $n in noble) plain noble 24.04 2401 ;; resolute) plain resolute 26.04 2601 ;; busy) busy ;; *) echo "ไม่รู้จัก $n"; exit 2 ;; esac; echo "พร้อม: $n"
+for n in ${*:-noble resolute busy docker}; do
+  case $n in noble) plain noble 24.04 2401 ;; resolute) plain resolute 26.04 2601 ;; busy) busy ;; docker) docker ;; *) echo "ไม่รู้จัก $n"; exit 2 ;; esac; echo "พร้อม: $n"
 done

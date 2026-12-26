@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"net/netip"
 	"os"
 	"slices"
@@ -68,10 +69,13 @@ func TestHostBlocked(t *testing.T) {
 	if hostBlocked("/api/net") {
 		t.Error("TinyNAS OS ต้องตั้ง IP ได้")
 	}
-	asHost(t, &Host{})
-	for p, want := range map[string]bool{"/api/net": true, "/api/update": true, "/api/update/switch": true, "/api/pool": false, "/api/power": false} {
-		if hostBlocked(p) != want {
-			t.Errorf("%s: ต้องได้ %v", p, want)
+	for _, h := range []*Host{{}, {Slot: "a"}, {WebUpdate: true}, {Slot: "a", WebUpdate: true}} {
+		asHost(t, h)
+		off := h.Slot == "" || !h.WebUpdate
+		for p, want := range map[string]bool{"/api/net": true, "/api/update": off, "/api/update/switch": off, "/api/pool": false, "/api/power": false} {
+			if hostBlocked(p) != want {
+				t.Errorf("%+v %s: ต้องได้ %v", h, p, want)
+			}
 		}
 	}
 }
@@ -107,7 +111,7 @@ rule:
 				}
 			case *expr.Payload:
 				switch {
-				case e.Base == expr.PayloadBaseNetworkHeader && e.Offset == 12 && e.Len == 4:
+				case e.Base == expr.PayloadBaseNetworkHeader && (e.Offset == 12 && e.Len == 4 || e.Offset == 8 && e.Len == 16) && int(e.Len) == len(src):
 					regs[e.DestRegister] = src
 				case e.Base == expr.PayloadBaseTransportHeader && e.Offset == 2 && e.Len == 2:
 					regs[e.DestRegister] = []byte{byte(p.port >> 8), byte(p.port)}
@@ -120,6 +124,11 @@ rule:
 				default:
 					t.Fatalf("ไม่รู้จัก payload %+v", e)
 				}
+			case *expr.Exthdr:
+				regs[e.DestRegister] = []byte{0}
+				if p.proto == e.Type { // ในตัวจำลองนี้ชิ้นส่วนใช้เลขโปรโตคอลของหัวต่อ
+					regs[e.DestRegister][0] = 1
+				}
 			case *expr.Bitwise:
 				b := slices.Clone(regs[e.SourceRegister])
 				for i := range b {
@@ -131,7 +140,11 @@ rule:
 				if len(v) > len(e.Data) {
 					v = v[:len(e.Data)]
 				}
-				if slices.Equal(v, e.Data) != (e.Op == expr.CmpOpEq) {
+				if e.Op == expr.CmpOpLt {
+					if bytes.Compare(v, e.Data) >= 0 {
+						continue rule
+					}
+				} else if slices.Equal(v, e.Data) != (e.Op == expr.CmpOpEq) {
 					continue rule
 				}
 			case *expr.Verdict:
@@ -175,20 +188,13 @@ func TestHostRules(t *testing.T) {
 		{"ปลั๊กอินผ่าน VPN", false, true, packet{vpnIface, vpn, 6, 8081, true}, true},
 		{"ปลั๊กอินที่ไม่เปิดให้ VPN ของเครื่อง", false, false, packet{vpnIface, vpn, 17, 1900, false}, false},
 		{"ปลั๊กอินจากนอกบ้าน", false, true, packet{"eth0", far, 17, 1900, false}, false},
+		{"คอนเทนเนอร์ผ่าน VPN ของเรา", false, true, packet{vpnIface, vpn, 6, 8096, true}, true},
+		{"คอนเทนเนอร์ที่ไม่เปิดให้ VPN", false, true, packet{vpnIface, vpn, 6, 9000, true}, false},
+		{"คอนเทนเนอร์จากนอกบ้านเป็นเรื่องของเครื่อง", false, true, packet{"eth0", far, 6, 8096, true}, true},
 	} {
-		v4, _ := hostRules(8080, 443, c.smbVPN, c.own, plug)
+		v4 := hostRules(families(nil)[0], 8080, 443, c.smbVPN, c.own, fwSet{Plugins: plug, Containers: []fwPort{{6, 8096, true}, {6, 9000, false}}})
 		if got := verdict(t, v4, c.p); got != c.want {
 			t.Errorf("%s: ได้ %v", c.what, got)
-		}
-	}
-	_, v6 := hostRules(8080, 443, true, true, plug)
-	for _, c := range []struct {
-		p    packet
-		want bool
-	}{{packet{"eth0", "2001:db8::1", 6, 445, true}, false}, {packet{"eth0", "fe80::1", 6, 8080, true}, false}, {packet{"eth0", "2001:db8::1", 6, 22, true}, true},
-		{packet{"lo", "::1", 6, 445, true}, true}, {packet{vpnIface, "fd7a:115c:a1e0::1", 6, 22, true}, false}} {
-		if got := verdict(t, v6, c.p); got != c.want {
-			t.Errorf("IPv6 %+v: ได้ %v", c.p, got)
 		}
 	}
 }

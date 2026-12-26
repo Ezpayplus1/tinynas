@@ -29,7 +29,7 @@ func call(a *App, method, path, body, cookie string) *httptest.ResponseRecorder 
 
 func TestEveryPostNeedsLogin(t *testing.T) {
 	a := testApp()
-	for _, p := range []string{"logout", "admin", "pool", "pool/import", "pool/replace", "share", "share/delete", "user", "user/delete", "user/vpn", "vpn", "vpn/logout", "power",
+	for _, p := range []string{"logout", "admin", "pool", "pool/import", "pool/replace", "pool/raid", "pool/forget", "share", "share/delete", "user", "user/delete", "user/vpn", "vpn", "vpn/logout", "power",
 		"snapshot/create", "snapshot/delete", "snapshot/restore", "scrub", "pool/clearerrors", "health", "notify", "notify/test", "net", "update/switch"} {
 		if w := call(a, "POST", "/api/"+p, "{}", ""); w.Code != http.StatusUnauthorized {
 			t.Error(p, w.Code)

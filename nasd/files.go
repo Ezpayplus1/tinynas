@@ -577,7 +577,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 			}
 		}
 		p := a.pool.status()
-		reply(w, map[string]any{"name": u.Name, "shares": shares, "view": view, "ready": p.Total > 0, "readonly": p.State == "degraded", "free": p.Free, "app": a.appURL()}, nil)
+		reply(w, map[string]any{"name": u.Name, "shares": shares, "view": view, "ready": p.Total > 0, "readonly": p.State == "degraded" || p.State == "readonly", "free": p.Free, "app": a.appURL()}, nil)
 	})
 	on("GET /api/files/list", "", func(_ http.ResponseWriter, r *http.Request, root *os.Root, rel string, q fileReq) (any, error) {
 		l, more, err := listDir(root, rel, r.URL.Query().Has("dirs"))

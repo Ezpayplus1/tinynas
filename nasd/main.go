@@ -36,6 +36,8 @@ func run(limit time.Duration, name string, args ...string) error {
 	return nil
 }
 
+var testInit string // เฉพาะอิมเมจของชุดทดสอบ (build.sh testwifi)
+
 func mountSystem() {
 	const f = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
 	for _, m := range []struct {
@@ -51,7 +53,8 @@ func mountSystem() {
 		}
 	}
 	setupCgroups()
-	os.WriteFile("/proc/sys/kernel/io_uring_disabled", []byte("2"), 0644) // ไม่มีใครใช้ และเป็นทางเจาะเคอร์เนลที่พบบ่อย
+	os.WriteFile("/proc/sys/net/ipv4/conf/all/ignore_routes_with_linkdown", []byte("1"), 0644) // ถอดสายแล้วออกทาง Wi-Fi ต่อได้ทันที
+	os.WriteFile("/proc/sys/kernel/io_uring_disabled", []byte("2"), 0644)                      // ไม่มีใครใช้ และเป็นทางเจาะเคอร์เนลที่พบบ่อย
 }
 
 // watchPowerButton ปิดเครื่องอย่างปลอดภัยเมื่อกดปุ่มเปิดปิดที่ตัวเครื่อง
@@ -116,6 +119,9 @@ func main() {
 		hosted.hostVPN = hostHasTailscale()
 	} else {
 		mountSystem()
+		if testInit != "" {
+			logf("test setup: %v", exec.Command(testInit).Run())
+		}
 		cmdline = sysStr("/proc/cmdline")
 	}
 
@@ -130,7 +136,7 @@ func main() {
 	if a.updater.testing() {
 		go a.watchTrial()
 	}
-	if err := installFirewall(nil); err != nil { // ไม่มีไฟร์วอลล์ = ไม่เปิดบริการ
+	if err := installFirewall(fwSet{}); err != nil { // ไม่มีไฟร์วอลล์ = ไม่เปิดบริการ
 		a.setFatal("เปิดไฟร์วอลล์ไม่ได้: " + err.Error())
 		a.blocked = true
 	}

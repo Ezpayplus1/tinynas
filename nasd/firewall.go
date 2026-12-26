@@ -1,16 +1,35 @@
 package main
 
 import (
+	"errors"
 	"net"
+	"slices"
+	"sync"
 
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
+	"github.com/mdlayher/netlink"
+	"golang.org/x/sys/unix"
 )
 
-var lanNets = []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
+// ipFamily คือสิ่งที่ต่างกันระหว่างกฎของ IPv4 กับ IPv6
+type ipFamily struct {
+	table nftables.TableFamily
+	lan   []string // ที่อยู่ที่ถือว่าอยู่ในบ้าน
+	vpn   string
+	icmp  byte
+}
 
-const vpnNet = "100.64.0.0/10"
+const vpnNet6 = "fd7a:115c:a1e0::/48"
+
+func families(lan6 []string) []ipFamily {
+	return []ipFamily{
+		{nftables.TableFamilyIPv4, []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}, "100.64.0.0/10", 1},
+		// IPv6 ในบ้านส่วนใหญ่เป็นที่อยู่สาธารณะที่เข้าถึงได้จากทั่วโลก นอกจากที่อยู่ภายในจึงรับเฉพาะช่วงที่อยู่ในสายแลนเดียวกันจริง ๆ (lan6)
+		{nftables.TableFamilyIPv6, append([]string{"::1/128", "fe80::/10", "fc00::/7"}, lan6...), vpnNet6, 58},
+	}
+}
 
 // fwPort คือพอร์ตที่เปิดรับจากในบ้าน และจาก VPN ถ้า VPN เป็นจริง
 type fwPort struct {
@@ -30,11 +49,21 @@ func matchSrc(cidr string) []expr.Any {
 	if err != nil {
 		panic(err)
 	}
-	return []expr.Any{
-		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: 12, Len: 4},
-		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4, Mask: n.Mask, Xor: make([]byte, 4)},
-		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: n.IP.To4()},
+	at, size := uint32(12), uint32(4)
+	if len(n.IP) == net.IPv6len {
+		at, size = 8, 16
 	}
+	return []expr.Any{
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: at, Len: size},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: size, Mask: n.Mask, Xor: make([]byte, size)},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: n.IP},
+	}
+}
+
+// matchFragment: เคอร์เนลตรวจกฎของ IPv6 ก่อนต่อชิ้นส่วน ชิ้นหลัง ๆ ไม่มีเลขพอร์ตให้ดู จึงไม่รับเลย (IPv4 ต่อเสร็จก่อนตรวจ)
+func matchFragment() []expr.Any {
+	return []expr.Any{&expr.Exthdr{DestRegister: 1, Type: 44, Len: 1, Flags: unix.NFT_EXTHDR_F_PRESENT, Op: expr.ExthdrOpIpv6},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{1}}}
 }
 
 func matchProto(p byte) []expr.Any {
@@ -58,7 +87,7 @@ func matchTCPFlags(op expr.CmpOp) []expr.Any {
 // firewallRules: ขา VPN เข้าได้แค่เว็บ, SMB, ping และปลั๊กอินที่ผู้ดูแลอนุญาต ขาอื่นเข้าได้เฉพาะ IP ในบ้าน
 // HTTPS มีเฉพาะขา VPN เพราะใบรับรองใช้ได้กับชื่อใน VPN เท่านั้น
 // พอร์ตที่ไม่ได้ประกาศถูกปิดทั้งหมด ปลั๊กอินจึงเปิดรับจากภายนอกโดยที่ผู้ดูแลไม่รู้ไม่ได้
-func firewallRules(plugins []fwPort) (rules [][]expr.Any) {
+func firewallRules(f ipFamily, plugins []fwPort) (rules [][]expr.Any) {
 	add := func(verdict expr.VerdictKind, parts ...[]expr.Any) {
 		var r []expr.Any
 		for _, p := range parts {
@@ -70,15 +99,19 @@ func firewallRules(plugins []fwPort) (rules [][]expr.Any) {
 	open := append([]fwPort{{6, 80, true}, {6, 445, true}}, plugins...)
 	for _, p := range append([]fwPort{{6, 443, true}}, open...) {
 		if p.VPN {
-			add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(vpnNet), matchPort(p.Proto, expr.CmpOpEq, p.Port))
+			add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port))
 		}
 	}
-	add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(vpnNet), matchProto(1))
-	add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(vpnNet), matchTCPFlags(expr.CmpOpNeq)) // เช่นสำรองข้อมูลไปอีกเครื่องใน VPN
+	add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchProto(f.icmp))
+	add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchTCPFlags(expr.CmpOpNeq)) // เช่นสำรองข้อมูลไปอีกเครื่องใน VPN
 	add(expr.VerdictDrop, matchIface(vpnIface))
+	add(expr.VerdictDrop, matchSrc(f.vpn)) // ที่อยู่ VPN ปลอมจากสายแลน
+	if f.table == nftables.TableFamilyIPv6 {
+		add(expr.VerdictDrop, matchFragment())
+	}
 	add(expr.VerdictDrop, matchPort(6, expr.CmpOpEq, 443))
 	for _, p := range open {
-		for _, n := range lanNets {
+		for _, n := range f.lan {
 			add(expr.VerdictAccept, matchSrc(n), matchPort(p.Proto, expr.CmpOpEq, p.Port))
 		}
 		add(expr.VerdictDrop, matchPort(p.Proto, expr.CmpOpEq, p.Port))
@@ -91,22 +124,71 @@ func firewallRules(plugins []fwPort) (rules [][]expr.Any) {
 	return
 }
 
+// fw คือกฎชุดที่ใช้อยู่ใน TinyNAS OS (บน Linux ที่มีอยู่แล้วเก็บใน Host)
+var fw struct {
+	sync.Mutex
+	set  fwSet
+	lan6 []string
+}
+
 // installFirewall เปลี่ยนกฎทั้งชุดในครั้งเดียว ไม่มีช่วงที่ไม่มีกฎ
-func installFirewall(plugins []fwPort) error {
+func installFirewall(set fwSet) error {
 	if hosted != nil {
-		return hosted.setPluginPorts(plugins)
+		return hosted.setPluginPorts(set)
 	}
-	c, err := nftables.New()
+	fw.Lock()
+	defer fw.Unlock()
+	lan6 := lanPrefixes6()
+	open := slices.Concat(set.Plugins, set.Containers)
+	err := writeRules(families(lan6), func(f ipFamily) [][]expr.Any { return firewallRules(f, open) }, nil)
+	if err == nil {
+		fw.set, fw.lan6 = set, lan6
+	}
+	return err
+}
+
+// followLAN6 ปรับกฎเมื่อผู้ให้บริการเปลี่ยนช่วง IPv6 ของบ้าน
+func followLAN6() {
+	fw.Lock()
+	set, same := fw.set, slices.Equal(fw.lan6, lanPrefixes6())
+	fw.Unlock()
+	if !same {
+		if err := installFirewall(set); err != nil {
+			logf("firewall: %v", err)
+		}
+	}
+}
+
+// nftConn: กฎทั้งชุดส่งไปในข้อความเดียว และเคอร์เนลตอบกลับทุกกฎก่อนที่เราจะเริ่มอ่าน
+// บัฟเฟอร์ปกติรับได้ราวสิบพอร์ต ตัวเลขนี้คือเพดาน ไม่ได้จองแรมไว้
+func nftConn() (*nftables.Conn, error) {
+	const size = 16 << 20
+	return nftables.New(nftables.WithSockOptions(func(c *netlink.Conn) error {
+		return errors.Join(c.SetReadBuffer(size), c.SetWriteBuffer(size))
+	}))
+}
+
+// writeRules: forward ว่าง = ไม่ยุ่งกับแพ็กเก็ตที่ผ่านเครื่อง
+func writeRules(fams []ipFamily, rules func(ipFamily) [][]expr.Any, forward [][]expr.Any) error {
+	c, err := nftConn()
 	if err != nil {
 		return err
 	}
 	accept := nftables.ChainPolicyAccept
-	t := c.AddTable(&nftables.Table{Family: nftables.TableFamilyIPv4, Name: "tinynas"})
-	ch := c.AddChain(&nftables.Chain{Name: "input", Table: t, Type: nftables.ChainTypeFilter,
-		Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter, Policy: &accept})
-	c.FlushChain(ch)
-	for _, r := range firewallRules(plugins) {
-		c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: r})
+	for _, f := range fams {
+		t := c.AddTable(&nftables.Table{Family: f.table, Name: fwTable})
+		ch := c.AddChain(&nftables.Chain{Name: "input", Table: t, Type: nftables.ChainTypeFilter,
+			Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter, Policy: &accept})
+		c.FlushChain(ch)
+		for _, r := range rules(f) {
+			c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: r})
+		}
+		ch = c.AddChain(&nftables.Chain{Name: "forward", Table: t, Type: nftables.ChainTypeFilter,
+			Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityFilter, Policy: &accept})
+		c.FlushChain(ch)
+		for _, r := range forward {
+			c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: r})
+		}
 	}
 	return c.Flush()
 }

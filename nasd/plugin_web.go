@@ -181,6 +181,9 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 				if n, _, err := net.SplitHostPort(host); err == nil {
 					host = n
 				}
+				if strings.Contains(host, ":") { // IPv6
+					host = "[" + strings.Trim(host, "[]") + "]"
+				}
 				scheme := "http"
 				if r.TLS != nil {
 					scheme = "https"
@@ -229,7 +232,7 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 }
 
 func (a *App) servePlugin(p installed, s sandboxSpec) (*http.Server, error) {
-	l, err := net.Listen("tcp4", ":"+strconv.Itoa(int(p.Web.Port)))
+	l, err := listenWeb(int(p.Web.Port))
 	if err != nil {
 		return nil, err
 	}

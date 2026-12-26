@@ -22,6 +22,7 @@ import (
 
 // USB มีสองช่อง a/b รุ่นใหม่ลงช่องที่ไม่ได้ใช้ แล้วให้ GRUB ลองบูตหนึ่งครั้ง
 // ไม่มีการยืนยันจาก nasd ภายในเวลา = รีบูต และ GRUB กลับไปช่องเดิมเอง
+// บน Linux ที่มีอยู่แล้วใช้ขั้นตอนเดียวกัน ส่วนที่ต่างอยู่ใน hostupdate.go
 
 const (
 	updateMax    = 64 << 20
@@ -70,6 +71,12 @@ func cmdlineValue(cmdline, key string) string {
 }
 
 func (u *Updater) init(cmdline string) {
+	if hosted != nil {
+		if u.slot = hosted.Slot; hosted.Trying {
+			u.trial = hostTrial
+		}
+		return
+	}
 	u.slot = "a"
 	if cmdlineValue(cmdline, "tinynas.slot") == "b" {
 		u.slot = "b"
@@ -123,14 +130,21 @@ func setEnv(dir, slot, trial string) error {
 var versionRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,31}$`)
 
 func parseSlotInfo(b []byte) (s SlotInfo, err error) {
-	if json.Unmarshal(b, &s) != nil || s.Name != "tinynas" {
+	name := "tinynas"
+	if hosted != nil {
+		name = runName
+	}
+	if json.Unmarshal(b, &s) != nil || s.Name != name {
 		return s, errors.New("ไม่ใช่ไฟล์อัปเดตของ TinyNAS")
 	}
 	if s.Arch != "amd64" {
 		return s, errors.New("ไฟล์นี้เป็นของเครื่องคนละแบบ")
 	}
-	if !versionRe.MatchString(s.Version) || len(s.Files) != len(slotFiles) {
+	if !versionRe.MatchString(s.Version) || hosted == nil && len(s.Files) != len(slotFiles) {
 		return s, errors.New("ไฟล์อัปเดตไม่สมบูรณ์")
+	}
+	if hosted != nil {
+		return s, nil
 	}
 	for _, n := range slotFiles {
 		if h, err := hex.DecodeString(s.Files[n]); err != nil || len(h) != 32 {
@@ -150,6 +164,9 @@ func readSlot(dir string) (SlotInfo, error) {
 
 // verifySlot อ่านไฟล์จากสื่อจริง ไม่ใช่จากแคชที่เพิ่งเขียน
 func verifySlot(dir string) (SlotInfo, error) {
+	if hosted != nil {
+		return verifyHostSlot(dir)
+	}
 	s, err := readSlot(dir)
 	if err != nil {
 		return s, err
@@ -308,6 +325,9 @@ func (a *App) receiveUpdate(r io.Reader, size int64) (string, error) {
 	if size <= 0 || size > updateMax {
 		return "", errors.New("ขนาดไฟล์อัปเดตไม่ถูกต้อง")
 	}
+	if hosted != nil {
+		return a.receiveRun(r)
+	}
 	if used, total := memory(); total-used < uint64(size)+spoolReserve {
 		return "", errors.New("แรมไม่พอรับไฟล์อัปเดต ปิด VPN หรือรีบูตแล้วลองใหม่")
 	}
@@ -322,9 +342,9 @@ func (a *App) receiveUpdate(r io.Reader, size int64) (string, error) {
 	}
 	a.op.Lock()
 	defer a.op.Unlock()
-	dst := filepath.Join(bootDir, u.other())
+	dst := filepath.Join(slotRoot(), u.other())
 	err = withBootWritable(func() error {
-		if err := setEnv(bootDir, u.slot, ""); err != nil {
+		if err := u.arm(""); err != nil {
 			return err
 		}
 		return installSlot(tmp, dst, bootBulk)
@@ -349,7 +369,7 @@ func (a *App) switchSlot() error {
 	if state == "rebuilding" {
 		return errors.New("กำลังคัดลอกข้อมูลลงดิสก์ใหม่ รอให้เสร็จก่อน")
 	}
-	s, err := verifySlot(filepath.Join(bootDir, u.other()))
+	s, err := verifySlot(filepath.Join(slotRoot(), u.other()))
 	if err != nil {
 		return fmt.Errorf("ช่องสำรองใช้ไม่ได้: %w", err)
 	}
@@ -360,7 +380,7 @@ func (a *App) switchSlot() error {
 		if err := writeSync(pend, b); err != nil {
 			return err
 		}
-		if err := setEnv(bootDir, u.slot, u.other()); err != nil {
+		if err := u.arm(u.other()); err != nil {
 			os.Remove(pend)
 			return err
 		}
@@ -416,7 +436,7 @@ func (a *App) trialProblem() string {
 		return "ไม่ได้ IP จากเครือข่าย"
 	}
 	c := http.Client{Timeout: 5 * time.Second}
-	r, err := c.Get("http://127.0.0.1/api/state")
+	r, err := c.Get("http://127.0.0.1" + webPort(httpPort(), 80) + "/api/state")
 	if err != nil {
 		return "หน้าเว็บไม่ตอบ"
 	}
@@ -455,7 +475,7 @@ func (a *App) watchTrial() {
 			continue
 		}
 		err := withBootWritable(func() error {
-			if err := setEnv(bootDir, u.slot, ""); err != nil {
+			if err := u.arm(""); err != nil {
 				return err
 			}
 			os.Remove(filepath.Join(bootDir, pendingName))
@@ -486,6 +506,9 @@ func (a *App) watchTrial() {
 // forceRestart รอปิดระบบตามปกติไม่เกินหนึ่งนาที รุ่นที่เสียอาจค้างอยู่ในขั้นตอนปิด
 func (a *App) forceRestart() {
 	time.AfterFunc(time.Minute, func() {
+		if hosted != nil {
+			os.Exit(exitAgain)
+		}
 		syscall.Sync()
 		syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
 	})
@@ -495,8 +518,8 @@ func (a *App) forceRestart() {
 func (u *Updater) status() map[string]any {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	m := map[string]any{"trial": u.trial > 0, "busy": u.busy, "notice": u.notice}
-	if s, err := readSlot(filepath.Join(bootDir, u.other())); err == nil && !u.busy {
+	m := map[string]any{"trial": u.trial > 0, "busy": u.busy, "notice": u.notice, "ok": hosted == nil || hostUpdatable()}
+	if s, err := readSlot(filepath.Join(slotRoot(), u.other())); err == nil && !u.busy {
 		m["other"] = s.Version
 	}
 	return m
@@ -520,7 +543,11 @@ func (a *App) updateRoutes(m *http.ServeMux, post func(string, bool, func(http.R
 		}
 		reply(w, map[string]string{"version": v}, err)
 	})
-	post("update/switch", false, locked(func(req) error {
+	post("update/switch", false, locked(func(q req) error {
+		// บน Linux ที่มีอยู่แล้ว โปรแกรมนี้เป็น root ของทั้งเครื่อง คนที่แค่เจอหน้าที่เปิดค้างไว้ต้องเปลี่ยนมันไม่ได้
+		if hosted != nil && !a.checkAdmin(q.Password) {
+			return errors.New("รหัสผ่านไม่ถูกต้อง")
+		}
 		if err := a.switchSlot(); err != nil {
 			return err
 		}

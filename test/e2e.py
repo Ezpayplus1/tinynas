@@ -50,7 +50,7 @@ def access(v):
     refuses("ฟอร์แมต USB บูตไม่ได้", v.post, "pool", disks=v.pick("sdc"), confirm="sdc")
     ok(open(a, "rb").read(1 << 20).count(0) == 1 << 20, "ดิสก์ยังไม่ถูกแตะหลังคำสั่งที่ถูกปฏิเสธ")
     v.post("pool", disks=v.pick("sda", "sdb"), confirm="sda sdb")
-    ok(v.get("status")["pool"]["mirror"], "สร้างพูลสำเนาคู่")
+    p = v.get("status")["pool"]; ok(p["raid"] == "raid1" and p["spare"] == 1, "สองลูกไม่ระบุแบบ ได้ RAID 1 สองสำเนา")
     refuses("สร้างพูลทับพูลที่ใช้อยู่ไม่ได้", v.post, "pool", disks=v.pick("sda"), confirm="sda")
     v.post("user", name="ann", password=U); v.post("user", name="bob", password=U + "b")
     v.post("share", name="รูปครอบครัว", users=[]); v.post("share", name="ann-only", users=["ann"])
@@ -114,6 +114,79 @@ def degraded(v):
     v.start([c]); v.post("login", password=PW); v.wait_pool("degraded"); smb_ready(v)
     ok(fetch(v, "docs", "big.bin") == h and fetch(v, "docs", "new.bin") == h, "ดิสก์ใหม่ลูกเดียวมีข้อมูลครบ")
     ok(all(not any(open(d, "rb").read(512)) for d in (a, c)), "ตารางพาร์ทิชันเดิมไม่ค้าง ทั้งตอนสร้างและตอนเปลี่ยนดิสก์")
+
+def raid_done(v, want, limit=240):
+    t = time.time(); seen = set()
+    while time.time() - t < limit:
+        p = v.get("status")["pool"]; seen.add(p.get("progress", ""))
+        if p["state"] == "ok" and not p["busy"]:
+            if p["raid"] == want and not p.get("note"): return seen
+            raise AssertionError(f"จัดข้อมูลจบแต่ไม่ได้ {want}: {p}")
+        time.sleep(1)
+    raise AssertionError(f"จัดข้อมูลไม่จบ: {p}")
+
+def back(v, *states, disks=None):
+    """เปิดเครื่องอีกครั้งแล้วรอพูล"""
+    if disks: v.start(disks)
+    v.post("login", password=PW); p = v.wait_pool(*states); smb_ready(v, limit=30); return p
+
+def raid(v):
+    """เริ่มจากดิสก์เดียว เพิ่มดิสก์และเปลี่ยนแบบโดยไม่ล้างข้อมูล รีบูตและไฟดับระหว่างแปลง แล้วเสียสองลูกพร้อมกัน"""
+    a, b, c, d = (v.disk(x, 1500) for x in "abcd"); make(v, [a, b, c, d], ["sda"]); f, h = blob(v.work, 150); put(v, "docs", f"put {f} big.bin")
+    p = v.get("status")["pool"]; ok(p["raid"] == "single" and p["spare"] == 0, "ดิสก์เดียว ไม่มีสำเนา")
+    refuses("RAID 1 ต้องมีสองลูก", v.post, "pool/raid", raid="raid1"); refuses("ไม่รับ RAID 5", v.post, "pool/raid", raid="raid5", disks=v.pick("sdb", "sdc"), confirm="sdb sdc")
+    refuses("เพิ่มดิสก์ต้องพิมพ์ยืนยัน", v.post, "pool/raid", raid="raid1", disks=v.pick("sdb"), confirm="sda"); refuses("เพิ่ม USB บูตไม่ได้", v.post, "pool/raid", raid="raid1", disks=v.pick("sde"), confirm="sde"); refuses("เพิ่มดิสก์ที่อยู่ในพูลแล้วไม่ได้", v.post, "pool/raid", raid="raid1", disks=v.pick("sda"), confirm="sda")
+    t = v.get("status")["pool"]["total"]; v.post("pool/raid", raid="raid1", disks=v.pick("sdb"), confirm="sdb"); ok(v.get("status")["pool"]["busy"], "กำลังจัดข้อมูล"); smb_ready(v); refuses("สั่งซ้อนไม่ได้", v.post, "pool/raid", raid="raid0")
+    print("  ความคืบหน้าที่เห็น", raid_done(v, "raid1")); p = v.get("status")["pool"]; ok(p["spare"] == 1 and abs(p["total"] - t) < t * .1 and fetch(v, "docs", "big.bin") == h, "ดิสก์เดียวกลายเป็น RAID 1 ไฟล์อยู่ครบ")
+    v.post("pool/raid", raid="raid10", disks=v.pick("sdc", "sdd"), confirm="sdc sdd"); time.sleep(3); busy = v.get("status")["pool"]; v.post("power", action="reboot"); v.wait_up(); back(v, "ok"); print("  ตอนสั่งรีบูต", busy)
+    raid_done(v, "raid10"); ok(fetch(v, "docs", "big.bin") == h and v.get("status")["pool"]["total"] > t * 1.8, "รีบูตระหว่างจัดเป็น RAID 10 สี่ลูก แล้วทำต่อเองจนเสร็จ ได้พื้นที่เพิ่ม")
+    v.post("pool/raid", raid="raid1c3"); time.sleep(4); print("  ตอนไฟดับ", v.get("status")["pool"]); v.kill(); back(v, "ok", disks=[a, b, c, d]); raid_done(v, "raid1c3")
+    ok(v.get("status")["pool"]["spare"] == 2 and fetch(v, "docs", "big.bin") == h, "ไฟดับระหว่างแปลงเป็นสามสำเนา แล้วทำต่อเองจนเสร็จ")
+    v.post("power", action="off"); v.wait_off(); e, g = v.disk("e", 1700), v.disk("g", 1700); p = back(v, "degraded", disks=[b, d, e, g]); p = v.get("status")["pool"]
+    ok(p["fixable"] and p["spare"] == 0 and "2 ลูก" in p["detail"], "เสียสองลูกพร้อมกัน: " + p["detail"]); ok(fetch(v, "docs", "big.bin") == h, "อ่านไฟล์ได้ครบ")
+    free = [x["name"] for x in v.get("status")["disks"] if not x.get("use")]; v.post("pool/replace", disks=v.pick(free[0]), confirm=free[0]); t = time.time()
+    while v.get("status")["pool"]["state"] == "rebuilding" and time.time() - t < 200: time.sleep(1)
+    p = v.get("status")["pool"]; ok(p["state"] == "degraded" and p["fixable"] and "1 ลูก" in p["detail"], f"เปลี่ยนลูกแรกแล้ว ยังเตือนว่าขาดอีกลูก {p}"); smb_ready(v); v.smbc("docs", "ann", U, f"put {f} no.bin"); ok("no.bin" not in v.smbc("docs", "ann", U, "ls")[1], "ยังไม่รับเขียน")
+    v.post("pool/replace", disks=v.pick(free[1]), confirm=free[1]); v.wait_pool("ok", limit=200); raid_done(v, "raid1c3"); smb_ready(v); ok(v.get("status")["pool"]["spare"] == 2 and fetch(v, "docs", "big.bin") == h, "เปลี่ยนครบสองลูก กลับมาสามสำเนา"); put(v, "docs", f"put {f} new.bin")
+    v.post("power", action="off"); v.wait_off(); back(v, "degraded", disks=[e, g]); ok(fetch(v, "docs", "big.bin") == h and fetch(v, "docs", "new.bin") == h, "ดิสก์ใหม่สองลูกมีข้อมูลครบ")
+
+def admin_ui(url, file, *more):
+    shots = os.environ.get("SHOTS") or os.path.join(OUT, "shots"); os.makedirs(shots, exist_ok=True)
+    r = subprocess.run(["node", os.path.join(ROOT, "test/admin_ui.js"), url, PW, os.path.join(OUT, file), shots, *more], timeout=600, capture_output=True, text=True); print(r.stdout, flush=True); ok(r.returncode == 0, "อัปเดตและย้อนรุ่นในเบราว์เซอร์ " + r.stderr[-1500:])
+
+def raidui(v):
+    """เลือก RAID เปลี่ยน RAID อัปเดต และย้อนรุ่นในเบราว์เซอร์"""
+    v.start([v.disk(x) for x in "abcd"]); v.post("setup", password=PW); admin_ui(f"http://127.0.0.1:{v.web}", "test-good.update", "raid"); v.post("login", password=PW); ok(v.get("status")["pool"]["raid"] == "raid10", "ยังเป็น RAID 10 หลังเปลี่ยนรุ่นสองครั้ง")
+
+def raidfull(v):
+    """เพิ่มดิสก์เพราะที่เกือบเต็ม: ดิสก์เดิมไม่เหลือที่ว่างให้แปลง ต้องขยับข้อมูลไปลูกใหม่ก่อน"""
+    ds = [v.disk(x, 1500) for x in "abcde"]; v.start(ds); v.post("setup", password=PW); v.post("pool", raid="raid1", disks=v.pick("sda", "sdb"), confirm="sda sdb"); v.post("user", name="ann", password=U); v.post("share", name="docs", users=[]); v.wait_pool("ok"); smb_ready(v)
+    f, h = blob(v.work, 100); n = 10; [put(v, "docs", f"put {f} f{i}.bin") for i in range(n)]
+    p = until(lambda: (p := v.get("status")["pool"])["free"] < 350e6 and p, "เขียนลงดิสก์ครบ", 60)
+    keep = list(range(n)); same = lambda: all(fetch(v, "docs", f"f{i}.bin") == h for i in keep); ok(True, f"ใส่ {n} ไฟล์จนเหลือ {p['free'] / 1e6:.0f} จาก {p['total'] / 1e6:.0f} MB")
+    def settle():
+        while (q := v.get("status")["pool"])["busy"]: time.sleep(1)
+        return q
+    v.post("pool/raid", raid="raid1", disks=v.pick("sdc"), confirm="sdc"); q = settle(); note = q.get("note", "")
+    if note:  # ดิสก์จำลองเล็กจนไม่เหลือที่พอให้ขยับแม้แต่ก้อนเดียว
+        ok("ลบไฟล์หรือจุดกู้คืน" in note and same(), "เต็มจนขยับไม่ได้ บอกทางแก้: " + note)
+        v.post("power", action="reboot"); v.wait_up(); back(v, "ok"); settle(); [v.smbc("docs", "ann", U, f"del f{i}.bin") for i in (1, 4, 7)]; [keep.remove(i) for i in (1, 4, 7)]
+        v.post("snapshot/delete", snap="all"); time.sleep(35); v.post("pool/raid", raid="raid1"); q = settle(); ok(not q.get("note") and same(), f"ลบสามไฟล์แล้วสั่งซ้ำได้ {q.get('note', '')}")
+    ok(q["free"] > q["total"] * .35, f"เพิ่มหนึ่งลูกเข้า RAID 1 ที่เกือบเต็ม ว่าง {p['free'] / 1e6:.0f} -> {q['free'] / 1e6:.0f} จาก {q['total'] / 1e6:.0f} MB")
+    v.post("pool/raid", raid="raid10", disks=v.pick("sdd", "sde"), confirm="sdd sde"); raid_done(v, "raid10"); ok(same(), "เพิ่มอีกสองลูกแล้วเปลี่ยนเป็น RAID 10 ไฟล์อยู่ครบ")
+    refuses("สั่งซ้ำแบบเดิมที่เสร็จแล้ว", v.post, "pool/raid", raid="raid10")
+
+def raidbad(v):
+    """แบบไม่มีสำเนา: พื้นที่ไม่พอแปลง ดิสก์หาย แล้วเริ่มใหม่"""
+    a, b, c, d = (v.disk(x) for x in "abcd"); v.start([a, b, c]); v.post("setup", password=PW)
+    refuses("RAID 10 ต้องมีสี่ลูก", v.post, "pool", raid="raid10", disks=v.pick("sda", "sdb", "sdc"), confirm="sda sdb sdc"); ok(not any(open(a, "rb").read(1 << 20)), "คำสั่งที่ถูกปฏิเสธไม่แตะดิสก์")
+    v.post("pool", raid="raid0", disks=v.pick("sda", "sdb"), confirm="sda sdb"); v.post("user", name="ann", password=U); v.post("share", name="docs", users=[]); p = v.get("status")["pool"]; ok(p["raid"] == "raid0" and p["spare"] == 0 and p["total"] > 1.1e9, "RAID 0 ได้พื้นที่เต็มสองลูก")
+    f, h = blob(v.work, 340); [put(v, "docs", f"put {f} big{i}.bin") for i in range(2)]; refuses("ข้อมูล 700 MB แปลงเป็น RAID 1 สองลูกไม่ได้", v.post, "pool/raid", raid="raid1"); ok(v.get("status")["pool"]["raid"] == "raid0", "ยังเป็น RAID 0")
+    v.post("power", action="off"); v.wait_off(); back(v, "degraded", disks=[a, d]); p = v.get("status")["pool"]; ok(not p["fixable"] and "ไม่มีสำเนา" in p["detail"], p["detail"]); ok("big1.bin" in v.smbc("docs", "ann", U, "ls")[1], "ยังเห็นรายชื่อไฟล์"); refuses("เปลี่ยนดิสก์ไม่ช่วย จึงไม่รับ", v.post, "pool/replace", disks=v.pick("sdb"), confirm="sdb")
+    v.post("pool/forget"); v.wait_up(); v.post("login", password=PW); s = v.get("status"); ok(s["pool"]["state"] == "none" and len(s["shares"]) == 1 and len(s["users"]) == 1 and s["found"], "เลิกใช้แล้วรีบูต ชื่อผู้ใช้และแชร์อยู่ครบ ดิสก์เดิมยังเลือกกลับมาได้")
+    v.post("pool", raid="single", disks=v.pick("sda", "sdb"), confirm="sda sdb"); p = v.wait_pool("ok"); ok(p["raid"] == "single" and p["total"] > 1.1e9, "สร้างใหม่แบบรวมพื้นที่"); smb_ready(v); g, k = blob(v.work, 60, "one"); [put(v, "docs", f"put {g} f{i}.bin") for i in range(8)]
+    v.post("power", action="off"); v.wait_off(); back(v, "degraded", disks=[a]); n = sum(fetch(v, "docs", f"f{i}.bin") == k for i in range(8)); ok(0 < n < 8, f"ดิสก์หายหนึ่งลูกจากแบบรวมพื้นที่ ยังอ่านได้ {n} จาก 8 ไฟล์")
+    v.post("power", action="off"); v.wait_off(); back(v, "ok", disks=[a, d]); ok(all(fetch(v, "docs", f"f{i}.bin") == k for i in range(8)), "เสียบดิสก์เดิมกลับ ได้ครบทุกไฟล์")
 
 def uefi(v):
     v.uefi = True
@@ -317,7 +390,7 @@ def care(v):
     until(lambda: v.get("status")["notify"].get("error"), "รายงานว่าส่งไม่ได้", 20); n.down = False
     m = n.wait("กำลังจะพัง"); ok(m["priority"] == 5, "เซิร์ฟเวอร์แจ้งเตือนล่มแล้วกลับมา ข้อความไม่หาย")
     v.post("power", action="off"); v.wait_off(); n.got.clear()
-    v.start([b]); n.wait("หายไปหนึ่งลูก"); ok(True, "ดิสก์หายหลังบูต แจ้งเตือนเอง")
+    v.start([b]); n.wait("ในที่เก็บข้อมูลหายไป"); ok(True, "ดิสก์หายหลังบูต แจ้งเตือนเอง")
 
 def space(v):
     a = v.disk("a", 1500); make(v, [a], ["sda"])
@@ -474,12 +547,12 @@ def isocdefi(v): iso_cd(v, True)
 def isousb(v): iso_usb(v, False)
 def isousbefi(v): iso_usb(v, True)
 
-def shipped(v, old="0.4.0", more=None):
+def shipped(v, old="0.4.0", more=None, spare=()):
     """อัปเดตจากอิมเมจที่ส่งให้ผู้ใช้จริง"""
     v.usb = os.path.join(v.work, "old.img")
     img = next(p for p in (os.path.join(ROOT, "dist", d, f"tinynas-{old}.img.gz") for d in ("", "v" + old)) if os.path.exists(p))
     subprocess.run(f"gzip -dc {img} > {v.usb}", shell=True, check=True)
-    a = v.disk("a"); make(v, [a], ["sda"]); f, h = blob(v.work, 5); put(v, "docs", f"put {f} big.bin"); ok(v.get("status")["version"] == old, "เริ่มจาก " + old)
+    make(v, [v.disk("a", 2500 if spare else 600), *spare], ["sda"]); f, h = blob(v.work, 5); put(v, "docs", f"put {f} big.bin"); ok(v.get("status")["version"] == old, "เริ่มจาก " + old)
     new = v.upload(open(os.path.join(OUT, "tinynas.update"), "rb").read()); switch(v); settled(v, new); smb_ready(v)
     ok(fetch(v, "docs", "big.bin") == h, f"อัปเดตเป็น {new} ผ่านหน้าเว็บ ไฟล์และผู้ใช้ครบ")
     if more: more(new, old)
@@ -490,6 +563,16 @@ def shipped6(v): shipped(v, "0.6.0")
 def shipped7(v): shipped(v, "0.7.0")
 def shipped8(v): shipped(v, "0.8.0")
 def shipped9(v): shipped(v, "0.9.0", lambda new, old: perms.rollback(v, ok, until, switch, settled, new, old, U))
+def shipped10(v):
+    """ของใหม่ใน 0.11 (RAID แบบใหม่, Docker) ต้องไม่ทำให้รุ่นเก่าเปิดไม่ขึ้น และกลับมาแล้วใช้ต่อได้"""
+    def more(new, old):
+        want = fetch(v, "docs", "big.bin"); same = lambda: fetch(v, "docs", "big.bin") == want
+        new3 = [d["name"] for d in v.get("status")["disks"] if not d.get("use")]; v.post("pool/raid", raid="raid1c3", disks=v.pick(*new3), confirm=" ".join(new3)); raid_done(v, "raid1c3")
+        v.upload(plugins.tnp("docker"), path="plugin/upload"); docker.suites.on(v); docker.suites.ready(v)
+        switch(v); settled(v, old); smb_ready(v); p = v.get("status"); d = next(x for x in p["plugins"] if x["id"] == "docker"); print("  Docker ในรุ่นเก่า", {k: d.get(k) for k in ("state", "detail", "report")})
+        ok(p["pool"]["state"] == "ok" and same(), f"ย้อนกลับ {old} แล้ว RAID 1 สามสำเนายังเปิดได้"); v.post("user", name="new", password="new-pass-1")
+        switch(v); settled(v, new); smb_ready(v); p = v.get("status"); ok(p["pool"]["raid"] == "raid1c3" and same() and len(p["users"]) == 2, "กลับมารุ่นใหม่ ข้อมูลครบ"); docker.suites.ready(v); ok(True, "Docker กลับมาทำงานเอง")
+    v.mem, v.fwd = 2048, [8200]; shipped(v, "0.10.0", more, [v.disk(x, 2500) for x in "bcd"])
 
 def access2(v):
     """สิทธิ์รายคนและการย้ายไฟล์"""
@@ -611,13 +694,13 @@ def app(v):
         time.sleep(5); print(f"  แรมเมื่อเปิด VPN, HTTPS และแจ้งเตือน {v.get('status')['mem_used'] / 1e6:.0f} MB")
         n = ca.issued(); v.post("power", action="off"); v.wait_off(); p2.status = 503
         v.start([b]); v.post("login", password=PW)
-        until(lambda: any("ดิสก์หายไปหนึ่งลูก" in g["title"] for g in p1.got), "แจ้งเตือนดิสก์หาย", 150); g = p1.got[-1]
+        until(lambda: any("ดิสก์ในที่เก็บข้อมูลหายไป" in g["title"] for g in p1.got), "แจ้งเตือนดิสก์หาย", 150); g = p1.got[-1]
         ok(g["urgent"] and g["urgency"] == "high", "ดิสก์หาย แจ้งเตือนเข้าแอปเองแบบเร่งด่วน แม้อีกเครื่องส่งไม่ได้")
-        p2.status = 201; until(lambda: any("ดิสก์หายไปหนึ่งลูก" in g["title"] for g in p2.got), "ส่งซ้ำ", 90); time.sleep(65)
-        ok([sum("ดิสก์หาย" in g["title"] for g in p.got) for p in (p1, p2)] == [1, 1], "เครื่องที่ส่งไม่ได้ ได้รับภายหลัง และไม่มีใครได้ซ้ำ")
+        p2.status = 201; until(lambda: any("ดิสก์ในที่เก็บข้อมูลหายไป" in g["title"] for g in p2.got), "ส่งซ้ำ", 90); time.sleep(65)
+        ok([sum("ดิสก์ในที่เก็บข้อมูลหายไป" in g["title"] for g in p.got) for p in (p1, p2)] == [1, 1], "เครื่องที่ส่งไม่ได้ ได้รับภายหลัง และไม่มีใครได้ซ้ำ")
         until(lambda: st()["state"] == "on", "HTTPS หลังรีบูต", 90); until(lambda: quiet(tls_ok), "HTTPS ผ่าน VPN", 60)
         ok(ca.issued() == n == 1, "รีบูตแล้วใช้ใบเดิม ไม่ขอใหม่"); r = req("/api/files/me", ck=ann, web=w443); ok(r[0] == 200, "รีบูต NAS แล้วแอปยังเข้าสู่ระบบอยู่")
-        r = req("/api/app/alerts", ck=ann, web=w443); j = json.loads(r[1]); ok(any("ดิสก์หาย" in x["title"] for x in j["active"]) and any("ดิสก์หาย" in x["title"] for x in j["history"]), "กระดิ่งในแอปแสดงเรื่องที่ค้างและประวัติ")
+        r = req("/api/app/alerts", ck=ann, web=w443); j = json.loads(r[1]); ok(any("ดิสก์ในที่เก็บข้อมูลหายไป" in x["title"] for x in j["active"]) and any("ดิสก์ในที่เก็บข้อมูลหายไป" in x["title"] for x in j["history"]), "กระดิ่งในแอปแสดงเรื่องที่ค้างและประวัติ")
         ids = {d["label"]: d["id"] for d in v.get("status")["app"]["devices"]}; v.post("app/remove", name=ids["p2"]); k = len(p1.got)
         v.post("user", name="ann", password="new-pass-1"); until(lambda: len(p1.got) > k, "ข้อความบอกลา", 90)
         ok("เข้าสู่ระบบใหม่" in p1.got[-1]["title"] and req("/api/files/me", ck=ann, web=w443)[0] == 401 and not v.get("status")["app"]["devices"], "เปลี่ยนรหัสแล้วแอปหลุด เลิกรับแจ้งเตือน และบอกเหตุผล")
@@ -633,11 +716,14 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [เบราว์เซอร์]", l, flush=True)
     ok(r.returncode == 0, "แอปในเบราว์เซอร์ " + r.stderr[-800:])
 
-ALL = dict(app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
-import plugins, term, hosted, perms
+ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+import net6, wifi, plugins, term, hosted, perms, docker
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))
-ALL.update(hosted.suites(ok, refuses, make, put, fetch, blob, until, PW, U))
+ALL.update(wifi.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
+ALL.update(docker.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
+ALL.update(net6.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
+ALL.update(hosted.suites(ok, refuses, make, put, fetch, blob, until, PW, U, admin_ui))
 if len(sys.argv) == 2:
     with tempfile.TemporaryDirectory(prefix="tinynas-") as w:
         rel = getattr(ALL[sys.argv[1]], "release", None); v = hosted.Linux(w, rel) if rel else VM(w)  # Ubuntu จริง หรือ TinyNAS OS

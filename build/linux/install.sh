@@ -3,22 +3,26 @@
 #
 #   sudo sh tinynas-@VERSION@-linux.run                 ติดตั้ง หรืออัปเดตถ้ามีอยู่แล้ว
 #   sudo sh tinynas-@VERSION@-linux.run --port 8080     เลือกพอร์ตหน้าเว็บเอง
+#   sudo sh tinynas-@VERSION@-linux.run --no-web-update ห้ามอัปเดตจากหน้าเว็บ (เปิดกลับด้วย --web-update)
 #   sudo sh /opt/tinynas/app/uninstall.sh               ถอนการติดตั้ง ข้อมูลไม่ถูกลบ
 #
 # สิ่งที่เพิ่มในเครื่อง: /opt/tinynas (โปรแกรม), /var/lib/tinynas (การตั้งค่า), /srv/tinynas (จุดเปิดที่เก็บข้อมูล),
 # บริการ tinynas.service, ผู้ใช้ระบบ tinynas และ /etc/udev/rules.d/61-tinynas.rules
+# tinynas-linux amd64 @VERSION@ @SHA@
 set -eu
 umask 022
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'ติดตั้งไม่ได้: %s\n' "$*" >&2; exit 1; }
 
-port= https=
+port= https= web=
 while [ $# -gt 0 ]; do
   case $1 in
     --port) port=${2:-}; shift ;;
     --https-port) https=${2:-}; shift ;;
-    *) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;;
+    --web-update) web=true ;;
+    --no-web-update) web=false ;;
+    *) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 2 ;;
   esac
   [ $# -gt 0 ] && shift
 done
@@ -51,17 +55,23 @@ pick() { # พอร์ตแรกที่ว่าง
   for p; do listening "$p" || { echo "$p"; return; }; done
 }
 
-old=no; [ -d /opt/tinynas/app ] && old=yes
+# โปรแกรมมีสองช่อง a และ b เหมือนแบบ USB ส่วน app เป็นลิงก์ไปช่องที่ใช้อยู่ ก่อน 0.11 app เป็นโฟลเดอร์จริง
+old=no cur=a; [ ! -d /opt/tinynas/app ] || old=yes
+if [ -L /opt/tinynas/app ]; then cur=$(readlink /opt/tinynas/app); fi
+case $cur in a) next=b ;; b) next=a ;; *) die "/opt/tinynas/app ไม่ใช่ของ TinyNAS" ;; esac
+[ $old = yes ] || next=a
 conf=/var/lib/tinynas/host.json
 mkdir -p /opt/tinynas; mkdir -p -m 700 /var/lib/tinynas
 if [ -f $conf ]; then
   [ -n "$port" ] || port=$(sed -n 's/.*"http": *\([0-9]*\).*/\1/p' $conf)
   [ -n "$https" ] || https=$(sed -n 's/.*"https": *\([0-9]*\).*/\1/p' $conf)
+  [ -n "$web" ] || web=$(sed -n 's/.*"web_update": *\([a-z]*\).*/\1/p' $conf)
 elif [ -n "$port" ] && listening "$port"; then
   die "พอร์ต $port มีโปรแกรมอื่นใช้อยู่"
 fi
 [ -n "$port" ] || port=$(pick 80 8080 8088 18080)
 [ -n "$https" ] || https=$(pick 443 8443 18443)
+[ -n "$web" ] || web=true
 [ -n "$port" ] && [ -n "$https" ] || die "หาพอร์ตว่างให้หน้าเว็บไม่ได้ เลือกเองด้วย --port และ --https-port"
 [ "$port" != "$https" ] || die "พอร์ตหน้าเว็บกับพอร์ต HTTPS ต้องไม่ซ้ำกัน"
 
@@ -76,7 +86,9 @@ if ! getent passwd tinynas >/dev/null; then
   useradd -r -u $id -g $id -M -d / -s /usr/sbin/nologin -c TinyNAS tinynas
 fi
 
-put() { # วางไฟล์ของระบบจากรุ่นที่อยู่ใน /opt/tinynas/app
+put() { # ช่อง  เปลี่ยนไปใช้ช่องนี้ แล้ววางไฟล์ของระบบจากรุ่นในช่องนั้น
+  ln -sfn "$1" /opt/tinynas/app.new; mv -fT /opt/tinynas/app.new /opt/tinynas/app
+  if [ -f /opt/tinynas/app/guard.sh ]; then cp /opt/tinynas/app/guard.sh /opt/tinynas/guard.sh; fi
   cp /opt/tinynas/app/tinynas.service /etc/systemd/system/tinynas.service
   mkdir -p /etc/udev/rules.d; cp /opt/tinynas/app/61-tinynas.rules /etc/udev/rules.d/61-tinynas.rules
   if command -v restorecon >/dev/null; then restorecon -R /opt/tinynas /etc/systemd/system/tinynas.service || true; fi
@@ -84,12 +96,13 @@ put() { # วางไฟล์ของระบบจากรุ่นที�
   systemctl daemon-reload
 }
 [ $old = no ] || systemctl stop tinynas || true
-rm -rf /opt/tinynas/old
+rm -f /opt/tinynas/trial /opt/tinynas/trying /var/lib/tinynas/update.json
 [ ! -f $conf ] || cp $conf $conf.old
-printf '{"http":%s,"https":%s}\n' "$port" "$https" > $conf
-[ $old = no ] || mv /opt/tinynas/app /opt/tinynas/old
-mv /opt/tinynas/new /opt/tinynas/app
-put
+printf '{"http":%s,"https":%s,"web_update":%s}\n' "$port" "$https" "$web" > $conf
+rm -rf /opt/tinynas/old "/opt/tinynas/$next"
+if [ $old = yes ] && [ ! -L /opt/tinynas/app ]; then rm -rf /opt/tinynas/a; mv /opt/tinynas/app /opt/tinynas/a; fi
+mv /opt/tinynas/new "/opt/tinynas/$next"
+put $next
 systemctl enable -q tinynas
 systemctl restart tinynas || true
 
@@ -98,14 +111,16 @@ if ! urls=$(/opt/tinynas/app/bin/nasd check); then
   journalctl -u tinynas -n 15 --no-pager -o cat || true
   if [ $old = yes ]; then
     systemctl stop tinynas || true
-    rm -rf /opt/tinynas/app; mv /opt/tinynas/old /opt/tinynas/app; mv $conf.old $conf
-    put; systemctl restart tinynas || true
+    mv $conf.old $conf; put "$cur"; rm -rf "/opt/tinynas/$next"
+    systemctl restart tinynas || true
     die "กลับไปใช้รุ่นเดิมให้แล้ว"
   fi
   sh /opt/tinynas/app/uninstall.sh >/dev/null || true
   die "ถอนสิ่งที่ติดตั้งออกให้แล้ว"
 fi
-rm -rf /opt/tinynas/old $conf.old
+rm -f $conf.old
+# เก็บรุ่นเดิมไว้ให้ย้อนกลับจากหน้าเว็บได้ รุ่นก่อน 0.11 ย้อนจากหน้าเว็บไม่ได้ จึงไม่เก็บ
+[ $old = no ] || [ -f "/opt/tinynas/$cur/guard.sh" ] || rm -rf "/opt/tinynas/$cur"
 
 say ""
 say "TinyNAS @VERSION@ พร้อมใช้แล้ว เปิดจากเครื่องไหนในบ้านก็ได้"

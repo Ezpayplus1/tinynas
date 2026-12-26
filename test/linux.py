@@ -64,7 +64,14 @@ class Linux(VM):
 
     def sh(self, cmd, check=True, limit=300, root=True):
         """สั่งงานใน Ubuntu ผ่าน SSH คืน (รหัส, ข้อความ)"""
-        r = subprocess.run(self._ssh("ssh", "-p") + ["somchai@127.0.0.1", "sudo bash -s" if root else "bash -s"], input=cmd, capture_output=True, text=True, timeout=limit)
+        ssh = self._ssh("ssh", "-p") + ["somchai@127.0.0.1", "sudo bash -s" if root else "bash -s"]
+        try: r = subprocess.run(ssh, input=cmd, capture_output=True, text=True, timeout=limit)
+        except subprocess.TimeoutExpired as e:  # บอกว่าค้างที่ไหน ไม่อย่างนั้นเครื่องถูกลบไปพร้อมหลักฐาน
+            print(f"--- ค้างเกิน {limit} วินาที: {cmd[:200]}\n{(e.stdout or b'').decode(errors='replace')[-3000:]}", flush=True)
+            for look in ("ps -eo pid,ppid,stat,wchan:30,etimes,args --forest | grep -v ' \\[' | tail -70", "systemctl list-jobs; journalctl -u tinynas -n 30 --no-pager", "dmesg | tail -30; cat /proc/loadavg; free -m; ip -br a; ip route"):
+                try: print("$", look, subprocess.run(ssh, input=look, capture_output=True, text=True, timeout=40).stdout, sep="\n", flush=True)
+                except subprocess.TimeoutExpired: print("$", look, "\nเครื่องไม่ตอบ", flush=True)
+            raise
         if check and r.returncode: raise AssertionError(f"คำสั่งล้มเหลว ({r.returncode}): {cmd}\n{r.stdout}{r.stderr}")
         return r.returncode, r.stdout + r.stderr
 

@@ -4,6 +4,7 @@ set -eu
 [ "$(id -u)" = 0 ] || { echo "ต้องใช้สิทธิ์ผู้ดูแล: sudo sh $0" >&2; exit 1; }
 file=$(sed -n 's/^ *"file": *"\(.*\)".*/\1/p' /var/lib/tinynas/config.json 2>/dev/null || true)
 systemctl disable -q --now tinynas || true
+systemctl stop tinynas-trial.timer 2>/dev/null || true
 rm -f /etc/systemd/system/tinynas.service /etc/udev/rules.d/61-tinynas.rules
 systemctl daemon-reload
 udevadm control --reload 2>/dev/null || true

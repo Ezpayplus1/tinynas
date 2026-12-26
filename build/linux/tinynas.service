@@ -5,6 +5,8 @@ After=local-fs.target network.target nftables.service ufw.service firewalld.serv
 
 [Service]
 Type=exec
+# เลือกช่องที่จะเปิด และกลับรุ่นเดิมถ้ารุ่นที่เพิ่งลองใช้ไม่ได้
+ExecStartPre=-/bin/sh /opt/tinynas/guard.sh
 ExecStart=/opt/tinynas/app/bin/nasd host
 Restart=on-failure
 RestartSec=2
