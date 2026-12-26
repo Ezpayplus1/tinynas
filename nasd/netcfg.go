@@ -79,6 +79,16 @@ type Network struct {
 	applied int // gen ล่าสุดที่ตั้งลงพอร์ตสำเร็จ
 	trial   *netTrial
 	notice  string
+	standby map[string]string
+}
+
+func (n *Network) setStandby(name, by string) {
+	n.mu.Lock()
+	if n.standby == nil {
+		n.standby = map[string]string{}
+	}
+	n.standby[name] = by
+	n.mu.Unlock()
 }
 
 func (n *Network) set(c NetConfig) {
@@ -146,7 +156,12 @@ func (n *Network) take(local net.IP) *netTrial {
 	return t
 }
 
-func isVPN(ip net.IP) bool { p := ip.To4(); return p != nil && p[0] == 100 && p[1]&0xc0 == 64 }
+var vpnPrefixes = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix(vpnNet6)}
+
+func isVPN(ip net.IP) bool {
+	a, ok := netip.AddrFromSlice(ip)
+	return ok && slices.ContainsFunc(vpnPrefixes, func(p netip.Prefix) bool { return p.Contains(a.Unmap()) })
+}
 
 func (a *App) confirmNet(r *http.Request) {
 	la, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
@@ -180,6 +195,8 @@ type Port struct {
 	IP      string `json:"ip,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
 	Driver  string `json:"driver,omitempty"`
+	Wifi    bool   `json:"wifi,omitempty"`
+	Standby string `json:"standby,omitempty"` // พักไว้เพราะสายแลนพอร์ตนี้ต่อวงเดียวกันอยู่
 }
 
 func ports() []Port {
@@ -188,10 +205,10 @@ func ports() []Port {
 	ents, _ := os.ReadDir("/sys/class/net")
 	for _, e := range ents {
 		n := e.Name()
-		if _, err := os.Stat("/sys/class/net/" + n + "/device"); err != nil {
+		if !ownPort(n) {
 			continue
 		}
-		p := Port{Name: n, MAC: sysStr("/sys/class/net", n, "address"), Up: carrier(n), Gateway: gws[n]}
+		p := Port{Name: n, MAC: sysStr("/sys/class/net", n, "address"), Up: carrier(n), Gateway: gws[n], Wifi: isWifi(n)}
 		if s := sysStr("/sys/class/net", n, "speed"); p.Up && s != "" && s[0] != '-' {
 			p.Speed = s
 		}
@@ -296,7 +313,7 @@ func checkNet(c *NetConfig, all []Port) (string, error) {
 	}
 	port := all[i]
 	if !port.Up {
-		return "", errors.New("พอร์ต " + port.Name + " ไม่ได้ต่อสาย")
+		return "", errors.New("พอร์ต " + port.Name + " ไม่ได้เชื่อมต่อ")
 	}
 	ifc, err := net.InterfaceByName(port.Name)
 	if err != nil {
@@ -340,9 +357,17 @@ func checkNet(c *NetConfig, all []Port) (string, error) {
 }
 
 func (a *App) netStatus() map[string]any {
+	var wifi *wifiStatus
+	if hosted == nil {
+		wifi = a.wifi.status()
+	}
 	a.net.mu.Lock()
 	defer a.net.mu.Unlock()
-	m := map[string]any{"config": a.net.cfg, "ports": ports(), "notice": a.net.notice}
+	all := ports()
+	for i := range all {
+		all[i].Standby = a.net.standby[all[i].Name]
+	}
+	m := map[string]any{"config": a.net.cfg, "ports": all, "notice": a.net.notice, "wifi": wifi}
 	if t := a.net.trial; t != nil {
 		m["trial"] = map[string]any{"ip": t.ip, "left": int(time.Until(t.until).Seconds())}
 	}

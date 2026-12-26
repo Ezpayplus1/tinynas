@@ -27,6 +27,9 @@ type Pool struct {
 	state    string // none, opening, ok, degraded, rebuilding, missing, error
 	detail   string
 	progress string
+	busy     bool   // กำลังแปลง RAID หรือกระจายข้อมูล พูลยังใช้งานได้ตามปกติ
+	note     string // ผลของงานนั้นถ้าไม่สำเร็จ
+	closing  bool
 	event    func(Alert) // แจ้งเหตุการณ์ครั้งเดียว
 
 	hold *os.File // บน Linux ที่มีอยู่แล้ว: เปิดค้างไว้ คนในเครื่องจะได้ umount พูลใต้เราไม่ได้
@@ -38,7 +41,11 @@ type PoolStatus struct {
 	State    string `json:"state"`
 	Detail   string `json:"detail,omitempty"`
 	Progress string `json:"progress,omitempty"`
-	Mirror   bool   `json:"mirror"`
+	Raid     string `json:"raid"`    // แบบของข้อมูล เช่น raid1
+	Spare    int    `json:"spare"`   // ดิสก์หายเพิ่มได้อีกกี่ลูกโดยข้อมูลยังครบ
+	Fixable  bool   `json:"fixable"` // ดิสก์ขาดอยู่ แต่ใส่ลูกใหม่แล้วข้อมูลกลับมาครบ
+	Busy     bool   `json:"busy"`
+	Note     string `json:"note,omitempty"`
 	Errors   uint64 `json:"errors"`
 	Total    uint64 `json:"total"`
 	Free     uint64 `json:"free"`
@@ -58,7 +65,7 @@ func (p *Pool) get() (uuid, state string, mounted bool) {
 
 func (p *Pool) status() PoolStatus {
 	p.mu.Lock()
-	s := PoolStatus{State: p.state, Detail: p.detail, Progress: p.progress}
+	s := PoolStatus{State: p.state, Detail: p.detail, Progress: p.progress, Busy: p.busy, Note: p.note}
 	uuid, mounted := p.uuid, p.mounted
 	p.mu.Unlock()
 	if !mounted {
@@ -67,13 +74,23 @@ func (p *Pool) status() PoolStatus {
 	var fs syscall.Statfs_t
 	if syscall.Statfs(dataDir, &fs) == nil {
 		s.Total, s.Free = fs.Blocks*uint64(fs.Bsize), fs.Bavail*uint64(fs.Bsize)
+		if s.State == "ok" && fs.Flags&unix.ST_RDONLY != 0 {
+			s.State, s.Detail = "readonly", "ระบบไฟล์พบปัญหาและหยุดเขียนเองเพื่อกันข้อมูลเสียหาย ไฟล์ยังอ่านได้ ลองรีบูต ถ้าเกิดซ้ำให้คัดลอกข้อมูลสำคัญออกแล้วตรวจดิสก์"
+		}
 	}
-	devs, _ := filepath.Glob("/sys/fs/btrfs/" + uuid + "/devinfo/*")
-	s.Mirror = len(devs) > 1
+	devs, _ := filepath.Glob(filepath.Join(sysBtrfs, uuid, "devinfo", "*"))
 	for _, d := range devs {
 		s.Errors += sumErrors(sysStr(d, "error_stats"))
-		if sysStr(d, "missing") == "1" && s.State == "ok" {
-			s.State, s.Detail = "degraded", "ดิสก์หายไปหนึ่งลูกระหว่างใช้งาน"
+	}
+	missing, _ := missingDevs(uuid)
+	s.Raid, _, s.Spare = raidOf(uuid)
+	if len(missing) > 0 {
+		var text string
+		spare := lostSpare(deviceUsage())
+		s.Spare = max(0, spare-len(missing))
+		if text, s.Fixable = missingText(len(missing), spare); s.State == "ok" || s.State == "readonly" {
+			s.State, s.Detail = "degraded", text+" (หายระหว่างใช้งาน ให้รีบูตก่อนเปลี่ยนดิสก์)"
+			s.Fixable = false
 		}
 	}
 	return s
@@ -121,7 +138,7 @@ func btrfsScan(dev string) error {
 	return nil
 }
 
-// open เปิดพูลเดิม รอดิสก์ที่หมุนช้าได้ถึง wait ถ้าดิสก์คู่ขาดไปหนึ่งลูกจะเปิดแบบอ่านอย่างเดียว
+// open เปิดพูลเดิม รอดิสก์ที่หมุนช้าได้ถึง wait ถ้าดิสก์ขาดจะเปิดแบบอ่านอย่างเดียว
 func (p *Pool) open(uuid string, wait time.Duration) error {
 	p.mu.Lock()
 	p.uuid = uuid
@@ -152,13 +169,12 @@ func (p *Pool) open(uuid string, wait time.Duration) error {
 	if resuming {
 		btrfsScan("/dev/" + target.Name)
 	}
-	flags, opts, state, detail := uintptr(syscall.MS_NOATIME|syscall.MS_NODEV|syscall.MS_NOSUID|syscall.MS_NOEXEC), "", "ok", ""
+	flags, opts, state, detail := uintptr(poolFlags), "", "ok", ""
 	if resuming {
 		opts, state = "degraded", "rebuilding"
 	} else if len(m) < want {
 		flags |= syscall.MS_RDONLY
 		opts, state = "degraded", "degraded"
-		detail = "ดิสก์หายไปหนึ่งลูก เปิดแบบอ่านอย่างเดียวเพื่อกันข้อมูลเสียหาย"
 	}
 	mount := syscall.Mount
 	if hosted != nil {
@@ -177,25 +193,26 @@ func (p *Pool) open(uuid string, wait time.Duration) error {
 		p.hold, _ = os.Open(dataDir)
 	}
 	p.mu.Unlock()
+	if state == "degraded" {
+		detail, _ = missingText(max(1, want-len(m)), lostSpare(deviceUsage()))
+	}
 	p.set(state, detail)
 	if resuming {
 		go p.rebuild("", "")
+	} else if t, spread := raidTarget(); state == "ok" && (t != "" || strings.Contains(balanceStatus(), "Balance on")) {
+		p.startBalance(t, spread)
 	}
 	return nil
 }
 
-func mkfsArgs(names []string) ([]string, error) {
-	a := []string{"-q", "-f", "-L", poolLabel}
-	switch len(names) {
-	case 1:
-		a = append(a, "-d", "single", "-m", "dup")
-		if strings.HasPrefix(names[0], "loop") {
-			a = append(a, "-K")
-		}
-	case 2:
-		a = append(a, "-d", "raid1", "-m", "raid1")
-	default:
-		return nil, errors.New("เลือกได้ 1 ลูก หรือ 2 ลูกแบบสำเนาคู่")
+func mkfsArgs(names []string, level string) ([]string, error) {
+	l, err := pickLevel(level, len(names))
+	if err != nil {
+		return nil, err
+	}
+	a := []string{"-q", "-f", "-L", poolLabel, "-d", l.Name, "-m", l.meta(len(names))}
+	if strings.HasPrefix(names[0], "loop") {
+		a = append(a, "-K")
 	}
 	for _, n := range names {
 		a = append(a, "/dev/"+n)
@@ -240,8 +257,8 @@ func wipe(dev string) error {
 }
 
 // format ล้างดิสก์แล้วคืน UUID ของพูลใหม่
-func format(names []string) (string, error) {
-	args, err := mkfsArgs(names)
+func format(names []string, level string) (string, error) {
+	args, err := mkfsArgs(names, level)
 	if err != nil {
 		return "", err
 	}
@@ -262,8 +279,11 @@ func format(names []string) (string, error) {
 	return s.FSID, nil
 }
 
-func (p *Pool) remountRW() error {
-	return syscall.Mount("", dataDir, "", syscall.MS_REMOUNT|syscall.MS_NOATIME|syscall.MS_NODEV|syscall.MS_NOSUID|syscall.MS_NOEXEC, "degraded")
+const poolFlags = syscall.MS_NOATIME | syscall.MS_NODEV | syscall.MS_NOSUID | syscall.MS_NOEXEC
+
+// remount สลับพูลที่ดิสก์ขาดระหว่างอ่านอย่างเดียวกับเขียนได้ skip_balance: งานแปลงที่ค้างอยู่จะแย่งสิทธิ์กับการเปลี่ยนดิสก์
+func (p *Pool) remount(extra uintptr) error {
+	return syscall.Mount("", dataDir, "", syscall.MS_REMOUNT|poolFlags|extra, "degraded,skip_balance")
 }
 
 // replace คัดลอกข้อมูลจากลูกที่เหลือไปยังดิสก์ใหม่ ทำงานเบื้องหลัง
@@ -272,24 +292,26 @@ func (p *Pool) replace(name string) error {
 	if state != "degraded" {
 		return errors.New("พูลไม่ได้อยู่ในสถานะที่ต้องเปลี่ยนดิสก์")
 	}
-	missing := ""
-	devs, _ := filepath.Glob("/sys/fs/btrfs/" + uuid + "/devinfo/*")
-	for _, d := range devs {
-		if sysStr(d, "missing") == "1" {
-			missing = filepath.Base(d)
-		}
-	}
-	if missing == "" {
+	missing, _ := missingDevs(uuid)
+	if len(missing) == 0 {
 		return errors.New("หาลูกที่หายไปไม่พบ")
 	}
-	if err := p.remountRW(); err != nil {
+	if _, ok := missingText(len(missing), lostSpare(deviceUsage())); !ok {
+		return errors.New("ไม่มีสำเนาให้คัดลอกลงดิสก์ใหม่")
+	}
+	if err := p.remount(0); err != nil {
 		return fmt.Errorf("เปิดเขียนพูลไม่ได้: %w", err)
+	}
+	if strings.Contains(balanceStatus(), "Balance on") { // แปลงต่อให้ครบหลังได้ดิสก์ใหม่
+		if err := run(10*time.Minute, "/bin/btrfs", "balance", "cancel", dataDir); err != nil {
+			return err
+		}
 	}
 	if err := wipe("/dev/" + name); err != nil {
 		return err
 	}
 	p.set("rebuilding", "")
-	go p.rebuild(missing, "/dev/"+name)
+	go p.rebuild(missing[0], "/dev/"+name)
 	return nil
 }
 
@@ -326,13 +348,40 @@ func (p *Pool) rebuild(missing, dev string) {
 		p.mu.Unlock()
 		time.Sleep(2 * time.Second)
 	}
-	// ข้อมูลที่เขียนระหว่างขาดดิสก์อาจมีสำเนาเดียว แปลงกลับให้ครบคู่
-	if err := run(72*time.Hour, "/bin/btrfs", "balance", "start", "-dconvert=raid1,soft", "-mconvert=raid1,soft", dataDir); err != nil {
-		fail(err)
+	uuid, _, _ := p.get()
+	if dev != "" { // ลูกใหม่อาจใหญ่กว่าลูกเดิม
+		if err := run(time.Minute, "/bin/btrfs", "filesystem", "resize", missing+":max", dataDir); err != nil {
+			logf("%v", err)
+		}
+	}
+	left, total := missingDevs(uuid)
+	if len(left) > 0 { // แบบสามสำเนาที่หายสองลูก: กลับไปอ่านอย่างเดียวจนกว่าจะครบ
+		if err := p.remount(syscall.MS_RDONLY); err != nil {
+			logf("%v", err)
+		}
+		text, _ := missingText(len(left), lostSpare(deviceUsage()))
+		p.set("degraded", text)
+		p.event(Alert{Title: "เปลี่ยนดิสก์แล้วหนึ่งลูก", Text: text, Urgent: true})
 		return
 	}
+	// ข้อมูลที่เขียนระหว่างขาดดิสก์อาจมีสำเนาไม่ครบ แปลงกลับให้เหมือนส่วนที่เหลือ
+	name, _, _ := raidOf(uuid)
+	if t, _ := raidTarget(); t != "" { // ดิสก์พังระหว่างแปลง
+		name = t
+	}
+	if i := findLevel(name); i >= 0 {
+		err := run(72*time.Hour, "/bin/btrfs", balanceArgs(raidLevels[i], total, true)...)
+		if p.isClosing() {
+			return
+		}
+		if err != nil {
+			fail(err)
+			return
+		}
+	}
+	unix.Removexattr(dataDir, targetAttr)
 	p.set("ok", "")
-	p.event(Alert{Title: "เปลี่ยนดิสก์เสร็จแล้ว", Text: "ข้อมูลกลับมามีสองสำเนา"})
+	p.event(Alert{Title: "เปลี่ยนดิสก์เสร็จแล้ว", Text: "ข้อมูลกลับมามีสำเนาครบ (" + raidTitle(name) + ")"})
 }
 
 func (p *Pool) close() {
@@ -340,6 +389,12 @@ func (p *Pool) close() {
 	defer p.mu.Unlock()
 	if !p.mounted {
 		return
+	}
+	p.closing = true
+	if (p.busy || p.state == "rebuilding") && strings.Contains(balanceStatus(), "Balance on") { // พักงานแปลงไว้ คำสั่งที่รออยู่จะจบ พูลจึงถอดได้ เปิดครั้งหน้าเคอร์เนลทำต่อเอง
+		if err := run(5*time.Minute, "/bin/btrfs", "balance", "pause", dataDir); err != nil {
+			logf("%v", err)
+		}
 	}
 	if hosted != nil {
 		p.closeHosted()

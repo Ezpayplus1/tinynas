@@ -16,42 +16,46 @@ import (
 // ไฟร์วอลล์บน Linux ที่มีอยู่แล้ว: คุมเฉพาะพอร์ตของ NAS พอร์ตอื่นของเครื่องไม่ถูกแตะ
 // ตารางนี้อยู่คู่กับไฟร์วอลล์เดิม (ufw, firewalld, nftables) ถ้าฝั่งไหนไม่ให้ผ่าน แพ็กเก็ตนั้นก็ไม่ผ่าน
 
-// hostRules คืนกฎของ IPv4 และ IPv6 ownVPN = tailscale0 เป็นของเรา ไม่ใช่ของเครื่อง
-func hostRules(httpPort, httpsPort int, smbVPN, ownVPN bool, plugins []fwPort) (v4, v6 [][]expr.Any) {
-	rule := func(verdict expr.VerdictKind, parts ...[]expr.Any) []expr.Any {
-		return append(slices.Concat(parts...), &expr.Verdict{Kind: verdict})
+// hostRules: ownVPN = tailscale0 เป็นของเรา ไม่ใช่ของเครื่อง
+func hostRules(f ipFamily, httpPort, httpsPort int, smbVPN, ownVPN bool, set fwSet) (rules [][]expr.Any) {
+	add := func(verdict expr.VerdictKind, parts ...[]expr.Any) {
+		rules = append(rules, append(slices.Concat(parts...), &expr.Verdict{Kind: verdict}))
 	}
-	add := func(r []expr.Any) { v4 = append(v4, r) }
 	https := fwPort{6, uint16(httpsPort), true}
-	open := append([]fwPort{{6, uint16(httpPort), true}, {6, 445, smbVPN}}, plugins...)
-	all := append([]fwPort{https}, open...)
+	open := append([]fwPort{{6, uint16(httpPort), true}, {6, 445, smbVPN}}, set.Plugins...)
 
-	add(rule(expr.VerdictAccept, matchIface("lo")))
-	for _, p := range all {
+	add(expr.VerdictAccept, matchIface("lo"))
+	for _, p := range append([]fwPort{https}, open...) {
 		if p.VPN {
-			add(rule(expr.VerdictAccept, matchIface(vpnIface), matchSrc(vpnNet), matchPort(p.Proto, expr.CmpOpEq, p.Port)))
+			add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port))
+		}
+	}
+	for _, p := range set.Containers { // พอร์ตของคอนเทนเนอร์เป็นเรื่องของเครื่อง เปิดเพิ่มแค่ทาง VPN ของ NAS
+		if p.VPN && ownVPN {
+			add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port))
 		}
 	}
 	if ownVPN { // VPN ของ NAS ต้องไม่พาคนนอกไปถึงบริการอื่นของเครื่อง เช่น SSH
-		add(rule(expr.VerdictAccept, matchIface(vpnIface), matchSrc(vpnNet), matchProto(1)))
-		add(rule(expr.VerdictAccept, matchIface(vpnIface), matchSrc(vpnNet), matchTCPFlags(expr.CmpOpNeq)))
-		add(rule(expr.VerdictDrop, matchIface(vpnIface)))
+		add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchProto(f.icmp))
+		add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchTCPFlags(expr.CmpOpNeq))
+		add(expr.VerdictDrop, matchIface(vpnIface))
 	}
-	add(rule(expr.VerdictDrop, matchPort(https.Proto, expr.CmpOpEq, https.Port)))
+	add(expr.VerdictDrop, matchPort(https.Proto, expr.CmpOpEq, https.Port))
 	for _, p := range open {
-		for _, n := range lanNets {
-			add(rule(expr.VerdictAccept, matchSrc(n), matchPort(p.Proto, expr.CmpOpEq, p.Port)))
+		add(expr.VerdictDrop, matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port)) // ช่วงของ VPN ใน IPv6 ซ้อนอยู่ในที่อยู่ภายใน
+		for _, n := range f.lan {
+			add(expr.VerdictAccept, matchSrc(n), matchPort(p.Proto, expr.CmpOpEq, p.Port))
 		}
-		add(rule(expr.VerdictDrop, matchPort(p.Proto, expr.CmpOpEq, p.Port)))
+		add(expr.VerdictDrop, matchPort(p.Proto, expr.CmpOpEq, p.Port))
 	}
+	return
+}
 
-	// IPv6 ในบ้านส่วนใหญ่เป็นที่อยู่สาธารณะที่เข้าถึงได้จากทั่วโลก พอร์ตของ NAS จึงรับเฉพาะ IPv4
-	v6 = append(v6, rule(expr.VerdictAccept, matchIface("lo")))
-	if ownVPN {
-		v6 = append(v6, rule(expr.VerdictDrop, matchIface(vpnIface)))
-	}
-	for _, p := range all {
-		v6 = append(v6, rule(expr.VerdictDrop, matchPort(p.Proto, expr.CmpOpEq, p.Port)))
+// hostForward กันไม่ให้ VPN ของ NAS พาไปถึงคอนเทนเนอร์ของเครื่อง ซึ่ง Docker เปิดพอร์ตด้วยการส่งต่อ จึงไม่ผ่านกฎของ input
+func hostForward(ownVPN, docker bool) (rules [][]expr.Any) {
+	if ownVPN && !docker {
+		drop := &expr.Verdict{Kind: expr.VerdictDrop}
+		rules = [][]expr.Any{append(append(matchIface(vpnIface), matchTCPFlags(expr.CmpOpEq)...), drop), append(append(matchIface(vpnIface), matchProto(17)...), drop)}
 	}
 	return
 }
@@ -59,29 +63,21 @@ func hostRules(httpPort, httpsPort int, smbVPN, ownVPN bool, plugins []fwPort) (
 const fwTable = "tinynas"
 
 func (h *Host) installLocked() error {
-	c, err := nftables.New()
-	if err != nil {
-		return err
+	lan6 := lanPrefixes6()
+	err := writeRules(families(lan6), func(f ipFamily) [][]expr.Any {
+		return hostRules(f, h.HTTP, h.HTTPS, h.smbVPN, !h.hostVPN, h.plugins)
+	}, hostForward(!h.hostVPN, h.plugins.Docker))
+	if err == nil {
+		h.lan6 = lan6
 	}
-	v4, v6 := hostRules(h.HTTP, h.HTTPS, h.smbVPN, !h.hostVPN, h.plugins)
-	accept := nftables.ChainPolicyAccept
-	for fam, rules := range map[nftables.TableFamily][][]expr.Any{nftables.TableFamilyIPv4: v4, nftables.TableFamilyIPv6: v6} {
-		t := c.AddTable(&nftables.Table{Family: fam, Name: fwTable})
-		ch := c.AddChain(&nftables.Chain{Name: "input", Table: t, Type: nftables.ChainTypeFilter,
-			Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter, Policy: &accept})
-		c.FlushChain(ch)
-		for _, r := range rules {
-			c.AddRule(&nftables.Rule{Table: t, Chain: ch, Exprs: r})
-		}
-	}
-	return c.Flush()
+	return err
 }
 
-func (h *Host) setPluginPorts(p []fwPort) error {
+func (h *Host) setPluginPorts(p fwSet) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	old := h.plugins
-	h.plugins = slices.Clone(p)
+	h.plugins = p
 	err := h.installLocked()
 	if err != nil {
 		h.plugins = old
@@ -109,11 +105,11 @@ func (h *Host) setUsers(c Config) error {
 	return err
 }
 
-// keepFirewall ใส่กฎกลับเมื่อโปรแกรมอื่นล้างทั้งหมด เช่น nft flush ruleset
+// keepFirewall ใส่กฎกลับเมื่อโปรแกรมอื่นล้างทั้งหมด เช่น nft flush ruleset และปรับตามช่วง IPv6 ของบ้าน
 func (h *Host) keepFirewall() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c, err := nftables.New()
+	c, err := nftConn()
 	if err != nil {
 		return err
 	}
@@ -127,11 +123,14 @@ func (h *Host) keepFirewall() error {
 			return h.installLocked()
 		}
 	}
+	if !slices.Equal(h.lan6, lanPrefixes6()) { // ผู้ให้บริการเปลี่ยนช่วง IPv6 ของบ้าน
+		return h.installLocked()
+	}
 	return nil
 }
 
 func removeHostFirewall() {
-	c, err := nftables.New()
+	c, err := nftConn()
 	if err != nil {
 		return
 	}
@@ -162,7 +161,7 @@ func usesHostVPN() bool { return hosted != nil && hosted.hostVPN }
 // ---- พอร์ต ----
 
 func listenWeb(port int) (net.Listener, error) {
-	return net.Listen("tcp4", ":"+strconv.Itoa(port))
+	return net.Listen("tcp", ":"+strconv.Itoa(port)) // ทั้ง IPv4 และ IPv6
 }
 
 // portTaken บอกว่าโปรแกรมอื่นถือพอร์ตอยู่

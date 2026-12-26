@@ -1,0 +1,143 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"os"
+	"syscall"
+)
+
+// USB บูตมีที่พอสำหรับสองรุ่นเท่านั้น ถ้าไฟดับหลังจองที่ให้รุ่นใหม่แต่ก่อนบันทึกชื่อไฟล์ ที่นั้นจะไม่มีเจ้าของตลอดไป
+// และอัปเดตครั้งต่อไปจะบอกว่าที่เต็ม จึงคืนให้ทุกครั้งที่เปิดเครื่อง ก่อนเปิดใช้ USB
+
+var errOddFAT = errors.New("ตาราง FAT ขัดกับรายชื่อไฟล์")
+
+type fat16 struct {
+	f                         *os.File
+	fatAt, fatLen, root, data int64
+	copies, rootLen, cluster  int64
+	table                     []byte
+	used                      []bool // ดัชนีคือเลขคลัสเตอร์
+}
+
+func openFAT16(f *os.File) (*fat16, error) {
+	b := make([]byte, 512)
+	if _, err := f.ReadAt(b, 0); err != nil {
+		return nil, err
+	}
+	u16 := func(at int) int64 { return int64(binary.LittleEndian.Uint16(b[at:])) }
+	const sector = 512
+	v := &fat16{f: f, fatAt: u16(14) * sector, fatLen: u16(22) * sector, copies: int64(b[16]), rootLen: u16(17) * 32, cluster: int64(b[13]) * sector}
+	total := u16(19)
+	if total == 0 {
+		total = int64(binary.LittleEndian.Uint32(b[32:]))
+	}
+	v.root = v.fatAt + v.copies*v.fatLen
+	v.data = v.root + v.rootLen
+	if u16(510) != 0xaa55 || u16(11) != sector || v.cluster == 0 || v.fatLen == 0 || v.copies < 1 || v.copies > 2 {
+		return nil, errors.New("ไม่ใช่ FAT16")
+	}
+	n := (total*sector - v.data) / v.cluster
+	if n < 4085 || n >= 65525 || (n+2)*2 > v.fatLen {
+		return nil, errors.New("ไม่ใช่ FAT16")
+	}
+	v.used, v.table = make([]bool, n+2), make([]byte, v.fatLen)
+	_, err := f.ReadAt(v.table, v.fatAt)
+	return v, err
+}
+
+func (v *fat16) next(c int) int { return int(binary.LittleEndian.Uint16(v.table[2*c:])) }
+
+// chain ทำเครื่องหมายคลัสเตอร์ของไฟล์หนึ่ง เจออะไรผิดปกติให้เลิกทั้งหมด ห้ามเดา
+func (v *fat16) chain(c int) (out []int, err error) {
+	for ; c < 0xfff8; c = v.next(c) {
+		if c < 2 || c >= len(v.used) || v.used[c] {
+			return nil, errOddFAT
+		}
+		v.used[c] = true
+		out = append(out, c)
+	}
+	return
+}
+
+func (v *fat16) walk(dir []byte, depth int) error {
+	for ; len(dir) >= 32 && dir[0] != 0; dir = dir[32:] {
+		attr, start, size := dir[11], int(binary.LittleEndian.Uint16(dir[26:])), int64(binary.LittleEndian.Uint32(dir[28:]))
+		if dir[0] == 0xe5 || dir[0] == '.' || attr&8 != 0 { // ลบแล้ว, . กับ .., ป้ายชื่อและชื่อยาว
+			continue
+		}
+		var list []int
+		if start != 0 {
+			var err error
+			if list, err = v.chain(start); err != nil {
+				return err
+			}
+		}
+		if attr&16 == 0 {
+			if size > int64(len(list))*v.cluster {
+				return errOddFAT
+			}
+			continue
+		}
+		if depth == 8 || len(list) == 0 {
+			return errOddFAT
+		}
+		sub := make([]byte, 0, int64(len(list))*v.cluster)
+		for _, c := range list {
+			b := make([]byte, v.cluster)
+			if _, err := v.f.ReadAt(b, v.data+int64(c-2)*v.cluster); err != nil {
+				return err
+			}
+			sub = append(sub, b...)
+		}
+		if err := v.walk(sub, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// freeLostClusters คืนที่ที่ไม่มีไฟล์ไหนใช้ คืนจำนวนไบต์ที่ได้กลับมา ทำได้เฉพาะตอนที่ยังไม่ได้เปิดใช้พาร์ทิชัน
+func freeLostClusters(dev string) (int64, error) {
+	r, err := os.Open(dev)
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+	v, err := openFAT16(r)
+	if err != nil {
+		return 0, err
+	}
+	root := make([]byte, v.rootLen)
+	if _, err := r.ReadAt(root, v.root); err != nil {
+		return 0, err
+	}
+	if err := v.walk(root, 0); err != nil {
+		return 0, err
+	}
+	var freed int64
+	changed := map[int64]bool{}
+	for c := 2; c < len(v.used); c++ {
+		if n := v.next(c); n != 0 && n != 0xfff7 && !v.used[c] { // fff7 คือจุดที่สื่อเสีย
+			binary.LittleEndian.PutUint16(v.table[2*c:], 0)
+			changed[int64(2*c)/512*512] = true
+			freed += v.cluster
+		}
+	}
+	if freed == 0 {
+		return 0, nil
+	}
+	w, err := os.OpenFile(dev, os.O_WRONLY|syscall.O_EXCL, 0)
+	if err != nil {
+		return 0, err
+	}
+	defer w.Close()
+	for at := range changed { // แต่ละเซกเตอร์แค่คืนที่ว่าง ไฟดับตรงไหนก็ไม่เสียหาย
+		for i := v.copies - 1; i >= 0; i-- {
+			if _, err := w.WriteAt(v.table[at:at+512], v.fatAt+i*v.fatLen+at); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return freed, w.Sync()
+}

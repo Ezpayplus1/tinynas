@@ -16,20 +16,30 @@ The built files (`.img.gz`, `.update`, `.vmware.zip`, `.iso`, `.run`, `.tnp`) al
 | smartmontools | GPL-2.0-or-later | https://github.com/smartmontools/smartmontools |
 | BusyBox (with `busybox-keep-line-on-resize.patch`) | GPL-2.0 | https://github.com/mirror/busybox |
 | xterm.js and its fit add-on (`nasd/web/xterm.js.gz`, made by `build/xterm.sh`) | MIT, notice inside the file | https://github.com/xtermjs/xterm.js |
+| wpa_supplicant | BSD-3-Clause | http://archive.ubuntu.com/ubuntu/pool/main/w/wpa/ |
+| wireless-regdb (`build/regdb`) | ISC | https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git |
+| OpenSSL (Ubuntu package, linked into wpa_supplicant) | Apache-2.0 | https://launchpad.net/ubuntu/+source/openssl |
 | GRUB (Ubuntu package) | GPL-3.0-or-later | https://launchpad.net/ubuntu/+source/grub2 |
 | glibc, GLib, libnl, libblkid, libuuid, zlib (Ubuntu packages, linked statically) | LGPL-2.1, BSD-3-Clause, Zlib | https://launchpad.net/ubuntu |
 | tailscaled | BSD-3-Clause | https://github.com/tailscale/tailscale |
 | Go standard library and modules in `nasd/go.mod` | BSD-3-Clause, Apache-2.0, MIT, ISC | see `nasd/go.mod` |
 | Network card firmware (Realtek, Broadcom) | redistributable, notices inside `build/firmware-20261124.tar.gz` | https://gitlab.com/kernel-firmware/linux-firmware |
+| Wi-Fi firmware (Intel, Realtek, MediaTek, Atheros, Ralink), listed in `build/wifi-firmware.sha256` | redistributable, texts in `licenses.txt` | https://gitlab.com/kernel-firmware/linux-firmware |
 | Mozilla CA certificates | MPL-2.0 | Ubuntu package `ca-certificates` |
 
-The Linux installer (`.run`) contains the same programs except Linux, GRUB and the firmware, and has the licence texts
+The Linux installer (`.run`) contains the same programs except Linux, GRUB, the Wi-Fi parts and the firmware, and has the licence texts
 at `/opt/tinynas/app/licenses.txt` after installation.
 
 ## In the plugins
 
 | Plugin | Program | Licence | Source |
 |---|---|---|---|
+| docker | Docker Engine (moby) | Apache-2.0 | https://github.com/moby/moby |
+| docker | containerd | Apache-2.0 | https://github.com/containerd/containerd |
+| docker | runc | Apache-2.0 | https://github.com/opencontainers/runc |
+| docker | Docker Compose | Apache-2.0 | https://github.com/docker/compose |
+| docker | tini (`docker-init`) | MIT | https://github.com/krallin/tini |
+| docker | libseccomp (Ubuntu package, linked into runc) | LGPL-2.1 | https://launchpad.net/ubuntu/+source/libseccomp |
 | backup | restic | BSD-2-Clause | https://github.com/restic/restic |
 | media | dms | BSD-3-Clause | https://github.com/anacrolix/dms |
 | sync | Syncthing | MPL-2.0 | https://github.com/syncthing/syncthing |

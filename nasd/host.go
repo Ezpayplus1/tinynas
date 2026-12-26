@@ -13,7 +13,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,9 +52,14 @@ type Host struct {
 	HTTP  int `json:"http"`
 	HTTPS int `json:"https"`
 
+	WebUpdate bool   `json:"web_update"` // เจ้าของเครื่องยอมให้เปลี่ยนรุ่นจากหน้าเว็บ ซึ่งเท่ากับให้ผู้ดูแล NAS เลือกโปรแกรมที่รันเป็น root ได้
+	Slot      string `json:"slot"`       // ช่องที่รันอยู่ ว่าง = ไม่ได้ติดตั้งแบบสองช่อง
+	Trying    bool   `json:"trying"`
+
 	mu      sync.Mutex
-	plugins []fwPort
+	plugins fwSet
 	smbVPN  bool
+	lan6    []string
 	peers   bool // เคอร์เนลบอก IP ของคนที่ต่อ SMB ได้
 	hostVPN bool // เครื่องมี Tailscale ของตัวเอง ตัดสินครั้งเดียวตอนเริ่ม ถ้าเปลี่ยนจะเริ่ม TinyNAS ใหม่ (hostCare)
 }
@@ -89,7 +93,7 @@ func httpsPort() int {
 // ---- ตัวเปิด อยู่ใน namespace ของเครื่อง ----
 
 func hostPorts() (*Host, error) {
-	h := &Host{HTTP: 80, HTTPS: 443}
+	h := &Host{HTTP: 80, HTTPS: 443, WebUpdate: true}
 	b, err := os.ReadFile(hostConfig + "/host.json")
 	if errors.Is(err, os.ErrNotExist) {
 		return h, nil
@@ -168,6 +172,10 @@ func hostMain() {
 		exec.Command("modprobe", "-q", m).Run()
 	}
 
+	app := appDir()
+	if h.Slot, h.Trying = hostSlot(app); h.Slot != "" && !h.Trying {
+		syncUnit(app)
+	}
 	b, _ := json.Marshal(h)
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -175,7 +183,7 @@ func hostMain() {
 	}
 	cmd := exec.Command("/proc/self/exe")
 	cmd.Args = []string{hostArg0}
-	cmd.Env = []string{"PATH=/bin", hostEnv + "=" + string(b), "TINYNAS_APP=" + appDir()}
+	cmd.Env = []string{"PATH=/bin", hostEnv + "=" + string(b), "TINYNAS_APP=" + app}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.ExtraFiles = []*os.File{r}
 	runtime.LockOSThread() // Pdeathsig นับจากเธรดที่เปิด ไม่ใช่จากโปรเซส
@@ -541,5 +549,5 @@ func hostname() string {
 
 // hostBlocked คือคำสั่งที่เป็นเรื่องของเครื่อง ไม่ใช่ของ NAS
 func hostBlocked(path string) bool {
-	return hosted != nil && slices.Contains([]string{"/api/net", "/api/update", "/api/update/switch"}, path)
+	return hosted != nil && (path == "/api/net" || !hostUpdatable() && (path == "/api/update" || path == "/api/update/switch"))
 }

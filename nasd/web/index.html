@@ -48,13 +48,30 @@ async function start(){clearTimeout(timer);let s;try{s=await api('state')}catch{
  if(s.auth)return refresh();
  if(s.setup)form('ตั้งรหัสผ่านผู้ดูแล',[h('p',{class:'dim'},'ใช้เข้าหน้านี้ครั้งต่อไป'),newPw()],'เริ่มใช้งาน',f=>api('setup',{password:samePw(f)}),{cancel:false,target:app});
  else form('TinyNAS สำหรับผู้ดูแล',[h('p',{class:'dim'},'ถ้ามีชื่อผู้ใช้และต้องการเปิดไฟล์ ',h('a',{href:'/'},'เข้าที่หน้านี้')),field('รหัสผ่านผู้ดูแล','pw','password',{autocomplete:'current-password'})],'เข้าสู่ระบบ',f=>api('login',{password:f.pw.value}),{cancel:false,target:app})}
-async function refresh(){clearTimeout(timer);try{S=await api('status');draw()}catch(e){if(e.message.includes('ติดต่อ'))return start();return}timer=setTimeout(refresh,5000)}
+async function refresh(){clearTimeout(timer);try{S=await api('status')}catch(e){if(e.message.includes('ติดต่อ'))return start();return}timer=setTimeout(refresh,5000);draw()}
 
-function pickDisks(title,free,max,okText,path,note){
- const conf=h('input',{name:'c',autocomplete:'off',autocapitalize:'off',spellcheck:false,required:true}),need=h('code',{},'—'),chosen=f=>free.filter(d=>f.elements['d_'+d.name].checked);
- form(title,[h('p',{class:'dim'},note),free.map(d=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'d_'+d.name,onchange:e=>{need.textContent=chosen(e.target.form).map(d=>d.name).join(' ')||'—'}}),h('div',{},diskName(d),d.holds&&h('div',{class:'warn'},'จะถูกลบ: '+d.holds)))),
-  h('label',{},'ข้อมูลทั้งหมดในดิสก์ที่เลือกจะหายถาวร พิมพ์ ',need,' เพื่อยืนยัน',conf)],okText,
-  f=>{const c=chosen(f);if(!c.length||c.length>max)throw Error(max===1?'เลือกดิสก์หนึ่งลูก':'เลือกดิสก์ 1 หรือ 2 ลูก');return api(path,{disks:c.map(d=>({name:d.name,seq:d.seq})),confirm:conf.value})},{danger:true})}
+// [ชื่อ, จำนวนสำเนา, ดิสก์ขั้นต่ำ, คำอธิบาย] ลำดับและตัวเลขตรงกับ raid.go
+const RAID={single:['รวมพื้นที่ (JBOD)',1,1,'ได้พื้นที่เต็ม แต่ดิสก์ลูกไหนพัง ไฟล์ในลูกนั้นหาย'],raid0:['RAID 0',1,2,'อ่านเขียนไฟล์ใหญ่เร็วขึ้น แต่ดิสก์พังลูกเดียวเสียไฟล์เกือบทั้งหมด'],raid1:['RAID 1 (สองสำเนา)',2,2,'ดิสก์พังได้หนึ่งลูก ข้อมูลยังครบ'],
+ raid10:['RAID 10',2,4,'ดิสก์พังได้หนึ่งลูก อ่านเขียนไฟล์ใหญ่เร็วกว่า RAID 1'],raid1c3:['RAID 1 (สามสำเนา)',3,3,'ดิสก์พังพร้อมกันได้สองลูก ข้อมูลยังครบ']};
+const raidName=(r,n)=>r==='single'&&n===1?'ดิสก์เดียว ไม่มีสำเนา':(RAID[r]||[r.toUpperCase()])[0];
+const raidRoom=(r,sizes)=>{const s=[...sizes].sort((a,b)=>b-a),c=RAID[r][1];let sum=s.reduce((a,b)=>a+b,0),best=sum/c;for(let k=1;k<c;k++){sum-=s[k-1]||0;best=Math.min(best,sum/(c-k))}return best};
+const diskPicks=(free,sync)=>free.map(d=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'d_'+d.name,onchange:sync}),h('div',{},diskName(d),d.holds&&h('div',{class:'warn'},'จะถูกลบ: '+d.holds))));
+const chosen=(free,f)=>free.filter(d=>f.elements['d_'+d.name].checked);
+const wipeConfirm=()=>{const need=h('code',{},'—'),input=h('input',{name:'c',autocomplete:'off',autocapitalize:'off',spellcheck:false,required:true});return{need,input,box:h('label',{},'ข้อมูลทั้งหมดในดิสก์ที่เลือกจะหายถาวร พิมพ์ ',need,' เพื่อยืนยัน',input)}};
+const picked=c=>c.map(d=>({name:d.name,seq:d.seq}));
+function replaceForm(free){const w=wipeConfirm();form('เปลี่ยนดิสก์ที่หายไป',[h('p',{class:'dim'},'ข้อมูลจากลูกที่เหลือจะถูกคัดลอกมาลูกใหม่ ซึ่งต้องใหญ่ไม่น้อยกว่าลูกเดิม'),diskPicks(free,e=>{w.need.textContent=chosen(free,e.target.form).map(d=>d.name).join(' ')||'—'}),w.box],'ล้างแล้วคัดลอก',
+ f=>{const c=chosen(free,f);if(c.length!==1)throw Error('เลือกดิสก์หนึ่งลูก');return api('pool/replace',{disks:picked(c),confirm:w.input.value})},{danger:true})}
+// ใช้ทั้งตอนสร้างและตอนเพิ่มดิสก์หรือเปลี่ยนแบบทีหลัง
+function raidForm(free,pool){const own=pool?S.disks.filter(d=>d.use==='pool'):[],cur=pool&&S.pool.raid,w=wipeConfirm(),info=h('p',{role:'status'});let touched=false;
+ const sel=h('select',{name:'raid',onchange:()=>{touched=true;sync()}},Object.keys(RAID).map(k=>h('option',{value:k},RAID[k][0])));
+ const sync=()=>{const c=[...document.querySelectorAll('dialog form')].map(f=>chosen(free,f))[0]||[],n=own.length+c.length;w.need.textContent=c.map(d=>d.name).join(' ')||'—';w.box.hidden=w.input.disabled=!c.length&&!!pool;
+  for(const o of sel.options){const[t,,min]=RAID[o.value];o.disabled=n<min;o.textContent=(o.value==='single'&&n<2?'ดิสก์เดียว':t)+(n<min&&n?' — ต้องมี '+min+' ลูก':'')+(o.value===cur?' · ใช้อยู่':'')}
+  if(!touched||RAID[sel.value][2]>n)sel.value=cur&&RAID[cur]&&!(cur==='single'&&own.length===1&&n>1)?cur:n>1?'raid1':'single';
+  const sizes=[...own,...c].map(d=>d.size);info.textContent=n?'ได้พื้นที่ประมาณ '+size(raidRoom(sel.value,sizes))+' จากดิสก์รวม '+size(sizes.reduce((a,b)=>a+b,0))+' · '+(n===1?'ดิสก์พัง ข้อมูลหายทั้งหมด':RAID[sel.value][3]):'เลือกดิสก์ก่อน'};
+ form(pool?'เพิ่มดิสก์หรือเปลี่ยน RAID':'สร้างที่เก็บข้อมูล',[pool&&h('p',{class:'dim'},'ไฟล์เดิมอยู่ครบและใช้งานต่อได้ระหว่างจัดข้อมูล ซึ่งอาจใช้เวลาหลายชั่วโมง ปิดเครื่องกลางทางได้ เปิดแล้วทำต่อเอง'),diskPicks(free,sync),pool&&!free.length&&h('p',{class:'dim'},'ไม่มีดิสก์ว่างให้เพิ่ม'),h('label',{},'แบบ RAID',sel),info,w.box,
+   pool&&h('details',{},h('summary',{class:'dim'},'เลิกใช้ดิสก์ชุดนี้'),h('p',{class:'dim'},'ใช้เมื่อต้องการสร้างใหม่จากศูนย์ ไฟล์ยังอยู่ในดิสก์จนกว่าจะเลือกล้าง'),h('button',{type:'button',onclick:forgetForm},'เลิกใช้'))],pool?'เริ่มจัดข้อมูล':'ล้างดิสก์แล้วสร้าง',
+  f=>{const c=chosen(free,f);if(!c.length&&!pool)throw Error('เลือกดิสก์อย่างน้อยหนึ่งลูก');return api(pool?'pool/raid':'pool',{raid:sel.value,disks:picked(c),confirm:w.input.value})},{danger:true});sync()}
+function forgetForm(){form('เลิกใช้ดิสก์ชุดนี้?',[h('p',{},(S.host?'TinyNAS จะเริ่มใหม่':'NAS จะรีบูต')+' แชร์จะยังเปิดไม่ได้จนกว่าจะมีที่เก็บข้อมูลใหม่ ชื่อผู้ใช้และแชร์อยู่ครบ'),h('p',{class:'dim'},'ไฟล์ในดิสก์ไม่ถูกลบ กลับมากดใช้ข้อมูลเดิมได้')],'เลิกใช้',async()=>{await api('pool/forget',{});waitDialog('กำลังเริ่มใหม่',h('p',{},'หน้านี้จะกลับมาเองเมื่อเครื่องพร้อม แล้วให้เข้าสู่ระบบใหม่'));closeOnReturn=true},{danger:true,keep:true})}
 
 // รายชื่อว่างทั้งสองแบบ = ทุกคนแก้ไขได้ ชื่อที่ไม่มีจริงคือเครื่องหมายว่าปิดอยู่ (ค้างจากการสลับไปรุ่นเก่า)
 const isOpen=s=>!s.users.length&&!s.readers.length,real=l=>l.filter(n=>S.users.some(u=>u.name===n));
@@ -118,22 +135,37 @@ function netForm(){const n=S.net,ps=n.ports,cur=ps.find(p=>p.mac===n.config.mac)
 function netGo(ip,here){const url='http://'+ip+'/admin',same=location.hostname===ip;
  waitDialog('กำลังเปลี่ยน IP',h('p',{},same||!here?'เข้าสู่หน้านี้ให้ได้ภายใน 2 นาทีเพื่อยืนยัน':'เปิดที่อยู่ใหม่แล้วเข้าสู่ระบบภายใน 2 นาทีเพื่อยืนยัน'),h('p',{},h('a',{href:url},url)),h('p',{class:'dim'},'ถ้าเข้าไม่ได้ ไม่ต้องทำอะไร NAS จะกลับไปใช้ค่าเดิมเอง'));
  if(here&&!same)setTimeout(()=>{location.href=url},6000)}
+const wifiBars=x=>x>=-55?'สัญญาณแรง':x>=-70?'สัญญาณดี':x>=-80?'สัญญาณอ่อน':'สัญญาณอ่อนมาก';
+function wifiRow(w){if(!w)return null;const t={off:'ยังไม่ได้เลือกเครือข่าย',starting:'กำลังเปิดการ์ด Wi-Fi…',joining:'กำลังต่อ… '+(w.detail||''),on:'ต่ออยู่ · '+wifiBars(w.signal),error:'การ์ด Wi-Fi ใช้ไม่ได้: '+w.detail}[w.state];
+ return h('div',{class:'row'},h('div',{},'Wi-Fi'+(w.ssid?' '+w.ssid:''),h('div',{class:w.state==='error'||w.state==='joining'&&w.detail?'mark':'dim'},t)),h('button',{disabled:w.state==='starting'||w.state==='error',onclick:wifiForm},w.ssid?'เปลี่ยน':'เลือก Wi-Fi'))}
+async function wifiForm(){const w=S.net.wifi,mine=S.net.ports.some(p=>p.wifi&&bare(p.ip)===location.hostname);waitDialog('Wi-Fi',h('p',{},'กำลังค้นหาเครือข่าย…'));
+ let nets;try{nets=(await api('wifi/scan',{})).nets}catch(x){return waitDialog('Wi-Fi',h('p',{class:'warn'},x.message))}if(!dlg.open)return;
+ const pw=field('รหัส Wi-Fi','pw','password',{autocomplete:'off',minLength:8,maxLength:63}),name=field('ชื่อเครือข่าย','ssid','text',{autocomplete:'off',maxLength:32}),open=h('label',{class:'check'},h('input',{type:'checkbox',name:'open',onchange:()=>sync()}),' ไม่มีรหัส');
+ const sel=h('select',{name:'net',onchange:()=>sync()},nets.map((n,i)=>h('option',{value:i,disabled:!n.usable,selected:n.ssid===w.ssid},n.ssid+' · '+wifiBars(n.signal)+(n.open?' · ไม่มีรหัส':'')+(n.usable?'':' · ใช้แบบนี้ไม่ได้'))),h('option',{value:''},'ชื่ออื่น (เครือข่ายที่ซ่อนชื่อ)'));
+ const show=(e,on)=>{e.hidden=!on;for(const i of e.querySelectorAll('input'))i.disabled=!on};
+ const sync=()=>{const n=nets[sel.value];show(name,!n);show(open,!n);show(pw,n?!n.open:!open.querySelector('input').checked)};
+ form('Wi-Fi',[h('label',{},'เครือข่าย',sel),name,open,pw,mine&&h('p',{class:'warn'},'คุณเปิดหน้านี้ผ่าน Wi-Fi ของ NAS อยู่ ระหว่างเปลี่ยนหน้านี้จะหลุด ถ้าต่อของใหม่ไม่ได้ NAS จะกลับไปใช้เครือข่ายเดิม'),h('p',{class:'dim'},'NAS จะลองต่อก่อนบันทึก ใช้เวลาไม่เกินครึ่งนาที สายแลนเร็วและนิ่งกว่า ถ้าเสียบได้ควรเสียบ'),
+  w.ssid&&h('details',{},h('summary',{class:'dim'},'เลิกใช้ Wi-Fi'),h('p',{class:'dim'},'ลบชื่อและรหัสที่จำไว้'),h('button',{type:'button',onclick:()=>confirmBox('เลิกใช้ Wi-Fi?',mine?'หน้านี้เปิดผ่าน Wi-Fi อยู่ จะเข้า NAS ไม่ได้จนกว่าจะเสียบสายแลน':'NAS จะใช้ได้ทางสายแลนเท่านั้น','เลิกใช้','wifi',{name:''})},'เลิกใช้'))],'เชื่อมต่อ',
+  f=>{const n=nets[sel.value];return api('wifi',{name:n?n.ssid:f.ssid.value,password:f.pw.disabled?'':f.pw.value})});sync()}
 function netBox(){const n=S.net,fixed=n.config.ip;return h('section',{},h('h2',{},'เครือข่าย'),n.notice&&h('div',{class:'warn'},n.notice),n.trial&&h('div',{class:'warn'},'กำลังลองใช้ IP '+n.trial.ip+' เหลือ '+n.trial.left+' วินาที'),
- n.ports.map(p=>h('div',{class:'row'},h('div',{},h('b',{},p.ip?bare(p.ip):p.name),h('div',{class:'dim'},[p.name,!p.up?'ไม่ได้ต่อสาย':p.speed?(p.speed>=1000?p.speed/1000+' Gb/s':p.speed+' Mb/s'):'ต่อสายแล้ว',p.up&&(fixed&&p.mac===n.config.mac?'IP คงที่':'รับ IP จากเราเตอร์'),p.driver,p.mac].filter(Boolean).join(' · '))))),
+ n.ports.map(p=>h('div',{class:'row'},h('div',{},h('b',{},p.ip?bare(p.ip):p.name),h('div',{class:'dim'},[p.wifi?'Wi-Fi '+p.name:p.name,p.standby?'พักไว้ เพราะสายแลน '+p.standby+' อยู่วงเดียวกันและเร็วกว่า':!p.up?(p.wifi?'ยังไม่ได้ต่อ':'ไม่ได้ต่อสาย'):p.speed?(p.speed>=1000?p.speed/1000+' Gb/s':p.speed+' Mb/s'):p.wifi?'ต่อแล้ว':'ต่อสายแล้ว',p.up&&!p.standby&&(fixed&&p.mac===n.config.mac?'IP คงที่':'รับ IP จากเราเตอร์'),p.driver,p.mac].filter(Boolean).join(' · '))))),
+ wifiRow(n.wifi),
+ S.ips6.length>0&&h('p',{class:'dim'},'IPv6 (เปิดได้เฉพาะในบ้านและผ่าน VPN): '+S.ips6.join(', ')),
  h('div',{class:'end'},h('button',{disabled:!!n.trial||!n.ports.length,onclick:netForm},'ตั้งค่า IP')))}
 function sendFile(path,file,show,writing){return new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('POST','/api/'+path);x.setRequestHeader('Content-Type','application/octet-stream');
  x.upload.onprogress=e=>show(e.loaded<e.total?'กำลังส่ง '+Math.floor(100*e.loaded/e.total)+'%':writing);
  x.onerror=()=>no(Error('การเชื่อมต่อขาด ของเดิมยังใช้งานได้ ลองใหม่อีกครั้ง'));
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch{}if(x.status===200)ok(j);else no(Error(j.error||'ส่งไฟล์ไม่สำเร็จ'))};x.send(file)})}
-function updateForm(){const say=h('p',{class:'dim',role:'status'});form('อัปเดต TinyNAS',[h('p',{},'เลือกไฟล์ .update ที่ได้จากแหล่งที่เชื่อถือเท่านั้น'),h('input',{type:'file',name:'file',accept:'.update',required:true}),say],'ส่งไฟล์',
-  async f=>{const{version:v}=await sendFile('update',f.file.files[0],t=>{say.textContent=t},'กำลังเขียนลง USB และตรวจซ้ำ อาจใช้เวลา 1-2 นาที').finally(()=>{say.textContent=''});await refresh();setTimeout(()=>switchBox(v),0)})}
-function switchBox(v){form('เปลี่ยนเป็นรุ่น '+v+'?',h('p',{},'NAS จะรีบูต ใช้เวลา 1-3 นาที ถ้ารุ่นนี้ทำงานไม่ครบ เครื่องจะกลับมารุ่น '+S.version+' เอง'),'รีบูตไปรุ่น '+v,async()=>{await api('update/switch',{});waitDialog('กำลังเปลี่ยนรุ่น',h('p',{},'หน้านี้จะกลับมาเองเมื่อเครื่องพร้อม แล้วให้เข้าสู่ระบบใหม่'));closeOnReturn=true},{keep:true})}
-function updateBox(){const u=S.update;if(S.host)return h('section',{},h('h2',{},'รุ่นของ TinyNAS'),h('div',{},'ใช้อยู่: ',h('b',{},S.version)),h('p',{class:'dim'},'อัปเดตโดยรันไฟล์ติดตั้งรุ่นใหม่บน Linux เครื่องนี้ ข้อมูลและการตั้งค่าอยู่ครบ'));return h('section',{},h('h2',{},'รุ่นของระบบ'),u.notice&&h('p',{},u.notice),
- h('div',{class:'row'},h('div',{},'ใช้อยู่: ',h('b',{},S.version),u.trial&&h('div',{class:'dim'},'กำลังตรวจว่ารุ่นนี้ทำงานครบ'))),u.other&&h('div',{class:'row'},h('div',{},'สำรองไว้: ',h('b',{},u.other)),h('button',{disabled:u.trial||u.busy,onclick:()=>switchBox(u.other)},'เปลี่ยนไปรุ่นนี้')),
- h('div',{class:'end'},h('button',{class:'go',disabled:u.trial||u.busy,onclick:updateForm},'อัปเดตจากไฟล์')))}
+const PWD=(need=S.host)=>need&&h('label',{},'รหัสผู้ดูแล',h('input',{name:'pw',type:'password',autocomplete:'current-password',required:true}));
+function updateForm(){const say=h('p',{class:'dim',role:'status'}),ext=S.host?'-linux.run':'.update';form('อัปเดต TinyNAS',[h('p',{},'เลือกไฟล์ ',h('b',{},'tinynas-…'+ext),' ที่ได้จากแหล่งที่เชื่อถือเท่านั้น'),S.host&&h('p',{class:'dim'},'ไฟล์นี้จะทำงานด้วยสิทธิ์สูงสุดของ Linux เครื่องนี้'),h('input',{type:'file',name:'file',accept:S.host?'.run':'.update',required:true}),say],'ส่งไฟล์',
+  async f=>{const{version:v}=await sendFile('update',f.file.files[0],t=>{say.textContent=t},S.host?'กำลังตรวจไฟล์':'กำลังเขียนลง USB และตรวจซ้ำ อาจใช้เวลา 1-2 นาที').finally(()=>{say.textContent=''});await refresh();setTimeout(()=>switchBox(v),0)})}
+function switchBox(v){form('เปลี่ยนเป็นรุ่น '+v+'?',[h('p',{},(S.host?'TinyNAS จะเริ่มใหม่ Linux ไม่รีบูต ใช้เวลาไม่ถึงนาที':'NAS จะรีบูต ใช้เวลา 1-3 นาที')+' ถ้ารุ่นนี้ทำงานไม่ครบ จะกลับมารุ่น '+S.version+' เอง'),PWD()],(S.host?'เปลี่ยนเป็นรุ่น ':'รีบูตไปรุ่น ')+v,async f=>{await api('update/switch',S.host?{password:f.pw.value}:{});waitDialog('กำลังเปลี่ยนรุ่น',h('p',{},'หน้านี้จะกลับมาเองเมื่อเครื่องพร้อม แล้วให้เข้าสู่ระบบใหม่'));closeOnReturn=true},{keep:true})}
+function updateBox(){const u=S.update,off=u.trial||u.busy;return h('section',{},h('h2',{},'รุ่นของระบบ'),u.notice&&h('p',{},u.notice),
+ h('div',{class:'row'},h('div',{},'ใช้อยู่: ',h('b',{},S.version),u.trial&&h('div',{class:'dim'},'กำลังตรวจว่ารุ่นนี้ทำงานครบ'))),u.ok&&u.other&&h('div',{class:'row'},h('div',{},'สำรองไว้: ',h('b',{},u.other)),h('button',{disabled:off,onclick:()=>switchBox(u.other)},'เปลี่ยนไปรุ่นนี้')),
+ u.ok?h('div',{class:'end'},h('button',{class:'go',disabled:off,onclick:updateForm},'อัปเดตจากไฟล์')):h('p',{class:'dim'},'เจ้าของเครื่องปิดการอัปเดตจากหน้าเว็บไว้ อัปเดตโดยรันไฟล์ติดตั้งรุ่นใหม่บน Linux เครื่องนี้'))}
 // ---- ปลั๊กอิน ----
 const permText=(p,x)=>{const[k,a,b]=x.split(':'),lab=key=>(p.settings.find(s=>s.key===key)||{}).label;
- return k==='shares'?(a==='rw'?'อ่าน แก้ และลบไฟล์ในแชร์ที่เลือก':'อ่านไฟล์ในแชร์ที่เลือก แก้ไม่ได้'):k==='share'?(b==='rw'?'เขียนไฟล์ลงแชร์ในช่อง “':'อ่านไฟล์จากแชร์ในช่อง “')+lab(a)+'”':
+ return k==='docker'?(S.host?'สั่ง Docker ของ Linux เครื่องนี้ได้ทุกอย่าง':'รันโปรแกรมจากอิมเมจ Docker'):k==='shares'?(a==='rw'?'อ่าน แก้ และลบไฟล์ในแชร์ที่เลือก':'อ่านไฟล์ในแชร์ที่เลือก แก้ไม่ได้'):k==='share'?(b==='rw'?'เขียนไฟล์ลงแชร์ในช่อง “':'อ่านไฟล์จากแชร์ในช่อง “')+lab(a)+'”':
   k==='network'?'ต่ออินเทอร์เน็ตและเครื่องอื่นในบ้านได้':k==='web'?'เปิดหน้าเว็บที่พอร์ต '+a+' '+{none:'ใครในวงแลนก็เปิดได้ ไม่ต้องเข้าสู่ระบบ',user:'ต้องเข้าด้วยชื่อผู้ใช้ของ NAS',admin:'เปิดได้เฉพาะผู้ดูแล'}[b]:'รับการเชื่อมต่อที่พอร์ต '+a.toUpperCase().replace('/',' ')};
 const shiftTime=(v,back)=>{if(!v)return'';const[a,b]=v.split(':').map(Number),z=n=>String(n).padStart(2,'0');let m=(a*60+b+(back?1:-1)*new Date().getTimezoneOffset()+2880)%1440;return z(Math.floor(m/60))+':'+z(m%60)}; // เก็บเป็นเวลา UTC
 const pluginURL=p=>location.protocol+'//'+location.hostname+':'+p.web.port;
@@ -142,12 +174,13 @@ function pluginInput(p,s){const v=p.values[s.key]||'',name='s_'+s.key,help=s.hel
  if(s.type==='select'||s.type==='share')return h('label',{},s.label,h('select',{name,required:!!s.required},(!s.required||!v)&&h('option',{value:''},s.type==='share'?'— ไม่เลือก —':'—'),(s.type==='share'?S.shares.map(q=>({value:q.name,label:q.name})):s.options).map(o=>h('option',{value:o.value,selected:o.value===v},o.label))),help);
  return h('label',{},s.label,h('input',{name,type:s.type==='password'?'password':s.type==='time'?'time':s.type==='number'?'number':'text',value:s.type==='time'?shiftTime(v):v,...x,...(s.type==='password'?{autocomplete:'new-password',placeholder:set?'ตั้งไว้แล้ว เว้นว่างเพื่อใช้ค่าเดิม':''}:s.type==='number'?{min:0}:{})}),help)}
 function pluginForm(p){form(p.name,[p.description&&h('p',{},p.description),p.new_perms&&h('div',{class:'warn'},'รุ่นนี้ขอสิทธิ์เพิ่มจากเดิม ตรวจดูก่อนเปิดใช้'),
-  h('div',{class:'dim'},'ปลั๊กอินนี้จะทำได้เพียง',h('ul',{},p.perms.map(x=>h('li',{},permText(p,x))),h('li',{},'ใช้แรมไม่เกิน '+p.memory_mb+' MB'))),
-  p.shares&&h('div',{},h('b',{},'แชร์ที่ให้ใช้'),S.shares.length?S.shares.map(s=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'g_'+s.name,checked:p.granted.includes(s.name)}),s.name)):h('p',{class:'dim'},'ยังไม่มีแชร์')),
+  h('div',{class:'dim'},'ปลั๊กอินนี้จะทำได้เพียง',h('ul',{},p.perms.map(x=>h('li',{},permText(p,x))),p.docker&&!S.host?h('li',{},'ใช้แรมได้ประมาณสามในสี่ของเครื่อง'):h('li',{},'ใช้แรมไม่เกิน '+p.memory_mb+' MB'))),
+  p.docker&&h('div',{class:'warn'},'สิทธิ์นี้เท่ากับสิทธิ์สูงสุดของ'+(S.host?' Linux เครื่องนี้':' NAS')+' อิมเมจที่ไม่น่าไว้ใจอาจอ่านหรือลบไฟล์ทั้งหมดได้ ใช้เฉพาะอิมเมจจากแหล่งที่เชื่อถือ'),
+  p.shares&&h('div',{},h('b',{},p.docker?'แชร์ที่ให้คอนเทนเนอร์ใช้ (ไม่เลือกก็ได้)':'แชร์ที่ให้ใช้'),S.shares.length?S.shares.map(s=>h('label',{class:'pick'},h('input',{type:'checkbox',name:'g_'+s.name,checked:p.granted.includes(s.name)}),s.name)):h('p',{class:'dim'},'ยังไม่มีแชร์')),
   p.settings.map(s=>pluginInput(p,s)),
-  p.uses_vpn&&h('label',{class:'pick'},h('input',{type:'checkbox',name:'vpn',checked:p.vpn}),h('div',{},'ใช้ผ่าน VPN ได้ด้วย',h('div',{class:'dim'},'ปิดแล้วใช้ได้เฉพาะในบ้าน')))],p.enabled?'บันทึก':'เปิดใช้',
+  p.uses_vpn&&h('label',{class:'pick'},h('input',{type:'checkbox',name:'vpn',checked:p.vpn}),h('div',{},'ใช้ผ่าน VPN ได้ด้วย',h('div',{class:'dim'},'ปิดแล้วใช้ได้เฉพาะในบ้าน'))),PWD(p.need_pass)],p.enabled?'บันทึก':'เปิดใช้',
   f=>{const settings={};for(const s of p.settings){const e=f.elements['s_'+s.key];settings[s.key]=s.type==='bool'?String(e.checked):s.type==='time'?shiftTime(e.value,true):s.type==='password'?e.value:e.value.trim()}
-   return api('plugin/save',{name:p.id,enabled:true,vpn:!!f.elements.vpn&&f.elements.vpn.checked,shares:p.shares?S.shares.map(s=>s.name).filter(n=>f.elements['g_'+n].checked):[],settings})})}
+   return api('plugin/save',{name:p.id,enabled:true,vpn:!!f.elements.vpn&&f.elements.vpn.checked,shares:p.shares?S.shares.map(s=>s.name).filter(n=>f.elements['g_'+n].checked):[],settings,password:p.need_pass?f.elements.pw.value:''})})}
 function pluginUpload(){const say=h('p',{class:'dim',role:'status'});form('ติดตั้งหรืออัปเดตปลั๊กอิน',[h('p',{},'เลือกไฟล์ .tnp จากแหล่งที่เชื่อถือ หลังส่งไฟล์แล้วปลั๊กอินยังไม่ทำงานจนกว่าคุณจะดูสิทธิ์และกดเปิดใช้'),h('input',{type:'file',name:'file',accept:'.tnp',required:true}),say],'ส่งไฟล์',
   async f=>{const{id}=await sendFile('plugin/upload',f.file.files[0],t=>{say.textContent=t},'กำลังติดตั้ง…').finally(()=>{say.textContent=''});await refresh();const p=S.plugins.find(p=>p.id===id);if(p&&!p.enabled)setTimeout(()=>pluginForm(p),0)})}
 async function pluginLog(p){try{const{log}=await api('plugin/log?id='+p.id);waitDialog('บันทึกของ '+p.name,h('pre',{},log||'ยังไม่มีบันทึก'))}catch(x){alert(x.message)}}
@@ -195,21 +228,23 @@ const gbField=(max,min)=>field('ขนาด (GB) มากที่สุด '+
 function placeForm(){const ps=S.host.places,box=h('div',{}),fit=()=>box.replaceChildren(gbField(ps[sel.selectedIndex].max,1)),sel=h('select',{name:'path',onchange:fit},ps.map(p=>h('option',{value:p.path},p.path+' (ว่าง '+p.max+' GB)')));fit();
  form('ใช้พื้นที่ว่างในเครื่องนี้',[h('p',{class:'dim'},'TinyNAS จะจองพื้นที่เป็นไฟล์เดียว ไฟล์เดิมในเครื่องไม่ถูกแตะ ขยายทีหลังได้ แต่ย่อไม่ได้ ถ้าดิสก์นี้พัง ข้อมูลใน NAS หายไปด้วย'),h('label',{},'วางไว้ที่',sel),box],'จองพื้นที่',f=>api('pool/file',{path:f.path.value,size:+f.gb.value}))}
 function growForm(){const now=Math.round(S.disks.find(d=>d.use==='pool').size/1e9),max=now+growRoom();form('ขยายพื้นที่',[h('p',{class:'dim'},'ตอนนี้ '+now+' GB ใช้งานต่อได้ระหว่างขยาย'),gbField(max,now+1)],'ขยาย',f=>api('pool/file',{size:+f.gb.value}))}
-const states={none:'ยังไม่มีที่เก็บข้อมูล',opening:'กำลังเปิดดิสก์…',ok:'ปกติ',degraded:'ดิสก์ขาด',rebuilding:'กำลังคัดลอกไปดิสก์ใหม่',missing:'ไม่พบดิสก์',error:'ผิดพลาด'};
+const states={none:'ยังไม่มีที่เก็บข้อมูล',opening:'กำลังเปิดดิสก์…',ok:'ปกติ',degraded:'ดิสก์ขาด',readonly:'หยุดเขียน',rebuilding:'กำลังคัดลอกไปดิสก์ใหม่',missing:'ไม่พบดิสก์',error:'ผิดพลาด'};
 function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,ip=S.ips[0]||location.hostname,found=Object.entries(S.found);
  app.replaceChildren(
  h('header',{},h('h1',{},'TinyNAS'),h('a',{href:'/'},'เปิดไฟล์'),h('span',{},'แรม '+size(S.mem_used)+' / '+size(S.mem_total)),h('span',{},'เปิดมา '+Math.floor(S.uptime/3600)+' ชม. '+Math.floor(S.uptime%3600/60)+' นาที')),
  h('section',{},h('h2',{},'พื้นที่เก็บข้อมูล'),
-  mounted?[h('div',{},size(p.total-p.free)+' จาก '+size(p.total)+' · '+(p.mirror?'สำเนาคู่':S.host&&S.host.file?'อยู่ในไฟล์ '+S.host.file+' ไม่มีสำเนา':'ดิสก์เดียว ไม่มีสำเนา')),h('div',{class:'bar'},h('i',{style:'width:'+Math.max(1,100*(1-p.free/p.total))+'%'}))]:h('p',{class:'dim'},states[p.state]),
+  mounted?[h('div',{},size(p.total-p.free)+' จาก '+size(p.total)+' · '+(S.host&&S.host.file?'อยู่ในไฟล์ '+S.host.file+' ไม่มีสำเนา':raidName(p.raid||'single',S.disks.filter(d=>d.use==='pool').length))),h('div',{class:'bar'},h('i',{style:'width:'+Math.max(1,100*(1-p.free/p.total))+'%'}))]:h('p',{class:'dim'},states[p.state]),
   p.state==='rebuilding'&&h('p',{},states.rebuilding+' '+(p.progress||'')),
-  p.detail&&h('div',{class:'warn'},p.detail),
+  p.busy&&h('p',{role:'status'},'กำลังจัดข้อมูลตาม RAID ที่เลือก '+(p.progress||'')+' ใช้งานได้ตามปกติ'),
+  p.detail&&h('div',{class:'warn'},p.detail),p.note&&h('div',{class:'warn'},p.note),
   p.errors>0&&h('div',{class:'warn'},'พบข้อผิดพลาดจากดิสก์ '+p.errors+' ครั้ง ควรสำรองข้อมูลและเตรียมเปลี่ยนดิสก์ ',h('button',{onclick:()=>confirmBox('ล้างตัวนับ?','ใช้หลังจากแก้สาเหตุแล้ว เช่น เปลี่ยนสาย','ล้างตัวนับ','pool/clearerrors',{})},'ล้างตัวนับ')),
   p.total>0&&p.free*10<p.total&&h('div',{class:'warn'},'พื้นที่ใกล้เต็ม ถ้าลบไฟล์แล้วพื้นที่ยังไม่คืน ให้ลบจุดกู้คืน'),
   S.disks.map(d=>h('div',{class:'row'},h('div',{},diskName(d),healthText(d)),h('span',{class:'dim'},d.use==='pool'?'ใช้เก็บข้อมูล':d.holds||'ว่าง'))),scrubLine(),
   h('div',{class:'end'},
-   p.state==='degraded'&&free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('เปลี่ยนดิสก์ที่หายไป',free,1,'ล้างแล้วคัดลอก','pool/replace','ข้อมูลจากลูกที่เหลือจะถูกคัดลอกมาลูกใหม่ ซึ่งต้องใหญ่ไม่น้อยกว่าลูกเดิม')},'เปลี่ยนดิสก์'),
+   p.state==='degraded'&&(p.fixable?free.length>0&&h('button',{class:'go',onclick:()=>replaceForm(free)},'เปลี่ยนดิสก์'):h('button',{onclick:forgetForm},'เลิกใช้ดิสก์ชุดนี้')),
+   p.state==='ok'&&!(S.host&&S.host.file)&&(free.length>0||S.disks.filter(d=>d.use==='pool').length>1)&&h('button',{disabled:p.busy,onclick:()=>raidForm(free,true)},'เพิ่มดิสก์หรือเปลี่ยน RAID'),
    !mounted&&p.state!=='opening'&&[found.map(([id,l])=>h('button',{onclick:()=>form('ใช้ข้อมูลเดิม',h('p',{},'เปิด '+l+' ที่พบในดิสก์โดยไม่ลบข้อมูล จากนั้นเพิ่มแชร์ด้วยชื่อโฟลเดอร์เดิมเพื่อเห็นไฟล์'),'เปิดใช้',()=>api('pool/import',{uuid:id}))},'ใช้ '+l+' เดิม')),
-    free.length>0&&h('button',{class:'go',onclick:()=>pickDisks('สร้างที่เก็บข้อมูล',free,2,'ล้างดิสก์แล้วสร้าง','pool','1 ลูก = ได้พื้นที่เต็มแต่ดิสก์พังข้อมูลหาย · 2 ลูก = เก็บสำเนาคู่ พังได้หนึ่งลูก')},S.host?'ใช้ดิสก์ว่างทั้งลูก':'สร้างที่เก็บข้อมูล'),
+    free.length>0&&h('button',{class:'go',onclick:()=>raidForm(free)},S.host?'ใช้ดิสก์ว่างทั้งลูก':'สร้างที่เก็บข้อมูล'),
     S.host&&!S.host.file&&S.host.places.length>0&&h('button',{class:free.length?'':'go',onclick:placeForm},'ใช้พื้นที่ว่างในเครื่องนี้')],
    mounted&&S.host&&S.host.file&&h('button',{disabled:!growRoom(),onclick:growForm},'ขยายพื้นที่'))),
  h('section',{},h('h2',{},'แชร์'),S.host&&S.host.smb&&h('div',{class:'warn'},S.host.smb),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+whoText(s))),
@@ -226,6 +261,6 @@ function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,
   !S.host&&h('button',{onclick:()=>confirmBox('ปิดเครื่อง?','การเชื่อมต่อทั้งหมดจะหลุด','ปิดเครื่อง','power',{action:'off'})},'ปิดเครื่อง'),
   S.host?h('button',{onclick:()=>confirmBox('เริ่ม TinyNAS ใหม่?','การเชื่อมต่อกับ NAS จะหลุดชั่วครู่ Linux เครื่องนี้ไม่รีบูต','เริ่มใหม่','power',{action:'reboot'})},'เริ่ม TinyNAS ใหม่'):h('button',{onclick:()=>confirmBox('รีบูต?','การเชื่อมต่อทั้งหมดจะหลุดชั่วครู่','รีบูต','power',{action:'reboot'})},'รีบูต'),
   h('button',{onclick:()=>form('เปลี่ยนรหัสผู้ดูแล',[field('รหัสผ่านเดิม','old','password',{autocomplete:'current-password'}),newPw('รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)')],'เปลี่ยน',f=>api('admin',{old:f.old.value,password:samePw(f)}))},'เปลี่ยนรหัสผู้ดูแล'),
-  h('button',{onclick:()=>api('logout',{}).then(start)},'ออกจากระบบ')),h('p',{class:'dim'},'TinyNAS '+S.version+' · '+S.ips.join(', '))))}
+  h('button',{onclick:()=>api('logout',{}).then(start)},'ออกจากระบบ')),h('p',{class:'dim'},'TinyNAS '+S.version+' · '+[...S.ips,...S.ips6].join(', '))))}
 start();
 </script></body></html>

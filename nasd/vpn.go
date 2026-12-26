@@ -101,6 +101,7 @@ func unpack(archive, dst, wantSHA string) error {
 	if err != nil {
 		return err
 	}
+	z.Multistream(false) // ของเสริมต่อท้ายอยู่ (extras.go)
 	out, err := os.OpenFile(dst+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0700)
 	if err != nil {
 		return err

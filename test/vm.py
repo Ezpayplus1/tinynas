@@ -16,6 +16,8 @@ class VM:
         self.log = os.path.join(work, "console.log"); open(self.log, "w").close()
         self.cookie = ""
         self.addr, self.lan, self.fwd, self.ports = "127.0.0.1", None, [], {}  # fwd = พอร์ตเพิ่มของปลั๊กอิน
+        self.extra, self.nic = [], ""  # ตัวเลือกเพิ่มเติมของ QEMU และของการ์ดแลนใบแรก
+        self.hub = ""  # ไม่ว่าง = การ์ดแลนสองใบอยู่วงเดียวกัน ค่าคือ hostfwd ของใบที่สอง
         self.guest = "10.0.2.15"  # ที่อยู่ที่ web/smb ชี้ไป ส่วน web2/smb2 ชี้อีกที่อยู่
 
     def disk(self, name, mb=600):
@@ -43,14 +45,15 @@ class VM:
         fwd = f(self.web, self.smb, "") if net else f(self.web, self.smb, self.guest) + "," + f(self.web2, self.smb2, g2)
         self.ports = {p: free_port() for p in self.fwd}
         fwd += "".join(f",hostfwd=tcp:127.0.0.1:{h}-{'' if net else self.guest}:{g}" for g, h in self.ports.items())
-        nic = f"user,id=n{net},{fwd}"
+        nic = f"user,id=n{net}{self.nic},{fwd}"
         if self.lan:
             self.web, self.smb = 80, 445; nic = f"tap,id=n,ifname={self.lan},script=no,downscript=no"
         self.mon = os.path.join(self.work, "mon.sock")
         a = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-accel", "tcg,thread=multi", "-smp", "2", "-m", str(self.mem),
              "-display", "none", "-serial", "file:" + self.log, "-monitor", f"unix:{self.mon},server,nowait",
              "-device", "qemu-xhci", "-drive", f"if=none,id=usb,format=raw,file={self.usb}" if not self.usblog else f"if=none,id=usb,driver=blklogwrites,file.driver=raw,file.file.driver=file,file.file.filename={self.usb},log.driver=raw,log.file.driver=file,log.file.filename={self.usblog}", "-device", "usb-storage,drive=usb,bootindex=1",
-             "-netdev", nic, "-device", "e1000e,netdev=n"]
+             *(["-netdev", nic, "-device", "e1000e,netdev=n"] if not self.hub else ["-netdev", nic + "," + self.hub, "-netdev", "hubport,id=up,hubid=0,netdev=n", *(x for i, n in enumerate(("eth", "air"))
+                for x in ("-netdev", f"hubport,id={n},hubid=0", "-device", f"e1000e,netdev={n},mac=52:54:00:12:34:{56 + i}"))]), *self.extra]
         if self.uefi:
             v = os.path.join(self.work, "vars.fd")
             if not os.path.exists(v): shutil.copy("/usr/share/OVMF/OVMF_VARS_4M.fd", v)
@@ -93,6 +96,18 @@ class VM:
             with urllib.request.urlopen(r, timeout=limit) as f: d = json.load(f); return d["version"] if path == "update" else d
         except urllib.error.HTTPError as e:
             raise ValueError(e.read().decode())
+    def wait_up(self, limit=120):
+        """รอการรีบูต: โปรเซสใหม่ไม่รู้จักการเข้าสู่ระบบเดิม"""
+        t = time.time()
+        while time.time() - t < limit:
+            try: self.get("status")
+            except ValueError:
+                try:
+                    if not self.get("state")["fatal"]: return
+                except (OSError, ValueError): pass
+            except OSError: pass
+            time.sleep(.5)
+        raise AssertionError("รีบูตแล้วไม่กลับมา: " + open(self.log, errors="replace").read()[-1500:])
     def swap(self):
         self.web, self.web2, self.smb, self.smb2 = self.web2, self.web, self.smb2, self.smb
     def usb_cmd(self, cmd, *a, **k):
@@ -116,7 +131,12 @@ class VM:
 
     def monitor(self, cmd):
         with socket.socket(socket.AF_UNIX) as s:
-            s.connect(self.mon); s.sendall(cmd.encode() + b"\n"); time.sleep(.3)
+            for i in range(50):  # QEMU ที่เพิ่งเริ่มอาจยังไม่เปิดช่องนี้
+                try: s.connect(self.mon); break
+                except OSError:
+                    if i == 49: raise
+                    time.sleep(.1)
+            s.sendall(cmd.encode() + b"\n"); time.sleep(.3)
     def wait_off(self, limit=40):
         self.p.wait(limit)
     def kill(self):

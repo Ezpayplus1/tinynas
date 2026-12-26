@@ -1,0 +1,10 @@
+{
+ "api": 1, "id": "docker", "name": "Docker", "version": "1.0.0", "arch": "amd64", "license": "MIT, Apache-2.0 (Docker Engine, Compose, containerd, runc), MIT (tini), LGPL-2.1 (libseccomp)",
+ "description": "รันแอปจากอิมเมจ Docker เช่น Jellyfin หรือ Home Assistant กรอกแบบฟอร์มหรือวางไฟล์ compose ก็ได้ ควรมีแรมอย่างน้อย 2 GB",
+ "exec": ["bin/docker"], "memory_mb": 512, "network": true, "shares": "rw", "docker": true,
+ "web": {"port": 8200, "auth": "admin", "open": "เปิดหน้า Docker"},
+ "settings": [
+  {"key": "tz", "label": "เขตเวลาของแอป", "type": "text", "required": true, "default": "Asia/Bangkok"},
+  {"key": "mirror", "label": "Registry mirror ของ Docker Hub", "type": "text", "help": "ไม่บังคับ ใช้กับ Docker ที่มากับปลั๊กอินนี้เท่านั้น เช่น https://mirror.example.com"}
+ ]
+}
