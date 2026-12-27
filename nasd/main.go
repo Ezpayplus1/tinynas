@@ -178,6 +178,7 @@ func main() {
 		go a.boot()
 		go a.care()
 		go a.keepCert()
+		go a.keepPublic()
 		go func() {
 			for {
 				logf("https server stopped: %v", a.serveTLS(httpsPort(), h))

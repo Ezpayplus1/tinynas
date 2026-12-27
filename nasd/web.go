@@ -48,6 +48,7 @@ type App struct {
 	sessions  map[string]time.Time
 	app       WebApp
 	https     HTTPS
+	funnel    Funnel
 	transfers transfers
 	plugins   Plugins
 	logins    goodLogins
@@ -273,6 +274,7 @@ func (a *App) shutdown(how int) {
 	logf("shutting down")
 	a.plugins.stop()
 	a.smb.stop()
+	a.dropPublic()
 	a.vpn.stop()
 	a.closePool()
 	bootMu.Lock()
@@ -314,6 +316,7 @@ type req struct {
 	Net      NetConfig `json:"net"`
 
 	VPN      bool              `json:"vpn"`
+	Public   bool              `json:"public"`
 	Shares   []string          `json:"shares"`
 	Settings map[string]string `json:"settings"`
 }

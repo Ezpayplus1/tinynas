@@ -162,6 +162,12 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U, admin_ui=None):
         reboot(v, 0); ok(settled(v, base + "-good")["other"] == base, "รีบูตแล้วยังเป็นรุ่นใหม่"); u = switch(v, base, "เรียบร้อย"); ok(u["other"] == base + "-good", "ย้อนกลับรุ่นเดิมด้วยปุ่มได้")
         ok(not v.sh("ls /opt/tinynas/tr*", check=False)[1].startswith("/opt"), "ไม่มีเครื่องหมายทดลองค้าง")
 
+    def update11(v):
+        """0.11.0 เป็นรุ่นแรกที่อัปเดตจากหน้าเว็บได้ จึงต้องรับไฟล์ของรุ่นนี้ และย้อนกลับได้"""
+        h = ready(v, os.path.join(ROOT, "dist/v0.11.0/tinynas-0.11.0-linux.run")); old = v.get("status")["version"]; new = v.upload(read(RUN)); ok(old == "0.11.0" and new != old, f"0.11.0 รับไฟล์ {new} จากหน้าเว็บ")
+        for want, other in ((new, old), (old, new), (new, old)):
+            u = switch(v, want, "เรียบร้อย"); v.wait_pool("ok"); smb(v, "ls"); ok(u["other"] == other and v.out("sha256sum /srv/tinynas/docs/big.bin").split()[0] == h, f"เปลี่ยนเป็น {want} แล้วไฟล์ ผู้ใช้ และแชร์อยู่ครบ")
+
     def updatebad(v):
         """รุ่นที่เปิดไม่ขึ้น รุ่นที่ค้าง ไฟดับกลางการทดลอง และเจ้าของเครื่องปิดไว้"""
         h = ready(v); base = v.get("status")["version"]; good = read(os.path.join(OUT, "test-good.run"))
@@ -315,4 +321,4 @@ systemctl enable -q --now tailscaled; tailscale up --login-server {net.url} --au
         g = lambda v: f(v); g.release = rel; return g
     return {"linuxdisk": of("noble", disk), "linuxdisk26": of("resolute", disk), "linuxfile": of("noble", file), "linuxfile26": of("resolute", file), "linuxbox": of("noble", box), "linuxbox26": of("resolute", box),
             "linuxbusy": of("busy", busy), "linuxvpn": of("noble", lambda v: vpn_(v, False)), "linuxvpn26": of("resolute", lambda v: vpn_(v, False)),
-            "linuxvpnhost": of("noble", lambda v: vpn_(v, True)), "linuxui": of("resolute", ui), "linuxupdate": of("noble", update), "linuxupdate26": of("resolute", update), "linuxupdatebad": of("noble", updatebad), "linuxupdatebad26": of("resolute", updatebad)}
+            "linuxvpnhost": of("noble", lambda v: vpn_(v, True)), "linuxui": of("resolute", ui), "linuxupdate": of("noble", update), "linuxupdate11": of("noble", update11), "linuxupdate26": of("resolute", update), "linuxupdatebad": of("noble", updatebad), "linuxupdatebad26": of("resolute", updatebad)}

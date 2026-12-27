@@ -11,8 +11,8 @@ KERNEL_VER=v6.18.71 KSMBD_VER=3.5.7 BTRFS_VER=v7.3 TS_VER=1.106.8 SMART_VER=RELE
 WPA_VER=2.11 WPA_SHA=9f1109e2aef8e591004bec8e9d8dd363be61c2edaf99f4cc14e35b74316d5a45
 RESTIC_VER=0.20.0 SYNCTHING_VER=2.2.0 DMS_VER=1.9.1
 MOBY_VER=29.10.2 CONTAINERD_VER=2.4.4 RUNC_VER=1.6.1 COMPOSE_VER=5.8.1 TINI_VER=0.19.0
-VERSION=${VERSION:-0.11.0}
-TS_FEATURES=osrouter,nattraversal,udptransport,portmapper,gro,bakedroots,health,dnsresolvecache,unixsocketidentity,acme
+VERSION=${VERSION:-0.12.0}
+TS_FEATURES=osrouter,nattraversal,udptransport,portmapper,gro,bakedroots,health,dnsresolvecache,unixsocketidentity,acme,serve,peerapiserver
 TSD=$OUT/tailscaled # tailscaled ที่จะใส่ในช่อง
 export KBUILD_BUILD_USER=tinynas KBUILD_BUILD_HOST=tinynas # ไม่ใส่ชื่อเครื่องที่บิลด์ลงในเคอร์เนล
 export GOFLAGS=-buildvcs=false # ไม่ใส่ข้อมูล git ลงในโปรแกรม บิลด์จากไฟล์ zip หรือจาก git ได้ไฟล์เหมือนกัน
@@ -262,8 +262,8 @@ testupdates() { # ไฟล์อัปเดตสำหรับทดสอ�
   done
   # app: tailscaled ที่ขอใบรับรองจาก Pebble และ nasd ที่ยอมส่งแจ้งเตือนไปเซิร์ฟเวอร์ทดสอบ โค้ดส่วนอื่นเหมือนของจริง
   tailscale "$(bash "$ROOT/test/testca.sh" "$SRC/tailscale" "$OUT/testca")" "$OUT/tailscaled-test"
-  VERSION=$real-app TSD=$OUT/tailscaled-test; nasd "-X main.pushTest=http://10.0.2.2:14444/"; initramfs; kernel "$OUT/initramfs.list"; slot "$OUT/slot"
-  tar cf "$OUT/test-app.update" -C "$OUT/slot" info.json kernel tailscaled.gz
+  VERSION=$real-app TSD=$OUT/tailscaled-test; nasd "-X main.pushTest=http://10.0.2.2:14444/ -X main.funnelTest=10.0.2.2:14443"; initramfs; kernel "$OUT/initramfs.list"; slot "$OUT/slot"
+  tar cf "$OUT/test-app.update" -C "$OUT/slot" info.json kernel tailscaled.gz; linux test-app.run
   VERSION=$real TSD=$OUT/tailscaled; nasd; image
 }
 
