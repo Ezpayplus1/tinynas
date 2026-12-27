@@ -574,6 +574,17 @@ def shipped10(v):
         switch(v); settled(v, new); smb_ready(v); p = v.get("status"); ok(p["pool"]["raid"] == "raid1c3" and same() and len(p["users"]) == 2, "กลับมารุ่นใหม่ ข้อมูลครบ"); docker.suites.ready(v); ok(True, "Docker กลับมาทำงานเอง")
     v.mem, v.fwd = 2048, [8200]; shipped(v, "0.10.0", more, [v.disk(x, 2500) for x in "bcd"])
 
+def shipped11(v):
+    """ปลั๊กอินเว็บรุ่นเดิมอัปเดตเป็นรุ่นที่เปิดสาธารณะได้โดยไม่ต้องตั้งใหม่ และย้อนรุ่นแล้วยังทำงาน"""
+    def more(new, old):
+        web = lambda: next(p for p in v.get("status")["plugins"] if p["id"] == "web"); on = lambda what: until(lambda: web()["state"] == "running", what, 40)
+        v.upload(open(os.path.join(ROOT, "dist/v0.11.0/web-1.0.0.tnp"), "rb").read(), path="plugin/upload"); v.post("plugin/save", name="web", enabled=True, vpn=True, public=True, shares=[], settings=dict(site="docs")); on("เว็บ 1.0.0")
+        ok(not web()["public"] and "site" not in web(), "ปลั๊กอินรุ่นเดิมเปิดสาธารณะไม่ได้ แม้สั่งตรงผ่าน API"); v.upload(plugins.tnp("web"), path="plugin/upload"); on("เว็บ 1.1.0"); p = web()
+        ok(p["version"] == "1.1.0" and p["enabled"] and not p["new_perms"] and not p["public"] and p["values"]["site"] == "docs", "อัปเดตปลั๊กอินแล้วทำงานต่อด้วยค่าเดิม และยังไม่เป็นสาธารณะ")
+        v.post("plugin/save", name="web", enabled=True, vpn=True, public=True, shares=[], settings=dict(site="docs")); ok(web()["public"], "เลือกเปิดสาธารณะได้")
+        switch(v); settled(v, old); smb_ready(v); on("เว็บในรุ่นเก่า"); ok(True, f"ย้อนกลับ {old} แล้วเว็บในบ้านยังทำงาน"); switch(v); settled(v, new); smb_ready(v); on("เว็บ"); ok(web()["public"], "กลับมารุ่นใหม่ ค่าที่ตั้งไว้ยังอยู่")
+    v.fwd = [8080]; shipped(v, "0.11.0", more)
+
 def access2(v):
     """สิทธิ์รายคนและการย้ายไฟล์"""
     make(v, [v.disk("a", 900)], ["sda"]); perms.check(v, ok, refuses, until, blob)
@@ -716,13 +727,14 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [เบราว์เซอร์]", l, flush=True)
     ok(r.returncode == 0, "แอปในเบราว์เซอร์ " + r.stderr[-800:])
 
-ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
-import net6, wifi, plugins, term, hosted, perms, docker
+ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+import net6, wifi, plugins, term, hosted, perms, docker, funnel
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))
 ALL.update(wifi.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(docker.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(net6.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
+ALL.update(funnel.suites(ok, refuses, make, blob, until, smb_ready, bundle, switch, settled, short_trial, PW, U))
 ALL.update(hosted.suites(ok, refuses, make, put, fetch, blob, until, PW, U, admin_ui))
 if len(sys.argv) == 2:
     with tempfile.TemporaryDirectory(prefix="tinynas-") as w:

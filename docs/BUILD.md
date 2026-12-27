@@ -63,15 +63,15 @@ python3 test/e2e.py access update plug
 | `docker`, `dockernet`, `dockerui`, `dockerlinux` | `bash build/build.sh plugins` ก่อน โหลด busybox จาก Docker Hub ครั้งแรก `dockernet` และ `dockerui` ต้องมี root และ `dnsmasq-base` ส่วน `dockerlinux` ใช้ `bash test/ubuntu.sh docker` |
 | `wifi`, `wifisame` | `bash build/build.sh testwifi` ก่อน และ Node + Playwright |
 | `ipv6`, `ipv6linux` | `bash test/ubuntu.sh noble` และ `bash build/build.sh plugins` ก่อน |
-| `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` ก่อน |
+| `app`, `funnel`, `linuxfunnel`, `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` ก่อน |
 | `isocd`, `isousb` และแบบ `efi` | `bash build/build.sh iso` ก่อน |
-| `vpn`, `app` | root, `.cache/hs/headscale`, `.cache/tsbin/{tailscale,tailscaled,derper}` ที่บิลด์จากซอร์ส Tailscale |
-| `app` | `.cache/hs/pebble` จาก `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
+| `vpn`, `app`, `funnel`, `linuxfunnel` | root, `.cache/hs/headscale`, `.cache/tsbin/{tailscale,tailscaled,derper}` ที่บิลด์จากซอร์ส Tailscale |
+| `app`, `funnel`, `linuxfunnel` | `.cache/hs/pebble` จาก `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
 | `plug` | `litmus` (ไม่มีก็ข้ามส่วนนั้น) |
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
 | `termui`, `raidui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped10` | อิมเมจรุ่นเก่า 0.3.0 และ 0.4.0-0.10.0 ใน `dist/` |
+| `upgrade`, `shipped`, `shipped5`-`shipped11`, `linuxupdate11` | ไฟล์แจกรุ่นเก่า 0.3.0 และ 0.4.0-0.11.0 ใน `dist/` |
 | `linux*` | `bash test/ubuntu.sh` ก่อน (โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
 
 ## แผนที่โค้ด
@@ -90,6 +90,7 @@ python3 test/e2e.py access update plug
 | `nasd/plugin_run.go` | กล่องแยกของปลั๊กอิน (namespace, cgroup) |
 | `nasd/docker.go`, `plugins/docker/` | สิทธิ์ docker: กล่องของ dockerd, เครือข่ายของคอนเทนเนอร์, ส่งต่อ socket ของเครื่อง |
 | `nasd/plugin_web.go` | ตรวจสิทธิ์และส่งต่อหน้าเว็บของปลั๊กอิน |
+| `nasd/funnel.go` | เว็บสาธารณะ: ประตูรับจาก Tailscale Funnel, ค่า serve ใน tailscaled, ลองเข้าจากอินเทอร์เน็ต |
 | `nasd/snapshot.go`, `health.go`, `notify.go`, `care.go` | จุดกู้คืน, SMART/scrub, แจ้งเตือน, รอบดูแลประจำ |
 | `nasd/terminal.go`, `web/terminal.html`, `build/busybox.fragment` | Terminal และคำสั่งที่มีให้ใช้ |
 | `nasd/host.go`, `hostdisk.go`, `hostnet.go` | โหมดที่รันบน Linux ที่มีอยู่แล้ว: namespace, ดิสก์ที่เครื่องใช้อยู่, ไฟร์วอลล์เฉพาะพอร์ตของ NAS |

@@ -45,6 +45,7 @@ database: {{type: sqlite, sqlite: {{path: {work}/db.sqlite}}}}
 dns: {{magic_dns: true, base_domain: tail.test, override_local_dns: false}}
 unix_socket: {work}/hs.sock
 logtail: {{enabled: false}}
+policy: {{mode: database}}
 """)
         log = open(work + "/hs.log", "w")
         self.ps.append(subprocess.Popen([HS, "-c", work + "/hs.yaml", "serve"], stdout=log, stderr=log))
@@ -58,6 +59,12 @@ logtail: {{enabled: false}}
         r = subprocess.run([HS, "-c", self.w + "/hs.yaml", "--force", "-o", "json", *a], capture_output=True, text=True)
         if r.returncode: raise Exception(f"headscale {a}: {r.stdout}{r.stderr}")
         return json.loads(r.stdout) if r.stdout.strip() else None
+
+    def allow_funnel(self, on=True):
+        """แทนการกดอนุญาต Funnel ในหน้าเว็บของ Tailscale (ดู testca.sh)"""
+        with open(self.w + "/policy.json", "w") as f:
+            json.dump(dict(acls=[dict(action="accept", src=["*"], dst=["*:*"])], nodeAttrs=[dict(target=["*"], attr=["randomize-client-port"])] if on else []), f)
+        subprocess.run([HS, "-c", self.w + "/hs.yaml", "policy", "set", "-f", f.name], check=True, capture_output=True)
 
     def client(self):
         self.sock = self.w + "/c.sock"; self.socks = free_port(); log = open(self.w + "/client.log", "w")

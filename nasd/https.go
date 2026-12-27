@@ -18,7 +18,7 @@ import (
 )
 
 // HTTPS สำหรับแอปบนมือถือ: เบราว์เซอร์ยอมให้ติดตั้งแอปและรับแจ้งเตือนเฉพาะหน้าที่มีใบรับรองจริง
-// tailscaled ขอใบจาก Let's Encrypt ให้ในชื่อ tinynas.<tailnet>.ts.net ซึ่งเปิดได้ผ่าน VPN เท่านั้น
+// tailscaled ขอใบจาก Let's Encrypt ให้ในชื่อ tinynas.<tailnet>.ts.net หน้าของ NAS เปิดได้ผ่าน VPN เท่านั้น ส่วนเว็บสาธารณะอยู่ใน funnel.go
 
 const certsSaved = "tailscale-certs.json" // บน USB: Let's Encrypt ให้ใบซ้ำได้แค่ 5 ใบต่อสัปดาห์ ห้ามขอใหม่ทุกครั้งที่บูต
 
@@ -57,7 +57,12 @@ func (h *HTTPS) ready() string {
 	return h.name
 }
 
+func (h *HTTPS) covers(name string) bool { return name != "" && h.ready() == name }
+
 func (a *App) appURL() string {
+	if !a.config().VPN.HTTPS { // ใบรับรองอาจมีไว้ให้เว็บสาธารณะอย่างเดียว
+		return ""
+	}
 	if n, v := a.https.ready(), a.vpn.status(); n != "" && v.State == "on" && v.Name == n { // เปลี่ยนชื่อเครื่องแล้วต้องรอใบใหม่
 		return "https://" + n + webPort(httpsPort(), 443)
 	}
@@ -95,7 +100,7 @@ func (a *App) keepCert() {
 	name := ""
 	for ; ; time.Sleep(3 * time.Second) {
 		v := a.vpn.status()
-		if !a.config().VPN.HTTPS {
+		if !a.wantCert() {
 			a.https.set(nil, "", "")
 			name = ""
 			continue
@@ -110,7 +115,7 @@ func (a *App) keepCert() {
 			continue
 		}
 		cert, err := a.https.fetch(name)
-		if a.config().VPN.HTTPS { // อาจออกจากบัญชีระหว่างรอ
+		if a.wantCert() { // อาจออกจากบัญชีระหว่างรอ
 			keepCerts(a.vpn.save) // เก็บแม้ล้มเหลว เพราะกุญแจบัญชี ACME ก็อยู่ในนั้น
 		}
 		if err != nil {

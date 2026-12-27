@@ -61,6 +61,7 @@ type VPNStatus struct {
 	Expires *time.Time `json:"expires,omitempty"`
 	Host    bool       `json:"host,omitempty"` // ใช้ Tailscale ของ Linux ที่เราอาศัยอยู่
 	certs   bool       // บัญชีเปิด HTTPS Certificates แล้ว
+	funnel  bool       // บัญชีอนุญาตให้เครื่องนี้ใช้ Funnel แล้ว
 }
 
 func (v *VPN) status() VPNStatus {
@@ -344,6 +345,7 @@ type tsState struct {
 	Self         *struct {
 		DNSName   string
 		KeyExpiry *time.Time
+		CapMap    map[string]json.RawMessage
 	}
 }
 
@@ -364,6 +366,7 @@ func (t tsState) view() (s VPNStatus, needLogin bool) {
 		if t.Self != nil {
 			s.Name = strings.TrimSuffix(t.Self.DNSName, ".")
 			s.certs = slices.Contains(t.CertDomains, s.Name)
+			s.funnel = canFunnel(t.Self.CapMap)
 			if e := t.Self.KeyExpiry; e != nil && !e.IsZero() {
 				s.Expires = e
 			}

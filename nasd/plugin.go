@@ -61,6 +61,8 @@ type PluginWeb struct {
 	Port uint16 `json:"port"`
 	Auth string `json:"auth"` // none, user, admin
 	Open string `json:"open"` // ข้อความบนปุ่ม ว่าง = แสดงแค่ที่อยู่
+	// ผู้ดูแลเลือกให้คนนอกเปิดดูได้ ดู funnel.go
+	Public bool `json:"public"`
 }
 
 type PluginPort struct {
@@ -89,6 +91,7 @@ type Option struct {
 type pluginState struct {
 	Enabled  bool              `json:"enabled"`
 	VPN      bool              `json:"vpn"`
+	Public   bool              `json:"public,omitempty"`
 	Shares   []string          `json:"shares"`
 	Settings map[string]string `json:"settings"`
 	Approved []string          `json:"approved"` // สิทธิ์ที่ผู้ดูแลเคยเห็นตอนเปิดใช้
@@ -136,6 +139,9 @@ func (m Manifest) check() error {
 	}
 	if w := m.Web; w != nil && (w.Port < 1024 || w.Auth != "none" && w.Auth != "user" && w.Auth != "admin" || !text(w.Open, 40)) {
 		return bad("web")
+	}
+	if m.Web != nil && m.Web.Public && !m.canPublic() {
+		return bad("web.public ใช้ได้เมื่อ auth เป็น none")
 	}
 	for _, p := range m.Ports {
 		if p.Port < 1024 || p.Proto != "tcp" && p.Proto != "udp" {
@@ -421,6 +427,7 @@ type Plugins struct {
 	declared  []fwPort // พอร์ตในแพ็กเกจของตัวที่เปิดอยู่
 	opened    fwSet    // ที่ไฟร์วอลล์เปิดอยู่จริง
 	stopped   bool
+	public    publicSite
 }
 
 type pluginProc struct {
@@ -512,6 +519,14 @@ func (a *App) syncPlugins() {
 	want := map[string]installed{}
 	specs := map[string]sandboxSpec{}
 	var ports []fwPort
+	public := publicSite{known: mounted}
+	if mounted {
+		for _, p := range listPlugins(pluginDir) {
+			if p.st.Enabled && p.st.Public && p.canPublic() {
+				public.id = p.ID
+			}
+		}
+	}
 	if mounted && (state == "ok" || state == "rebuilding") {
 		for _, p := range listPlugins(pluginDir) {
 			if !p.st.Enabled {
@@ -553,6 +568,10 @@ func (a *App) syncPlugins() {
 		p.vpn = want[id].st.VPN
 	}
 	pl.declared = ports
+	if p, ok := want[public.id]; ok {
+		public.h = a.pluginHandler(p, filepath.Join(specs[p.ID].runDir(), "http.sock"))
+	}
+	pl.public = public
 	if err := pl.openPorts(); err != nil { // กฎเดิมยังอยู่ พอร์ตใหม่จึงยังปิด
 		logf("plugin firewall: %v", err)
 		return
@@ -723,6 +742,8 @@ type pluginView struct {
 	UsesVPN  bool              `json:"uses_vpn"`
 	Granted  []string          `json:"granted"`
 	Values   map[string]string `json:"values"`
+	Public   bool              `json:"public"`
+	Site     *PublicStatus     `json:"site,omitempty"`
 	Secrets  []string          `json:"secrets"` // รหัสที่ตั้งไว้แล้ว ค่าจริงไม่ถูกส่งออก
 	Perms    []string          `json:"perms"`
 	NewPerms bool              `json:"new_perms"`
@@ -744,7 +765,7 @@ func (a *App) pluginViews() []pluginView {
 	}
 	c := a.config()
 	for _, p := range listPlugins(pluginDir) {
-		v := pluginView{Manifest: p.Manifest, Enabled: p.st.Enabled, VPN: p.st.VPN, UsesVPN: p.usesVPN(), Granted: append([]string{}, p.st.Shares...),
+		v := pluginView{Manifest: p.Manifest, Enabled: p.st.Enabled, VPN: p.st.VPN, Public: p.st.Public && p.canPublic(), UsesVPN: p.usesVPN(), Granted: append([]string{}, p.st.Shares...),
 			Values: map[string]string{}, Secrets: []string{}, Perms: append([]string{}, p.permissions()...), NewPerms: newPerms(p),
 			NeedPass: p.Docker && !slices.Contains(p.st.Approved, "docker"), State: "off"}
 		if v.Settings == nil {
@@ -756,6 +777,10 @@ func (a *App) pluginViews() []pluginView {
 			} else if p.st.Settings[s.Key] != "" {
 				v.Secrets = append(v.Secrets, s.Key)
 			}
+		}
+		if v.Enabled && v.Public {
+			s := a.publicStatus()
+			v.Site = &s
 		}
 		if p.st.Enabled {
 			v.State = "waiting"
@@ -897,7 +922,7 @@ func (a *App) savePlugin(q req) error {
 		return errors.New("ไม่พบปลั๊กอินนี้")
 	}
 	old := p.st.Settings
-	p.st = pluginState{Enabled: q.Enabled, VPN: q.VPN && p.usesVPN(), Settings: map[string]string{}, Approved: p.st.Approved}
+	p.st = pluginState{Enabled: q.Enabled, VPN: q.VPN && p.usesVPN(), Public: q.Public && p.canPublic(), Settings: map[string]string{}, Approved: p.st.Approved}
 	if p.Shares != "" {
 		p.st.Shares = q.Shares
 		slices.Sort(p.st.Shares)
@@ -912,6 +937,13 @@ func (a *App) savePlugin(q req) error {
 			return err
 		}
 		p.st.Settings[s.Key] = v
+	}
+	if p.st.Enabled && p.st.Public {
+		for _, o := range listPlugins(pluginDir) { // มีลิงก์สาธารณะลิงก์เดียว
+			if o.ID != p.ID && o.st.Enabled && o.st.Public && o.canPublic() {
+				return errors.New("ปลั๊กอิน " + o.Name + " เปิดให้คนนอกเห็นอยู่แล้ว ใช้ได้ทีละตัว")
+			}
+		}
 	}
 	if q.Enabled {
 		if _, problem := p.plan(a.config()); problem != "" {
