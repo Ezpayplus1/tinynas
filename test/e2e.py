@@ -429,7 +429,7 @@ def settled(v, ver, limit=240):
         time.sleep(1)
     raise AssertionError(f"ไม่กลับมาเป็นรุ่น {ver}: {last}")
 
-def switch(v): v.post("update/switch"); time.sleep(4)
+def switch(v): v.post("update/switch", password=PW); time.sleep(4)  # รุ่นที่ไม่มีลายเซ็นต้องใส่รหัส รุ่นที่มีไม่ใช้ช่องนี้
 
 def update(v):
     short_trial(v, 50)
@@ -585,6 +585,16 @@ def shipped11(v):
         switch(v); settled(v, old); smb_ready(v); on("เว็บในรุ่นเก่า"); ok(True, f"ย้อนกลับ {old} แล้วเว็บในบ้านยังทำงาน"); switch(v); settled(v, new); smb_ready(v); on("เว็บ"); ok(web()["public"], "กลับมารุ่นใหม่ ค่าที่ตั้งไว้ยังอยู่")
     v.fwd = [8080]; shipped(v, "0.11.0", more)
 
+def shipped12(v):
+    """ตั้งขีดจำกัด (แชร์กลายเป็น subvolume) แล้วย้อนไปรุ่นที่ไม่รู้จัก ไฟล์ต้องอยู่ครบและเขียนได้ กลับมาแล้วขีดจำกัดต้องยังมีผล"""
+    def more(new, old):
+        f, h = blob(v.work, 30, "q.bin"); lim = lambda: next(s for s in v.get("status")["shares"] if s["name"] == "docs"); v.post("share", name="docs", users=[], limit=100_000_000); until(lambda: not lim().get("busy"), "ขีดจำกัดมีผล", 90); smb_ready(v); put(v, "docs", f"put {f} q.bin"); v.post("snapshot/create")
+        t = v.post("totp/begin"); codes = v.post("totp/enable", code=extra.totp(t["secret"]), password=PW)["codes"]; v.post("totp/disable", password=PW, code=codes[0])
+        switch(v); settled(v, old); smb_ready(v); ok(fetch(v, "docs", "q.bin") == h, f"ย้อนไป {old} ไฟล์ในแชร์ที่เคยจำกัดยังเปิดได้"); put(v, "docs", f"put {f} r.bin"); v.post("user", name="new", password=U + "n"); switch(v); settled(v, new); smb_ready(v)
+        s = until(lambda: (s := lim()) and not s.get("busy") and s, "พร้อม", 90); print("  ขีดจำกัดหลังย้อนไปกลับ", s.get("limit"), s.get("used")); v.post("share", name="docs", users=[], limit=100_000_000); until(lambda: not lim().get("busy"), "ขีดจำกัดมีผล", 90); smb_ready(v)
+        ok("NT_STATUS_DISK_FULL" in v.smbc("docs", "ann", U, f"put {f} s.bin; put {f} t.bin")[1] and fetch(v, "docs", "r.bin") == h, "กลับมารุ่นใหม่ ขีดจำกัดบังคับใช้ได้ และไฟล์ที่เขียนในรุ่นเก่าอยู่ครบ")
+    shipped(v, "0.12.0", more)
+
 def access2(v):
     """สิทธิ์รายคนและการย้ายไฟล์"""
     make(v, [v.disk("a", 900)], ["sda"]); perms.check(v, ok, refuses, until, blob)
@@ -727,11 +737,12 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [เบราว์เซอร์]", l, flush=True)
     ok(r.returncode == 0, "แอปในเบราว์เซอร์ " + r.stderr[-800:])
 
-ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
-import net6, wifi, plugins, term, hosted, perms, docker, funnel
+ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, shipped12=shipped12, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+import net6, wifi, plugins, term, hosted, perms, docker, funnel, extra
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))
 ALL.update(wifi.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
+ALL.update(extra.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, bundle, switch, settled, short_trial, PW, U))
 ALL.update(docker.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(net6.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(funnel.suites(ok, refuses, make, blob, until, smb_ready, bundle, switch, settled, short_trial, PW, U))

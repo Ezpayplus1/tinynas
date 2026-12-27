@@ -171,6 +171,16 @@ func (t *transfers) extend(c *http.ResponseController) {
 	}
 }
 
+// kick ตัดงานที่กำลังส่งไฟล์อยู่ ไม่ห้ามงานใหม่
+func (t *transfers) kick() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for c := range t.active {
+		c.SetReadDeadline(time.Now())
+		c.SetWriteDeadline(time.Now())
+	}
+}
+
 func (t *transfers) stop() {
 	t.mu.Lock()
 	t.closing = true
@@ -269,7 +279,9 @@ func friendly(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+	case errors.Is(err, syscall.EDQUOT):
+		return errors.New("แชร์นี้เต็มตามขนาดที่ผู้ดูแลตั้งไว้ ลบไฟล์ในแชร์หรือให้ผู้ดูแลเพิ่มขนาด")
+	case errors.Is(err, syscall.ENOSPC):
 		return errors.New("พื้นที่ใน NAS เต็ม")
 	case errors.Is(err, syscall.EROFS):
 		return errors.New("ตอนนี้ NAS อ่านได้อย่างเดียว เพราะดิสก์หายไปหนึ่งลูก แจ้งผู้ดูแล")
@@ -427,6 +439,9 @@ func (a *App) putFile(w http.ResponseWriter, r *http.Request, root *os.Root, dir
 	if p := a.pool.status(); p.Total > 0 && uint64(size)+64<<20 > p.Free {
 		return "", syscall.ENOSPC
 	}
+	if s, ok := a.pool.space(r.URL.Query().Get("share")); ok && s.Used+uint64(size) > s.Limit {
+		return "", syscall.EDQUOT
+	}
 	body := steadyReader{r.Body, func() { a.transfers.extend(c) }}
 	return receiveFile(root, dir, r.URL.Query().Get("name"), body, size, r.URL.Query().Get("mtime"))
 }
@@ -447,7 +462,7 @@ func receiveFile(root *os.Root, dir, name string, body io.Reader, size int64, mt
 	}()
 	n, err := io.CopyBuffer(struct{ io.Writer }{f}, body, make([]byte, 256<<10))
 	if err != nil {
-		if errors.Is(err, syscall.ENOSPC) {
+		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 			return "", err
 		}
 		return "", errors.New("การเชื่อมต่อขาดระหว่างส่งไฟล์")
@@ -527,6 +542,8 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 				reply(w, nil, err)
 				return
 			}
+			a.files.RLock()
+			defer a.files.RUnlock()
 			var v any
 			root, err := a.openFor(u, q.Share, r.Method == http.MethodPost)
 			if err == nil {
@@ -582,7 +599,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 	on("GET /api/files/list", "", func(_ http.ResponseWriter, r *http.Request, root *os.Root, rel string, q fileReq) (any, error) {
 		l, more, err := listDir(root, rel, r.URL.Query().Has("dirs"))
 		s, _ := a.config().share(q.Share)
-		return map[string]any{"entries": l, "more": more, "write": s.canWrite(q.user.Name)}, err
+		return map[string]any{"entries": l, "more": more, "write": s.canWrite(q.user.Name), "free": a.pool.room(q.Share)}, err
 	})
 	on("GET /api/files/info", "", func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, _ fileReq) (any, error) {
 		c, done, err := a.transfers.begin(w)
@@ -595,6 +612,9 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 	})
 	on("GET /api/files/get", "", func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, _ fileReq) (any, error) {
 		return nil, a.getFile(w, r, root, rel)
+	})
+	on("GET /api/files/thumb", "", func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, q fileReq) (any, error) {
+		return nil, a.thumb(w, r, root, q.Share, rel)
 	})
 	on("POST /api/files/put", "application/octet-stream", func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, _ fileReq) (any, error) {
 		name, err := a.putFile(w, r, root, rel)
@@ -620,7 +640,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 			return nil, err
 		}
 		defer to.Close()
-		moved, err := moveAll(root, q.Paths, to, rel)
+		moved, err := moveAll(root, q.Paths, to, rel, a.pool.freshRoom(q.To))
 		return map[string]any{"moved": moved}, err
 	})
 	on("POST /api/files/delete", "application/json", func(w http.ResponseWriter, _ *http.Request, root *os.Root, _ string, q fileReq) (any, error) {

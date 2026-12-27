@@ -1,7 +1,7 @@
 # Third-party software
 
 The code in this repository is under the MIT licence (see `LICENSE`), except the patches in
-`build/patches/`, which modify GPL programs and are under the same licence as the program they patch (GPL-2.0).
+`build/patches/`, which modify GPL programs and are under the same licence as the program they patch (GPL-2.0, and GPL-3.0-or-later for Samba).
 
 The built files (`.img.gz`, `.update`, `.vmware.zip`, `.iso`, `.run`, `.tnp`) also contain these programs.
 `build/build.sh` downloads their source at the versions named there.
@@ -10,7 +10,7 @@ The built files (`.img.gz`, `.update`, `.vmware.zip`, `.iso`, `.run`, `.tnp`) al
 
 | Program | Licence | Source |
 |---|---|---|
-| Linux (with `linux-ksmbd-peer-addr.patch`) | GPL-2.0 with syscall note | https://github.com/gregkh/linux |
+| Linux (with `linux-ksmbd-peer-addr.patch` and `linux-ksmbd-quota.patch`) | GPL-2.0 with syscall note | https://github.com/gregkh/linux |
 | ksmbd-tools (with two patches) | GPL-2.0 | https://github.com/cifsd-team/ksmbd-tools |
 | btrfs-progs | GPL-2.0 | https://github.com/kdave/btrfs-progs |
 | smartmontools | GPL-2.0-or-later | https://github.com/smartmontools/smartmontools |
@@ -43,6 +43,8 @@ at `/opt/tinynas/app/licenses.txt` after installation.
 | backup | restic | BSD-2-Clause | https://github.com/restic/restic |
 | media | dms | BSD-3-Clause | https://github.com/anacrolix/dms |
 | sync | Syncthing | MPL-2.0 | https://github.com/syncthing/syncthing |
+| timemachine | Samba (with `samba-rpcd.patch`) | GPL-3.0-or-later | https://github.com/samba-team/samba |
+| timemachine | GnuTLS, nettle, GMP, libtasn1, libidn2, libunistring, p11-kit, libffi, libxcrypt, zlib, glibc (Ubuntu packages) | LGPL-2.1-or-later, LGPL-3.0-or-later, MIT, BSD-3-Clause, Zlib | https://launchpad.net/ubuntu |
 
 Each `.tnp` file carries the full licence texts of everything linked into it in `licenses.txt`.
 For the system image, `licenses.txt` is attached to each release.

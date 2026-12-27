@@ -179,6 +179,15 @@ type publicSite struct {
 	h     http.Handler
 }
 
+// openToPublic รวมทุกเหตุผลที่ต้องเปิดประตู: เว็บของปลั๊กอิน และลิงก์แชร์
+func (a *App) openToPublic() publicSite {
+	s := a.plugins.publicSite()
+	if a.config().Links.Public {
+		s.id += "+links"
+	}
+	return s
+}
+
 func (pl *Plugins) publicSite() publicSite {
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
@@ -200,9 +209,15 @@ func (a *App) publicHandler() http.Handler {
 			host = h
 		}
 		s, name := a.plugins.publicSite(), a.vpn.status().Name
+		links := a.config().Links.Public
 		switch {
 		case name == "" || !strings.EqualFold(host, name):
 			http.Error(w, "host ไม่ถูกต้อง", http.StatusMisdirectedRequest)
+		case links && strings.HasPrefix(r.URL.Path, linkPath) && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+			r.Header.Del("Cookie")
+			a.serveLink(w, r)
+		case s.known && s.id == "":
+			http.NotFound(w, r)
 		case s.h == nil:
 			w.Header().Set("Retry-After", "60")
 			http.Error(w, "เว็บนี้ปิดอยู่ชั่วคราว", http.StatusServiceUnavailable)
@@ -292,7 +307,7 @@ func (a *App) publicStatus() PublicStatus {
 }
 
 // wantCert: ใบรับรองใบเดียวใช้ทั้งแอปบนมือถือและเว็บสาธารณะ
-func (a *App) wantCert() bool { return a.config().VPN.HTTPS || a.plugins.publicSite().id != "" }
+func (a *App) wantCert() bool { return a.config().VPN.HTTPS || a.openToPublic().id != "" }
 
 // keepPublic ให้ tailscaled เปิดรับจากอินเทอร์เน็ตตรงกับที่ผู้ดูแลตั้งไว้เสมอ และลองเข้าจากอินเทอร์เน็ตเองเพื่อให้รู้ว่าใช้ได้จริง
 func (a *App) keepPublic() {
@@ -306,7 +321,7 @@ func (a *App) keepPublic() {
 		}
 	}
 	for ; ; time.Sleep(3 * time.Second) {
-		v, s := a.vpn.status(), a.plugins.publicSite()
+		v, s := a.vpn.status(), a.openToPublic()
 		if a.closing.Load() {
 			return
 		}

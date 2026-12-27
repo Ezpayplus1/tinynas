@@ -32,6 +32,7 @@ const (
 	hostUdev   = "/etc/udev/rules.d/61-tinynas.rules"
 	trialFile  = "trial"
 	tryingFile = "trying"
+	signedMark = "signed"
 	hostTrial  = 5 * time.Minute
 	runName    = "tinynas-linux" // ชื่อในไฟล์ติดตั้งและใน info.json
 	runMax     = 512 << 20       // หลังแตกไฟล์
@@ -115,18 +116,19 @@ func syncUnit(app string) {
 
 var (
 	runHeadRe = regexp.MustCompile(`(?m)^# ` + runName + ` amd64 (\S+) ([0-9a-f]{64})$`)
+	runSigRe  = regexp.MustCompile(`(?m)^# tinynas-sig ([0-9A-Za-z+/=]{88})$`)
 	runNameRe = regexp.MustCompile(`^[0-9A-Za-z._\[-]+(/[0-9A-Za-z._\[-]+)*$`)
 	errRun    = errors.New("ไฟล์ติดตั้งเสียหรือมาไม่ครบ โหลดใหม่แล้วลองอีกครั้ง")
 )
 
 // readRunHeader อ่านส่วนสคริปต์ของไฟล์ติดตั้ง คืนรุ่นและแฮชของส่วนที่เหลือ
-func readRunHeader(r *bufio.Reader) (version, sum string, err error) {
+func readRunHeader(r *bufio.Reader) (version, sum, sig string, err error) {
 	notRun := errors.New("ไม่ใช่ไฟล์ติดตั้งของ TinyNAS บน Linux (ต้องเป็นไฟล์ tinynas-...-linux.run)")
 	var head []byte
 	for {
 		l, err := r.ReadSlice('\n')
 		if err != nil || len(head) > 64<<10 {
-			return "", "", notRun
+			return "", "", "", notRun
 		}
 		if string(l) == "__PAYLOAD__\n" {
 			break
@@ -136,19 +138,26 @@ func readRunHeader(r *bufio.Reader) (version, sum string, err error) {
 	m := runHeadRe.FindSubmatch(head)
 	switch {
 	case m == nil && bytes.Contains(head, []byte("TinyNAS")):
-		return "", "", errors.New("รุ่นก่อน 0.11.0 อัปเดตจากหน้าเว็บไม่ได้ ถ้าต้องการรุ่นนี้ให้รันไฟล์ในเครื่องนั้นเอง")
+		return "", "", "", errors.New("รุ่นก่อน 0.11.0 อัปเดตจากหน้าเว็บไม่ได้ ถ้าต้องการรุ่นนี้ให้รันไฟล์ในเครื่องนั้นเอง")
 	case m == nil:
-		return "", "", notRun
+		return "", "", "", notRun
 	case !versionRe.Match(m[1]):
-		return "", "", errRun
+		return "", "", "", errRun
 	}
-	return string(m[1]), string(m[2]), nil
+	if s := runSigRe.FindSubmatch(head); s != nil {
+		sig = string(s[1])
+	}
+	return string(m[1]), string(m[2]), sig, nil
 }
 
 // unpackRun แตกโปรแกรมลง dir ไม่รันสคริปต์ในไฟล์ และรับเฉพาะไฟล์กับลิงก์ที่อยู่ในโฟลเดอร์เดียวกัน
 func unpackRun(r io.Reader, dir string) (SlotInfo, error) {
 	br := bufio.NewReaderSize(r, 64<<10)
-	version, want, err := readRunHeader(br)
+	version, want, sig, err := readRunHeader(br)
+	if err != nil {
+		return SlotInfo{}, err
+	}
+	signed, err := checkSig(runSignedText(version, want), sig)
 	if err != nil {
 		return SlotInfo{}, err
 	}
@@ -203,6 +212,10 @@ func unpackRun(r io.Reader, dir string) (SlotInfo, error) {
 	if err == nil && s.Version != version {
 		err = errRun
 	}
+	os.Remove(filepath.Join(dir, signedMark))
+	if err == nil && signed {
+		err = writeSync(filepath.Join(dir, signedMark), []byte(sig))
+	}
 	return s, err
 }
 
@@ -242,6 +255,9 @@ func (a *App) receiveRun(r io.Reader) (string, error) {
 		return "", friendly(err)
 	}
 	s, err := unpackRun(r, tmp)
+	if err == nil {
+		err = verifyBody(r)
+	}
 	if err != nil {
 		return "", err
 	}

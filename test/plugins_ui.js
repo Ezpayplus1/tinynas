@@ -10,7 +10,7 @@ const tnp = id => path.join(dir, fs.readdirSync(dir).find(f => f.startsWith(id +
   const step = m => console.log('  ' + m), shot = async (pg, n, o = {}) => pg.screenshot({path: path.join(shots, n + '.png'), ...o});
   const box = p.locator('section', {has: p.getByRole('heading', {name: 'ปลั๊กอิน', exact: true})}), dlg = p.locator('dialog');
   const row = n => box.locator('.row', {hasText: n});
-  const add = async id => { await box.getByRole('button', {name: 'ติดตั้งปลั๊กอิน'}).click(); await dlg.locator('input[type=file]').setInputFiles(tnp(id)); await dlg.getByRole('button', {name: 'ส่งไฟล์'}).click(); await dlg.getByText('ปลั๊กอินนี้จะทำได้เพียง').waitFor(); };
+  const add = async id => { await box.getByRole('button', {name: 'ติดตั้งปลั๊กอิน'}).click(); await dlg.getByRole('button', {name: 'ติดตั้งจากไฟล์ .tnp แทน'}).click(); await dlg.locator('input[type=file]').setInputFiles(tnp(id)); await dlg.getByRole('button', {name: 'ส่งไฟล์'}).click(); await dlg.getByText('ปลั๊กอินนี้จะทำได้เพียง').waitFor(); };
 
   try {
   await p.goto(url + '/admin'); await p.getByLabel('รหัสผ่านผู้ดูแล').fill(pw); await p.getByRole('button', {name: 'เข้าสู่ระบบ'}).click(); await box.waitFor();

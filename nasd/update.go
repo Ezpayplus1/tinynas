@@ -40,6 +40,7 @@ type SlotInfo struct {
 	Arch    string            `json:"arch"`
 	Version string            `json:"version"`
 	Files   map[string]string `json:"files"` // ชื่อ → SHA-256
+	Sig     string            `json:"sig,omitempty"`
 }
 
 // pendingUpdate จดสิ่งที่ทำงานอยู่ก่อนเปลี่ยนรุ่น เพื่อให้รุ่นใหม่พิสูจน์ว่ายังทำได้ครบ
@@ -206,6 +207,9 @@ func spool(r io.Reader, dir string) (SlotInfo, error) {
 	if err != nil {
 		return s, err
 	}
+	if _, err := checkSig(s.signedText(), s.Sig); err != nil {
+		return s, err
+	}
 	for _, n := range slotFiles {
 		h, err := t.Next()
 		if err != nil || h.Name != n || h.Typeflag != tar.TypeReg {
@@ -228,6 +232,20 @@ func spool(r io.Reader, dir string) (SlotInfo, error) {
 		}
 	}
 	return s, writeSync(filepath.Join(dir, "info.json"), b)
+}
+
+// slotSigned: รุ่นในช่องนี้มาจากผู้ออกรุ่นจริงไหม บน Linux ลายเซ็นคลุมทั้งไฟล์ติดตั้ง จึงจดผลไว้ตอนแตกไฟล์
+func slotSigned(dir string) bool {
+	if hosted != nil {
+		b, err := os.ReadFile(filepath.Join(dir, signedMark))
+		return err == nil && len(b) > 0
+	}
+	s, err := readSlot(dir)
+	if err != nil {
+		return false
+	}
+	ok, _ := checkSig(s.signedText(), s.Sig)
+	return ok
 }
 
 // installSlot ลบ info.json ก่อนและเขียนกลับเป็นไฟล์สุดท้าย ช่องที่เขียนไม่จบจึงไม่มีวันถูกบูต
@@ -337,6 +355,9 @@ func (a *App) receiveUpdate(r io.Reader, size int64) (string, error) {
 	}
 	defer os.RemoveAll(tmp)
 	s, err := spool(r, tmp)
+	if err == nil {
+		err = verifyBody(r)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -520,7 +541,7 @@ func (u *Updater) status() map[string]any {
 	defer u.mu.Unlock()
 	m := map[string]any{"trial": u.trial > 0, "busy": u.busy, "notice": u.notice, "ok": hosted == nil || hostUpdatable()}
 	if s, err := readSlot(filepath.Join(slotRoot(), u.other())); err == nil && !u.busy {
-		m["other"] = s.Version
+		m["other"], m["signed"] = s.Version, slotSigned(filepath.Join(slotRoot(), u.other()))
 	}
 	return m
 }
@@ -545,7 +566,8 @@ func (a *App) updateRoutes(m *http.ServeMux, post func(string, bool, func(http.R
 	})
 	post("update/switch", false, locked(func(q req) error {
 		// บน Linux ที่มีอยู่แล้ว โปรแกรมนี้เป็น root ของทั้งเครื่อง คนที่แค่เจอหน้าที่เปิดค้างไว้ต้องเปลี่ยนมันไม่ได้
-		if hosted != nil && !a.checkAdmin(q.Password) {
+		// รุ่นที่ไม่มีลายเซ็นก็เช่นกัน เพราะไม่รู้ว่าใครทำ
+		if (hosted != nil || !slotSigned(filepath.Join(slotRoot(), a.updater.other()))) && !a.checkAdmin(q.Password) {
 			return errors.New("รหัสผ่านไม่ถูกต้อง")
 		}
 		if err := a.switchSlot(); err != nil {

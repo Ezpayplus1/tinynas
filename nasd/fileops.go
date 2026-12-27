@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,7 +23,7 @@ type movedFile struct {
 }
 
 // moveInto ย้ายหนึ่งรายการเข้าโฟลเดอร์ที่เปิดไว้ เคอร์เนลปฏิเสธเองเมื่อมีชื่อนั้นอยู่ จึงไม่มีทางเขียนทับ แม้มีคนสร้างชื่อเดียวกันพร้อมกัน
-func moveInto(src *os.Root, rel string, dst *os.File) (string, error) {
+func moveInto(src *os.Root, rel string, dst *os.File, across func() (string, error)) (string, error) {
 	fi, err := src.Lstat(rel)
 	if err != nil {
 		return "", err
@@ -31,7 +32,7 @@ func moveInto(src *os.Root, rel string, dst *os.File) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer from.Close()
+	defer func() { from.Close() }()
 	a, err := from.Stat()
 	if err != nil {
 		return "", err
@@ -40,7 +41,7 @@ func moveInto(src *os.Root, rel string, dst *os.File) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	base := path.Base(rel)
+	base, name := path.Base(rel), path.Base(rel)
 	if os.SameFile(a, b) { // ถ้าปล่อยผ่านจะเจอชื่อตัวเองซ้ำแล้วถูกเติมเลข
 		return "", fmt.Errorf("“%s” อยู่ในโฟลเดอร์นี้อยู่แล้ว", base)
 	}
@@ -49,10 +50,19 @@ func moveInto(src *os.Root, rel string, dst *os.File) (string, error) {
 		if fi.IsDir() && n > 1 { // จุดในชื่อโฟลเดอร์ไม่ใช่นามสกุล
 			try = base + " (" + strconv.Itoa(n) + ")"
 		}
-		switch err := unix.Renameat2(int(from.Fd()), base, int(dst.Fd()), try, unix.RENAME_NOREPLACE); err {
+		switch err := unix.Renameat2(int(from.Fd()), name, int(dst.Fd()), try, unix.RENAME_NOREPLACE); err {
 		case nil:
 			return try, nil
 		case unix.EEXIST:
+		case unix.EXDEV: // แชร์ที่จำกัดพื้นที่เป็นคนละ subvolume คัดลอกแบบใช้บล็อกร่วมกันแล้วลบต้นทาง
+			if name, err = across(); err != nil {
+				return "", err
+			}
+			from.Close()
+			if from, err = os.Open(fmt.Sprintf("/proc/self/fd/%d", dst.Fd())); err != nil {
+				return "", err
+			}
+			n--
 		case unix.EINVAL:
 			return "", fmt.Errorf("ย้าย “%s” เข้าไปในตัวเองไม่ได้", base)
 		case unix.ENAMETOOLONG:
@@ -64,7 +74,7 @@ func moveInto(src *os.Root, rel string, dst *os.File) (string, error) {
 	return "", errors.New("มีชื่อนี้มากเกินไป")
 }
 
-func moveAll(src *os.Root, paths []string, dst *os.Root, dir string) ([]movedFile, error) {
+func moveAll(src *os.Root, paths []string, dst *os.Root, dir string, room uint64) ([]movedFile, error) {
 	if len(paths) == 0 {
 		return nil, errors.New("ไม่ได้เลือกไฟล์")
 	}
@@ -83,7 +93,18 @@ func moveAll(src *os.Root, paths []string, dst *os.Root, dir string) ([]movedFil
 	}
 	out := []movedFile{}
 	for _, p := range paths {
-		name, err := moveInto(src, p, to)
+		tmp := ""
+		name, err := moveInto(src, p, to, func() (string, error) {
+			tmp = uploadPrefix + rand.Text()
+			return tmp, copyAcross(src, p, dst, path.Join(dir, tmp), room)
+		})
+		if tmp != "" {
+			if err == nil {
+				err = src.RemoveAll(p)
+			} else {
+				dst.RemoveAll(path.Join(dir, tmp))
+			}
+		}
 		if err != nil && len(paths) > 1 {
 			return nil, fmt.Errorf("ย้ายได้ %d จาก %d รายการ: %w", len(out), len(paths), friendly(err))
 		}
@@ -93,6 +114,34 @@ func moveAll(src *os.Root, paths []string, dst *os.Root, dir string) ([]movedFil
 		out = append(out, movedFile{p, name})
 	}
 	return out, nil
+}
+
+// copyAcross คัดลอกทั้งรายการไปอีกแชร์ ตรวจก่อนว่าคัดลอกได้ครบ เพราะต้นทางจะถูกลบ
+func copyAcross(src *os.Root, rel string, dst *os.Root, to string, room uint64) error {
+	var size uint64
+	err := fs.WalkDir(src.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() && !fi.Mode().IsRegular() {
+			return fmt.Errorf("“%s” เป็นลิงก์หรือไฟล์พิเศษ ย้ายข้ามแชร์นี้ไม่ได้", p)
+		}
+		if fi.Mode().IsRegular() {
+			size += uint64(fi.Size())
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if size > room {
+		return errors.New("แชร์ปลายทางมีที่ว่างไม่พอ")
+	}
+	return new(Snapshots).copyTree(src, dst, rel, to, nil)
 }
 
 // ---- รายละเอียด ----

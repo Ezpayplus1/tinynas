@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -50,6 +49,14 @@ type App struct {
 	https     HTTPS
 	funnel    Funnel
 	transfers transfers
+	files     sync.RWMutex // ถือแบบเขียน = ห้ามใครแตะไฟล์ผ่านหน้าเว็บ
+	quota     Quota
+	links     Links
+	release   Release
+	ups       UPS
+	thumbs    Thumbs
+	heartbeat Heartbeat
+	totp      totpState
 	plugins   Plugins
 	logins    goodLogins
 	terminal  Terminal
@@ -64,6 +71,7 @@ func newApp() *App {
 	a.app.save = func(b []byte) error { return saveBootFile(webAppSaved, b) }
 	a.pool.event = a.notifier.event
 	a.wifi.extras = &a.extras
+	a.heartbeat.wake = make(chan struct{}, 1)
 	return a
 }
 
@@ -87,10 +95,16 @@ const bootFlags = syscall.MS_NOATIME | syscall.MS_NOSUID | syscall.MS_NODEV | sy
 var bootMu sync.Mutex
 
 func saveToBoot(c Config) error {
+	if sealed.Load() {
+		return errors.New("กำลังเริ่มใหม่")
+	}
 	return withBootWritable(func() error { return saveConfig(bootDir, c) })
 }
 
 func saveBootFile(name string, b []byte) error {
+	if sealed.Load() {
+		return nil
+	}
 	return withBootWritable(func() error {
 		p := filepath.Join(bootDir, name)
 		if err := writeSync(p+".new", b); err != nil {
@@ -168,6 +182,7 @@ func (a *App) boot() {
 		a.setFatal("ไฟล์ตั้งค่าใน " + where + " เสีย ลบ config.json* ออกจาก " + where + " แล้วเริ่มตั้งค่าใหม่ ข้อมูลในดิสก์ยังอยู่ (" + err.Error() + ")")
 		return
 	}
+	a.resetTOTP(&c)
 	if hosted == nil {
 		resetNet(&c)
 		wifiFromUSB(&c)
@@ -221,23 +236,15 @@ func (a *App) applyShares(c Config, drop bool) error {
 	if _, _, mounted := a.pool.get(); !mounted {
 		return nil
 	}
-	for _, s := range c.Shares {
-		p := filepath.Join(dataDir, s.Name)
-		if err := os.Mkdir(p, 0770); err != nil {
-			if !errors.Is(err, fs.ErrExist) && !errors.Is(err, syscall.EROFS) {
-				return err
-			}
-			if fi, err := os.Lstat(p); err != nil || !fi.IsDir() {
-				logf("share %s is not a directory", s.Name)
-			}
-			continue
-		}
-		if err := os.Chown(p, nasID, nasID); err != nil {
-			return err
-		}
+	err := a.makeShares(c) // พลาดก็ยังต้องเปิด SMB กับปลั๊กอินที่หยุดไปกลับมา
+	if e := a.smb.apply(c, drop); err == nil {
+		err = e
 	}
-	err := a.smb.apply(c, drop)
+	if e := a.applyLimits(c); err == nil {
+		err = e
+	}
 	a.syncPlugins()
+	a.tidyShares()
 	return err
 }
 
@@ -260,6 +267,8 @@ func (a *App) update(drop bool, edit func(*Config) error) error {
 // ไม่เช่นนั้นจะเขียนลงโฟลเดอร์เปล่าที่พูลเคยเปิดทับ ซึ่งในโหมด Linux คือดิสก์ของเครื่อง
 func (a *App) closePool() {
 	a.snaps.stop()
+	a.quota.stop()
+	a.release.stop()
 	a.scrub.stop()
 	a.snaps.mu.Lock()
 	a.scrub.mu.Lock()
@@ -312,7 +321,11 @@ type req struct {
 	Share    string    `json:"share"`
 	Path     string    `json:"path"`
 	Label    string    `json:"label"`
-	Size     uint64    `json:"size"` // GB
+	Code     string    `json:"code"`  // รหัสชั้นที่สอง
+	Limit    uint64    `json:"limit"` // ไบต์
+	Size     uint64    `json:"size"`  // GB
+	Percent  int       `json:"percent"`
+	Minutes  int       `json:"minutes"`
 	Net      NetConfig `json:"net"`
 
 	VPN      bool              `json:"vpn"`
@@ -348,9 +361,9 @@ func (a *App) handler() http.Handler {
 	a.webAppRoutes(m)
 	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.RLock()
-		fatal, setup := a.fatal, a.cfg.AdminHash == nil
+		fatal, setup, totp := a.fatal, a.cfg.AdminHash == nil, a.cfg.TOTP.on()
 		a.mu.RUnlock()
-		reply(w, map[string]any{"fatal": fatal, "setup": setup && fatal == "", "auth": a.authed(r)}, nil)
+		reply(w, map[string]any{"fatal": fatal, "setup": setup && fatal == "", "auth": a.authed(r), "totp": totp}, nil)
 	})
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authed(r) {
@@ -382,8 +395,14 @@ func (a *App) handler() http.Handler {
 	a.updateRoutes(m, post, locked)
 	a.pluginRoutes(m, post, locked)
 	a.terminalRoutes(m)
+	a.backupRoutes(m)
+	a.linkRoutes(m, post, locked)
+	a.releaseRoutes(post, locked)
+	a.upsRoutes(post, locked)
+	a.heartbeatRoutes(post, locked)
 	signedIn := func(w http.ResponseWriter, r *http.Request) (req, bool) { return a.readBody(w, r, false) }
 	a.netRoutes(m, locked, signedIn)
+	a.totpRoutes(m, signedIn, post)
 	if hosted == nil {
 		a.wifiRoutes(m, signedIn)
 	}
@@ -403,9 +422,10 @@ func (a *App) handler() http.Handler {
 		return nil
 	})
 	post("login", true, func(w http.ResponseWriter, q req) error {
-		if !a.checkAdmin(q.Password) {
-			return errors.New("รหัสผ่านไม่ถูกต้อง")
+		if err := a.signIn(q.Password, q.Code); err != nil {
+			return err
 		}
+		go a.learnKey(q.Password)
 		a.newSession(w, q.r)
 		return nil
 	})
@@ -492,9 +512,12 @@ func (a *App) handler() http.Handler {
 		if _, state, mounted := a.pool.get(); !mounted || state == "degraded" {
 			return errors.New("พูลยังไม่พร้อมให้เพิ่มหรือแก้แชร์")
 		}
+		if s, ok := a.pool.space(q.Name); ok && q.Limit > 0 && q.Limit < s.Used {
+			return fmt.Errorf("แชร์นี้ใช้ไปแล้ว %.1f GB ตั้งน้อยกว่านี้ไม่ได้", float64(s.Used)/1e9)
+		}
 		narrower := false
 		return a.update2(&narrower, func(c *Config) (err error) {
-			narrower, err = c.putShare(Share{Name: q.Name, Users: q.Users, Readers: q.Readers})
+			narrower, err = c.putShare(Share{Name: q.Name, Users: q.Users, Readers: q.Readers, Limit: q.Limit})
 			return err
 		})
 	}))
@@ -588,11 +611,15 @@ func (a *App) readBody(w http.ResponseWriter, r *http.Request, public bool) (q r
 }
 
 func decodeJSON[T any](w http.ResponseWriter, r *http.Request) (q T, ok bool) {
+	return decodeLimit[T](w, r, 64<<10)
+}
+
+func decodeLimit[T any](w http.ResponseWriter, r *http.Request, limit int64) (q T, ok bool) {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") { // กันเว็บอื่นส่งฟอร์มข้ามมา
 		http.Error(w, "ต้องเป็น JSON", http.StatusUnsupportedMediaType)
 		return q, false
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&q); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(&q); err != nil {
 		reply(w, nil, errors.New("ข้อมูลไม่ถูกต้อง"))
 		return q, false
 	}
@@ -697,6 +724,9 @@ func (c *Config) putShare(s Share) (bool, error) {
 	if err := checkShareName(s.Name); err != nil {
 		return false, err
 	}
+	if s.Limit > 0 && s.Limit < minLimit {
+		return false, errors.New("ขีดจำกัดน้อยเกินไป")
+	}
 	for _, u := range slices.Concat(s.Users, s.Readers) {
 		if _, ok := c.user(u); !ok {
 			return false, fmt.Errorf("ไม่พบผู้ใช้ %q", u)
@@ -788,6 +818,9 @@ type shareView struct {
 	Name    string   `json:"name"`
 	Users   []string `json:"users"`
 	Readers []string `json:"readers"`
+	Limit   uint64   `json:"limit"`
+	Used    uint64   `json:"used"`
+	Busy    bool     `json:"busy"` // กำลังเตรียม ยังไม่บังคับขีดจำกัด
 }
 
 func (a *App) status() map[string]any {
@@ -799,7 +832,8 @@ func (a *App) status() map[string]any {
 	}
 	shares := []shareView{}
 	for _, s := range c.Shares {
-		shares = append(shares, shareView{s.Name, append([]string{}, s.Users...), append([]string{}, s.Readers...)})
+		sp, ok := a.pool.space(s.Name)
+		shares = append(shares, shareView{s.Name, append([]string{}, s.Users...), append([]string{}, s.Readers...), s.Limit, sp.Used, s.Limit > 0 && !ok})
 	}
 	found := map[string]string{} // พูล Btrfs อื่นที่นำมาใช้ต่อได้
 	for _, d := range disks {
@@ -830,7 +864,7 @@ func (a *App) status() map[string]any {
 	return map[string]any{"host": a.hostStatus(c), "version": version, "ips": append([]string{}, myIPs()...), "ips6": append([]string{}, myIP6s()...), "uptime": upSec, "mem_used": used, "mem_total": total,
 		"pool": a.pool.status(), "disks": disks, "found": found, "users": users, "vpn": a.vpn.status(),
 		"health": health, "scrub": a.scrub.status(), "snaps": snaps, "notify": notify, "shares": shares,
-		"app": map[string]any{"https": a.httpsStatus(), "devices": a.app.view()}, "net": a.netStatus(), "update": a.updater.status(), "plugins": a.pluginViews()}
+		"app": map[string]any{"https": a.httpsStatus(), "devices": a.app.view()}, "net": a.netStatus(), "links": a.linkStatus(c), "release": a.release.status(c), "ups": a.ups.status(c.UPS), "watch": a.heartbeat.view(c.Watch), "totp": map[string]any{"on": c.TOTP.on(), "codes": len(c.TOTP.Codes)}, "backup": len(c.Backup.Key) == 32, "update": a.updater.status(), "plugins": a.pluginViews()}
 }
 
 // memory นับแรมจริงทั้งหมดที่ระบบกิน รวมตัวเคอร์เนลเอง ซึ่ง MemTotal ไม่ได้รวมไว้

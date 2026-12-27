@@ -176,7 +176,7 @@ func TestMoveFiles(t *testing.T) {
 	os.Symlink("..", d+"/a/up")
 	a, _ := os.OpenRoot(d + "/a")
 	b, _ := os.OpenRoot(d + "/b")
-	got, err := moveAll(a, []string{"1.txt", "2.txt", "v1.2"}, b, ".")
+	got, err := moveAll(a, []string{"1.txt", "2.txt", "v1.2"}, b, ".", 1<<40)
 	if err != nil || len(got) != 3 || got[0].Name != "1.txt" || got[1].Name != "2 (2).txt" || got[2].Name != "v1.2 (2)" {
 		t.Fatal(got, err)
 	}
@@ -191,20 +191,20 @@ func TestMoveFiles(t *testing.T) {
 		{"ปลายทางไม่มี", "none", []string{"1.txt"}}, {"ปลายทางเป็นไฟล์", "2.txt", []string{"1.txt"}}, {"ตัวแชร์", "x", []string{"."}}, {"ตัวแชร์", "x", []string{""}},
 		{"ออกนอกแชร์", "x", []string{"../secret"}}, {"ไม่มีไฟล์", "x", []string{"none"}}, {"ไม่ได้เลือก", "x", nil}, {"เส้นทางเสียหนึ่งตัว", "x", []string{"1.txt", "../secret"}},
 	} {
-		if got, err := moveAll(b, c.paths, b, c.dir); err == nil {
+		if got, err := moveAll(b, c.paths, b, c.dir, 1<<40); err == nil {
 			t.Error(c.why, got)
 		}
 	}
 	if r("b/1.txt") != "one" || r("secret") != "top" {
 		t.Fatal("คำสั่งที่ถูกปฏิเสธต้องไม่แตะไฟล์")
 	}
-	if _, err := moveAll(b, []string{"1.txt"}, a, "up"); err == nil {
+	if _, err := moveAll(b, []string{"1.txt"}, a, "up", 1<<40); err == nil {
 		t.Fatal("ปลายทางเป็นลิงก์ออกนอกแชร์")
 	}
-	if _, err := moveAll(a, []string{"up/secret"}, b, "."); err == nil {
+	if _, err := moveAll(a, []string{"up/secret"}, b, ".", 1<<40); err == nil {
 		t.Fatal("ต้นทางผ่านลิงก์ออกนอกแชร์")
 	}
-	if _, err := moveAll(b, []string{"1.txt", "none"}, a, "."); err == nil || !strings.Contains(err.Error(), "1 จาก 2") || r("a/1.txt") != "one" {
+	if _, err := moveAll(b, []string{"1.txt", "none"}, a, ".", 1<<40); err == nil || !strings.Contains(err.Error(), "1 จาก 2") || r("a/1.txt") != "one" {
 		t.Fatal(err)
 	}
 }
