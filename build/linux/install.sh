@@ -9,6 +9,7 @@
 # สิ่งที่เพิ่มในเครื่อง: /opt/tinynas (โปรแกรม), /var/lib/tinynas (การตั้งค่า), /srv/tinynas (จุดเปิดที่เก็บข้อมูล),
 # บริการ tinynas.service, ผู้ใช้ระบบ tinynas และ /etc/udev/rules.d/61-tinynas.rules
 # tinynas-linux amd64 @VERSION@ @SHA@
+# tinynas-sig @SIG@
 set -eu
 umask 022
 

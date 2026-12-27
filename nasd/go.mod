@@ -6,6 +6,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/google/nftables v0.3.0
 	github.com/mdlayher/netlink v1.7.3-0.20250113171957-fbb4dce95f42
+	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	rsc.io/qr v0.2.0
 )

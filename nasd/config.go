@@ -32,6 +32,7 @@ type Share struct {
 	Name    string   `json:"name"`
 	Users   []string `json:"users"`             // แก้ไขได้
 	Readers []string `json:"readers,omitempty"` // ดูได้อย่างเดียว
+	Limit   uint64   `json:"limit,omitempty"`   // ไบต์ 0 = ไม่จำกัด ดู quota.go
 }
 
 func (s Share) open() bool { return len(s.Users)+len(s.Readers) == 0 }
@@ -80,6 +81,12 @@ type Config struct {
 	Notify    NotifyConfig `json:"notify"`
 	Net       NetConfig    `json:"net"`
 	Wifi      WifiConfig   `json:"wifi,omitzero"`
+	Backup    BackupKey    `json:"backup,omitzero"`
+	TOTP      TOTPConfig   `json:"totp,omitzero"`
+	Watch     string       `json:"watch,omitempty"` // URL ของบริการที่เฝ้าดูว่า NAS ยังอยู่ ดู heartbeat.go
+	UPS       UPSConfig    `json:"ups,omitzero"`
+	Links     LinkConfig   `json:"links,omitzero"`
+	NoCheck   bool         `json:"no_check,omitempty"` // ไม่ต้องดูว่ามีรุ่นใหม่
 }
 
 // clone คืนสำเนาที่แก้ได้โดยไม่กระทบของเดิม
@@ -176,6 +183,7 @@ func (c *Config) setAdmin(pw string) error {
 	c.AdminSalt = make([]byte, 16)
 	rand.Read(c.AdminSalt)
 	c.AdminHash = hashAdmin(pw, c.AdminSalt)
+	c.Backup = newBackupKey(pw)
 	return nil
 }
 

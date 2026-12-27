@@ -25,7 +25,13 @@ jobs:
           cache: false
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y $(cat build/packages.txt)
+      # ไม่บังคับ: ใส่เนื้อไฟล์กุญแจไว้ใน secret ชื่อ SIGN_KEY ถ้าอยากให้ GitHub เซ็นให้ ไม่ใส่ก็เซ็นเองที่เครื่อง (docs/BUILD.md)
       - name: Build
-        run: bash build/build.sh all
+        env:
+          SIGN_KEY_TEXT: ${{ secrets.SIGN_KEY }}
+        run: |
+          if [ -n "$SIGN_KEY_TEXT" ]; then (umask 077; printf '%s\n' "$SIGN_KEY_TEXT" > "$RUNNER_TEMP/sign.key"); export SIGN_KEY="$RUNNER_TEMP/sign.key"; fi
+          unset SIGN_KEY_TEXT
+          bash build/build.sh all
       - name: Draft release
         run: gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "TinyNAS $VERSION" --generate-notes "dist/v$VERSION"/*

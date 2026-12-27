@@ -11,7 +11,10 @@ KERNEL_VER=v6.18.71 KSMBD_VER=3.5.7 BTRFS_VER=v7.3 TS_VER=1.106.8 SMART_VER=RELE
 WPA_VER=2.11 WPA_SHA=9f1109e2aef8e591004bec8e9d8dd363be61c2edaf99f4cc14e35b74316d5a45
 RESTIC_VER=0.20.0 SYNCTHING_VER=2.2.0 DMS_VER=1.9.1
 MOBY_VER=29.10.2 CONTAINERD_VER=2.4.4 RUNC_VER=1.6.1 COMPOSE_VER=5.8.1 TINI_VER=0.19.0
-VERSION=${VERSION:-0.12.0}
+SAMBA_VER=4.25.4
+VERSION=${VERSION:-0.13.0}
+SIGN_KEY=${SIGN_KEY:-} # ไฟล์กุญแจลับของคนออกรุ่น (build/sign.go) ไม่มีก็บิลด์ได้ แต่ไฟล์ที่ได้จะไม่มีลายเซ็น
+RELEASE_PUB=${RELEASE_PUB:-$ROOT/build/release.pub}
 TS_FEATURES=osrouter,nattraversal,udptransport,portmapper,gro,bakedroots,health,dnsresolvecache,unixsocketidentity,acme,serve,peerapiserver
 TSD=$OUT/tailscaled # tailscaled ที่จะใส่ในช่อง
 export KBUILD_BUILD_USER=tinynas KBUILD_BUILD_HOST=tinynas # ไม่ใส่ชื่อเครื่องที่บิลด์ลงในเคอร์เนล
@@ -42,8 +45,10 @@ check_config() { # ค่าที่ขอ .config : ทุกค่าที�
   return $bad
 }
 
+signer() { ( cd "$ROOT"; go run build/sign.go "$@" ); }
+
 kconfig() {
-  fetch gregkh/linux $KERNEL_VER kernel; patch_once kernel linux-ksmbd-peer-addr.patch
+  fetch gregkh/linux $KERNEL_VER kernel; patch_once kernel linux-ksmbd-peer-addr.patch; patch_once kernel linux-ksmbd-quota.patch
   mkdir -p "$OUT/kbuild"
   { cat "$ROOT/build/kernel.fragment"; [ -z "${1:-}" ] || echo "CONFIG_INITRAMFS_SOURCE=\"$1\""; } > "$OUT/kfrag"
   make -s -C "$SRC/kernel" O="$OUT/kbuild" KCONFIG_ALLCONFIG="$OUT/kfrag" allnoconfig
@@ -152,7 +157,7 @@ tailscale() { # [ไฟล์ overlay ผลลัพธ์] ตัดฟีเ�
 
 nasd() { # [ldflags] ฝังแฮชของ tailscaled ไว้ เพื่อไม่รันไฟล์บน USB ที่เสียหรือถูกสลับ
   local sha x; sha=$(sha256sum "$TSD" | cut -c1-64) x=$(sha256sum "$OUT/extras.tar.xz" | cut -c1-64)
-  ( cd "$ROOT/nasd"; go vet ./...; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.tailscaledSHA=$sha -X main.extrasSHA=$x -X main.version=$VERSION ${1:-}" -o "$OUT/nasd" . )
+  ( cd "$ROOT/nasd"; go vet ./...; CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.tailscaledSHA=$sha -X main.extrasSHA=$x -X main.version=$VERSION -X main.releaseKey=$(head -1 "$RELEASE_PUB") ${1:-}" -o "$OUT/nasd" . )
 }
 
 cacerts() { # เฉพาะชุดของ Mozilla ห้ามใช้ /etc/ssl/certs ของเครื่องที่บิลด์ เพราะอาจมี CA ภายในขององค์กรหรือพร็อกซีปนอยู่
@@ -219,6 +224,7 @@ sys.stdout.buffer.write(a + b + struct.pack("<Q", len(a)) + b"TNASXTR1")
 P
   local k t; k=$(sha256sum "$1/kernel" | cut -c1-64) t=$(sha256sum "$1/tailscaled.gz" | cut -c1-64)
   printf '{"name":"tinynas","arch":"amd64","version":"%s","files":{"kernel":"%s","tailscaled.gz":"%s"}}\n' "$VERSION" "$k" "$t" > "$1/info.json"
+  [ -z "$SIGN_KEY" ] || signer update "$SIGN_KEY" "$1/info.json"
 }
 
 iso() { # ตัวติดตั้ง: เคอร์เนลเดียวกับอิมเมจ + initrd ที่มีอิมเมจเต็ม ทุกอย่างอยู่ในแรมหลังบูต
@@ -243,13 +249,14 @@ linux() { # [ชื่อไฟล์]  ตัวติดตั้งไฟล�
   printf '{"name":"tinynas-linux","arch":"amd64","version":"%s"}\n' "$VERSION" > "$d/app/info.json"
   chmod 755 "$d"/app/bin/*
   tar cf - --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 -C "$d/app" . | gzip -9n > "$d/payload"
-  f="$OUT/${1:-tinynas-linux.run}"
-  sed "s/@VERSION@/$VERSION/g; s/@SHA@/$(sha256sum "$d/payload" | cut -c1-64)/" "$ROOT/build/linux/install.sh" > "$f.tmp"
+  f="$OUT/${1:-tinynas-linux.run}"; local sha sig='/@SIG@/d'; sha=$(sha256sum "$d/payload" | cut -c1-64)
+  [ -z "$SIGN_KEY" ] || sig="s#@SIG@#$(signer run "$SIGN_KEY" "$VERSION" "$sha")#"
+  sed "s/@VERSION@/$VERSION/g; s/@SHA@/$sha/; $sig" "$ROOT/build/linux/install.sh" > "$f.tmp"
   cat "$d/payload" >> "$f.tmp"; mv "$f.tmp" "$f"; ls -l "$f"
 }
 
 testupdates() { # ไฟล์อัปเดตสำหรับทดสอบ: ปกติ, SMB หาย, init ล้มทันที แล้วบิลด์ของจริงกลับคืน
-  local kind real=$VERSION
+  local kind real=$VERSION x="-X main.pushTest=http://10.0.2.2:14444/ -X main.funnelTest=10.0.2.2:14443 -X main.releaseBase=http://10.0.2.2:14480/"
   for kind in good nosmb panic; do
     VERSION=$real-$kind; nasd; initramfs
     case $kind in
@@ -262,9 +269,15 @@ testupdates() { # ไฟล์อัปเดตสำหรับทดสอ�
   done
   # app: tailscaled ที่ขอใบรับรองจาก Pebble และ nasd ที่ยอมส่งแจ้งเตือนไปเซิร์ฟเวอร์ทดสอบ โค้ดส่วนอื่นเหมือนของจริง
   tailscale "$(bash "$ROOT/test/testca.sh" "$SRC/tailscale" "$OUT/testca")" "$OUT/tailscaled-test"
-  VERSION=$real-app TSD=$OUT/tailscaled-test; nasd "-X main.pushTest=http://10.0.2.2:14444/ -X main.funnelTest=10.0.2.2:14443"; initramfs; kernel "$OUT/initramfs.list"; slot "$OUT/slot"
-  tar cf "$OUT/test-app.update" -C "$OUT/slot" info.json kernel tailscaled.gz; linux test-app.run
-  VERSION=$real TSD=$OUT/tailscaled; nasd; image
+  # app รับรุ่นใหม่จากเซิร์ฟเวอร์ทดสอบที่เซ็นด้วยกุญแจทดสอบ ตัวมันเองไม่มีลายเซ็น  next คือรุ่นใหม่ที่เซิร์ฟเวอร์นั้นแจก
+  rm -f "$OUT/testsign.key"; signer key "$OUT/testsign.key" > "$OUT/testsign.pub"
+  for kind in app next; do
+    ( TSD=$OUT/tailscaled-test RELEASE_PUB=$OUT/testsign.pub VERSION=$real-app SIGN_KEY=
+      [ $kind = app ] || VERSION=99.0.0 SIGN_KEY=$OUT/testsign.key
+      nasd "$x"; initramfs; kernel "$OUT/initramfs.list"; slot "$OUT/slot"
+      tar cf "$OUT/test-$kind.update" -C "$OUT/slot" info.json kernel tailscaled.gz; linux test-$kind.run )
+  done
+  VERSION=$real; nasd; image; linux
 }
 
 testwifi() { # อิมเมจที่มีวง Wi-Fi จำลองในตัว ใช้กับชุด wifi แล้วคืนของจริงกลับที่เดิม
@@ -311,8 +324,35 @@ docker() { # โปรแกรมของปลั๊กอิน Docker บ�
   echo "$stamp" > "$d/.ok"
 }
 
+samba() { # smbd ของปลั๊กอิน Time Machine กับไลบรารีที่ใช้จริง รวมไว้ใน /app เพราะแซนด์บ็อกซ์ไม่มีไลบรารีของระบบ
+  local d="$OUT/samba" b="$SRC/samba/bin/default" l f n p stamp; stamp="$SAMBA_VER $(sha256sum < "$ROOT/build/patches/samba-rpcd.patch") $(dpkg-query -W -f '${Version} ' libc6-dev libgnutls28-dev)"
+  if [ "$(cat "$d/.ok" 2>/dev/null)" = "$stamp" ]; then return; fi
+  fetch samba-team/samba samba-$SAMBA_VER samba; patch_once samba samba-rpcd.patch
+  rm -rf "$d"; mkdir -p "$d/bin" "$d/lib" "$d/libexec/samba"
+  ( cd "$SRC/samba"; export PYTHONHASHSEED=1 WAF_MAKE=1
+    ./configure --prefix=/app --without-ad-dc --without-ads --without-ldap --without-pam --without-libarchive --without-winbind \
+      --disable-cups --disable-iprint --disable-avahi --disable-spotlight --without-json --disable-python --without-utmp --without-quotas --without-systemd \
+      --without-gettext --without-ldb-lmdb --without-lttng --without-gpgme --without-acl-support --without-regedit --disable-fault-handling \
+      --bundled-libraries=ALL --with-static-modules=vfs_fruit,vfs_catia,vfs_streams_xattr '--with-shared-modules=!vfs_snapper'
+    n=smbd/smbd,samba-dcerpcd,rpcd_classic; ./buildtools/bin/waf build -j"$JOBS" --targets=$n # สั่ง install เลยไม่ได้ เครื่องมือที่ใช้ระหว่างบิลด์จะไม่อยู่ในที่ที่มันหา
+    ./buildtools/bin/waf install -j"$JOBS" --targets=$n --destdir="$OUT/samba-root" ) > "$OUT/samba.log" 2>&1 || { tail -30 "$OUT/samba.log"; return 1; }
+  cp "$b/source3/smbd/smbd.inst" "$d/bin/smbd"
+  for f in samba-dcerpcd rpcd_classic; do cp "$b/source3/rpc_server/$f.inst" "$d/libexec/samba/$f"; done
+  l=$(find "$OUT/samba-root" "$b" -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)
+  for f in "$d"/bin/* "$d"/libexec/samba/*; do LD_LIBRARY_PATH=$l ldd "$f"; done > "$OUT/samba.ldd"
+  ! grep "not found" "$OUT/samba.ldd"
+  awk '/=> \//{print $1, $3}' "$OUT/samba.ldd" | sort -u | while read -r n p; do cp -L "$p" "$d/lib/$n"; done
+  cp -L /lib64/ld-linux-x86-64.so.2 "$d/lib/"; chmod 755 "$d"/lib/*; strip "$d"/bin/* "$d"/libexec/samba/* "$d"/lib/*
+  for f in "$d"/bin/* "$d"/libexec/samba/*; do patchelf --set-interpreter /app/lib/ld-linux-x86-64.so.2 --set-rpath /app/lib "$f"; done
+  for f in "$d"/lib/*; do case $f in */ld-linux*|*/libc.so*) ;; *) patchelf --set-rpath /app/lib "$f" ;; esac; done
+  { for f in COPYING lib/talloc/LICENSE lib/tdb/LICENSE lib/tevent/LICENSE lib/ldb/LICENSE third_party/popt/COPYING third_party/heimdal/LICENSE; do printf '\n======== samba %s\n\n' "$f"; cat "$SRC/samba/$f"; done
+    for f in libc6 libcrypt1 libffi8 libgmp10 libgnutls30t64 libidn2-0 libnettle8t64 libp11-kit0 libtasn1-6 libunistring5 zlib1g; do printf '\n======== %s (Ubuntu)\n\n' "$f"; cat "/usr/share/doc/$f/copyright"; done
+    printf '\n======== LGPL-2.1\n\n'; cat /usr/share/common-licenses/LGPL-2.1; printf '\n======== LGPL-3\n\n'; cat /usr/share/common-licenses/LGPL-3; } > "$d/licenses.txt"
+  echo "$stamp" > "$d/.ok"
+}
+
 plugins() { # แพ็กเกจ .tnp ของทุกปลั๊กอิน
-  local p id v d="$OUT/plugins" go="env CGO_ENABLED=0 go build -trimpath"
+  local p id v n d="$OUT/plugins" go="env CGO_ENABLED=0 go build -trimpath"
   rm -rf "$d"; mkdir -p "$d"
   fetch restic/restic v$RESTIC_VER restic; fetch syncthing/syncthing v$SYNCTHING_VER syncthing; fetch anacrolix/dms v$DMS_VER dms
   ( cd "$ROOT/plugins"; go vet ./... )
@@ -327,8 +367,10 @@ plugins() { # แพ็กเกจ .tnp ของทุกปลั๊กอิ
       sync) ( cd "$SRC/syncthing"; [ -f lib/api/auto/gui.files.go ] || SOURCE_DATE_EPOCH=1798177908 go run build.go -version v$SYNCTHING_VER -no-upgrade assets # เวลาคงที่ บิลด์กี่ครั้งก็ได้ไฟล์เดิม
         $go -tags noupgrade -ldflags "-s -w -X github.com/syncthing/syncthing/lib/build.Version=v$SYNCTHING_VER" -o "$d/$id/bin/syncthing" ./cmd/syncthing
         licenses ./cmd/syncthing >> "$d/$id/licenses.txt" ) ;;
+      timemachine) samba; cp -r "$OUT/samba/bin" "$OUT/samba/lib" "$OUT/samba/libexec" "$d/$id/"; cat "$OUT/samba/licenses.txt" >> "$d/$id/licenses.txt" ;;
     esac
-    ( cd "$d/$id"; tar cf - --owner=0 --group=0 --numeric-owner --mtime=@0 plugin.json bin licenses.txt | gzip -9n > "$d/$id-$v.tnp" )
+    ( cd "$d/$id"; n="lib libexec"; [ -d lib ] || n=
+      tar cf - --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 plugin.json bin $n licenses.txt | gzip -9n > "$d/$id-$v.tnp" )
   done; ls -l "$d"/*.tnp
 }
 
@@ -350,7 +392,8 @@ notices() { # ใบอนุญาตของทุกโปรแกรมใ
 }
 
 ubuntu_sources() { # จดรุ่นของแพ็กเกจ Ubuntu ที่ถูกลิงก์เข้าไปตอนบิลด์ ซอร์สที่แนบจะได้ตรงรุ่น
-  dpkg-query -W -f '${source:Package} ${source:Version}\n' libc6-dev libseccomp-dev libssl-dev libglib2.0-dev libnl-3-dev libblkid-dev zlib1g-dev grub-pc-bin | sort -u > "$OUT/ubuntu-sources.txt"
+  dpkg-query -W -f '${source:Package} ${source:Version}\n' libc6-dev libseccomp-dev libssl-dev libglib2.0-dev libnl-3-dev libblkid-dev zlib1g-dev grub-pc-bin \
+    libcrypt1 libffi8 libgmp10 libgnutls30t64 libidn2-0 libnettle8t64 libp11-kit0 libtasn1-6 libunistring5 | sort -u > "$OUT/ubuntu-sources.txt"
 }
 from_archive() { # คลัง ชื่อ รุ่น : โหลดซอร์สลงโฟลเดอร์ปัจจุบัน apt ตรวจลายเซ็นให้ ใช้รายการแพ็กเกจแยก จึงไม่แตะการตั้งค่า apt ของเครื่อง
   local r l; l="$OUT/apt-src/$(basename "$1")"
@@ -373,9 +416,10 @@ ubuntu_source() { # ชื่อ รุ่น : คลังหลักเก�
 }
 sources() { # ซอร์สของโปรแกรมแบบ GPL/LGPL/MPL ที่อยู่ในไฟล์ที่แจก ต้องมีให้โหลดคู่กัน  FROM = โฟลเดอร์ซอร์สของรุ่นที่แจก ถ้าไม่ใช่ชุดนี้
   local r v from="${FROM:-$ROOT}" d="$OUT/sources"; rm -rf "$d" "$OUT/apt-src"; mkdir -p "$d/upstream" "$d/ubuntu"
-  v=$(grep -E '^(KERNEL|RESTIC)_VER=[A-Za-z0-9_.= -]+$' "$from/build/build.sh") && [ "$(wc -l <<< "$v")" = 2 ] || { echo "อ่านรุ่นของโปรแกรมจาก $from ไม่ได้" >&2; exit 1; }
+  v=$(grep -E '^(KERNEL|RESTIC|SAMBA)_VER=[A-Za-z0-9_.= -]+$' "$from/build/build.sh") && [ "$(wc -l <<< "$v")" -ge 2 ] || { echo "อ่านรุ่นของโปรแกรมจาก $from ไม่ได้" >&2; exit 1; }
+  SAMBA_VER= # รุ่นก่อน 0.13.0 ไม่มี
   eval "$v" # ใช้รุ่นตามที่รุ่นที่แจกใช้ ไม่ใช่ตามไฟล์นี้
-  for r in gregkh/linux@$KERNEL_VER cifsd-team/ksmbd-tools@$KSMBD_VER kdave/btrfs-progs@$BTRFS_VER smartmontools/smartmontools@$SMART_VER mirror/busybox@$BUSYBOX_VER syncthing/syncthing@v$SYNCTHING_VER; do
+  for r in gregkh/linux@$KERNEL_VER cifsd-team/ksmbd-tools@$KSMBD_VER kdave/btrfs-progs@$BTRFS_VER smartmontools/smartmontools@$SMART_VER mirror/busybox@$BUSYBOX_VER syncthing/syncthing@v$SYNCTHING_VER ${SAMBA_VER:+samba-team/samba@samba-$SAMBA_VER}; do
     curl -fsSL --retry 3 "https://codeload.github.com/${r%@*}/tar.gz/refs/tags/${r#*@}" -o "$d/upstream/$(basename "${r%@*}")-${r#*@}.tar.gz"
   done
   [ -f "$OUT/ubuntu-sources.txt" ] || ubuntu_sources
@@ -396,6 +440,7 @@ dist() { # รวมไฟล์ที่แจกไว้ใน dist/v<รุ�
   cp "$OUT/tinynas-linux.run" "$d/tinynas-$VERSION-linux.run"
   cp "$OUT"/plugins/*.tnp "$d/"; cp "$OUT/licenses.txt" "$d/licenses.txt"
   ubuntu_sources; cp "$OUT/ubuntu-sources.txt" "$d/"
+  [ -z "$SIGN_KEY" ] || signer catalog "$SIGN_KEY" "$d" "$VERSION"
   ( cd "$d"; sha256sum -- * > SHA256SUMS; ls -l )
 }
 

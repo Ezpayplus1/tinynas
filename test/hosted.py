@@ -121,6 +121,7 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U, admin_ui=None):
         open(d + "/p", "wb").write(b[i:]); subprocess.run("mkdir x && tar xzf p -C x && " + edit + " && tar czf q --owner=0 --group=0 -C x .", shell=True, check=True, cwd=d) if not version else \
             subprocess.run(f"mkdir x && tar xzf p -C x && {edit} && sed -i 's/\"version\":\"[^\"]*/\"version\":\"{version}/' x/info.json && tar czf q --owner=0 --group=0 -C x .", shell=True, check=True, cwd=d)
         q = open(d + "/q", "rb").read(); head = b[:i].replace(old[2], hashlib.sha256(q).hexdigest().encode())
+        head = re.sub(rb"^# tinynas-sig .*\n", b"", head, flags=re.M)  # คนที่บิลด์เองไม่มีกุญแจ ลายเซ็นเดิมใช้กับไฟล์ที่แก้แล้วไม่ได้
         if version: head = head.replace(old[0].split(old[2])[0], b"# tinynas-linux amd64 " + version.encode() + b" ")
         open(d + "/x.run", "wb").write(head + q); return d + "/x.run"
 

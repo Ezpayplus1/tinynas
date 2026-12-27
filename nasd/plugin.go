@@ -603,6 +603,19 @@ func (pl *Plugins) stop() {
 	clear(pl.run)
 }
 
+// pause หยุดทุกตัวชั่วคราว syncPlugins จะเปิดกลับ
+func (pl *Plugins) pause() {
+	pl.mu.Lock()
+	defer pl.mu.Unlock()
+	for _, p := range pl.run {
+		p.cancel()
+	}
+	for _, p := range pl.run {
+		<-p.done
+	}
+	clear(pl.run)
+}
+
 // halt หยุดตัวเดียวก่อนเปลี่ยนหรือลบไฟล์ของมัน syncPlugins จะเปิดใหม่เอง
 func (pl *Plugins) halt(id string) {
 	pl.mu.Lock()
@@ -862,6 +875,9 @@ func (a *App) receivePlugin(r io.Reader, size int64) (id string, err error) {
 	}
 	defer os.RemoveAll(in)
 	m, err := unpackPlugin(r, in)
+	if err == nil {
+		err = verifyBody(r)
+	}
 	if err != nil {
 		return "", err
 	}

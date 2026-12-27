@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -10,6 +11,7 @@ import (
 func (a *App) care() {
 	const smartEvery = 6 * time.Hour
 	var smartAt time.Time // ใช้นาฬิกา monotonic จึงไม่สะดุดเมื่อตั้งเวลาใหม่
+	var kept keptBackup
 	time.Sleep(20 * time.Second)
 	for ; ; time.Sleep(time.Minute) {
 		a.mu.RLock()
@@ -24,6 +26,11 @@ func (a *App) care() {
 		}
 		if p := a.pool.status(); p.State == "ok" {
 			a.carePool(p, time.Now())
+			a.careQuota()
+			a.thumbs.care()
+			if err := a.keepBackup(&kept); err != nil {
+				logf("settings copy: %v", err)
+			}
 		}
 		if a.op.TryLock() { // สถานะพูลเปลี่ยนได้เอง เช่นเพิ่งคัดลอกไปดิสก์ใหม่เสร็จ
 			a.syncPlugins()
@@ -62,7 +69,7 @@ func (a *App) alerts() []Alert {
 			health[diskKey(d)] = h
 		}
 	}
-	return append(findAlerts(time.Now(), a.config().Pool != "", a.pool.status(), disks, health, a.scrub.status(), a.vpn.status()), a.pluginAlerts()...)
+	return append(findAlerts(time.Now(), a.config().Pool != "", a.pool.status(), disks, health, a.scrub.status(), a.vpn.status()), slices.Concat(a.pluginAlerts(), a.shareAlerts(), a.releaseAlerts(), a.ups.alerts())...)
 }
 
 func (a *App) checkAlerts() {

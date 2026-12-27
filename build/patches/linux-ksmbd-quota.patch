@@ -1,0 +1,22 @@
+TinyNAS: แชร์ที่เต็มตามขีดจำกัดของตัวเองได้ EDQUOT จาก Btrfs เดิม ksmbd ตอบเป็นข้อผิดพลาดที่ Windows อธิบายไม่ได้
+ให้ตอบเหมือนดิสก์เต็ม
+--- a/fs/smb/server/smb2pdu.c
++++ b/fs/smb/server/smb2pdu.c
+@@ -7655,7 +7655,7 @@
+ out:
+ 	if (err == -EAGAIN)
+ 		rsp->hdr.Status = STATUS_FILE_LOCK_CONFLICT;
+-	else if (err == -ENOSPC || err == -EFBIG)
++	else if (err == -ENOSPC || err == -EDQUOT || err == -EFBIG)
+ 		rsp->hdr.Status = STATUS_DISK_FULL;
+ 	else if (err == -ENOENT)
+ 		rsp->hdr.Status = STATUS_FILE_CLOSED;
+@@ -8357,7 +8357,7 @@
+ 			rsp->hdr.Status = STATUS_FILE_LOCK_CONFLICT;
+ 		else if (ret == -EBADF)
+ 			rsp->hdr.Status = STATUS_INVALID_HANDLE;
+-		else if (ret == -EFBIG || ret == -ENOSPC)
++		else if (ret == -EFBIG || ret == -ENOSPC || ret == -EDQUOT)
+ 			rsp->hdr.Status = STATUS_DISK_FULL;
+ 		else if (ret == -EINVAL)
+ 			rsp->hdr.Status = STATUS_INVALID_PARAMETER;

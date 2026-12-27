@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>{{if .Gone}}ไม่พบไฟล์{{else}}{{.Title}}{{end}}</title>
+<style>
+:root{--bg:#f4f5f3;--card:#fff;--ink:#1d2420;--dim:#5e6963;--line:#dce0dc;--go:#1c6b4a;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2320;--ink:#e6ebe7;--dim:#9aa69f;--line:#323b36;--go:#58b48a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,"Noto Sans Thai",Thonburi,sans-serif}
+main{max-width:720px;margin:auto;padding:24px 16px 48px}h1{font-size:20px;margin:0 0 4px;overflow-wrap:anywhere}p{margin:0 0 16px}.dim{color:var(--dim);font-size:14px}
+a{color:var(--go)}.go{display:inline-block;min-height:44px;padding:10px 20px;border-radius:9px;background:var(--go);color:var(--card);font-weight:600;text-decoration:none}
+ul{list-style:none;margin:20px 0;padding:0;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}li+li{border-top:1px solid var(--line)}
+li a{display:flex;gap:12px;align-items:center;min-height:56px;padding:8px 16px;color:inherit;text-decoration:none}li a:hover{background:color-mix(in srgb,var(--go) 8%,transparent)}li b{font-weight:500;overflow-wrap:anywhere}li span{min-width:0;flex:1}li small{display:block;color:var(--dim)}
+svg{width:24px;height:24px;flex:none;fill:none;stroke:var(--dim);stroke-width:1.8;stroke-linejoin:round}.dir svg{stroke:var(--go)}
+img,video{display:block;max-width:100%;max-height:70vh;margin:20px auto;border-radius:10px}:focus-visible{outline:2px solid var(--go);outline-offset:2px}
+</style></head><body><main>
+{{if .Gone}}<h1>เปิดไม่ได้</h1><p>{{.Gone}}</p>{{else}}
+{{with .Up}}<p><a href="{{.}}">← กลับ</a></p>{{end}}
+<h1>{{.Title}}</h1><p class="dim">{{if .Get}}{{size .Size}} · {{end}}ลิงก์ใช้ได้ถึง {{day .Expires}}</p>
+{{with .Get}}<a class="go" href="{{.}}">ดาวน์โหลด</a>{{end}}
+{{with .Image}}<img src="{{.}}" alt="">{{end}}{{with .Playable}}<video src="{{.}}" controls preload="metadata"></video>{{end}}
+{{if .Zip}}{{if .Items}}<a class="go" href="{{.Zip}}">ดาวน์โหลดทั้งโฟลเดอร์ (.zip)</a>
+<ul>{{range .Items}}<li{{if .Dir}} class="dir"{{end}}><a href="{{.Href}}"><svg viewBox="0 0 24 24" aria-hidden="true">{{if .Dir}}<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>{{else}}<path d="M6 3h8l4 4v14H6zM14 3v4h4"/>{{end}}</svg><span><b>{{.Name}}</b><small>{{if not .Dir}}{{size .Size}} · {{end}}{{day .MTime}}</small></span></a></li>{{end}}</ul>
+{{if .More}}<p class="dim">แสดงไม่ครบทุกรายการ ดาวน์โหลดทั้งโฟลเดอร์เพื่อให้ได้ครบ</p>{{end}}{{else}}<p>โฟลเดอร์นี้ยังว่าง</p>{{end}}{{end}}
+{{end}}</main></body></html>

@@ -87,6 +87,9 @@ func main() {
 	if os.Args[0] == sandboxArg0 { // ตรวจก่อน PID เพราะปลั๊กอินก็เป็น PID 1 ในกลุ่มของมันเอง
 		sandboxMain()
 	}
+	if os.Args[0] == thumbArg0 {
+		thumbMain()
+	}
 	if os.Args[0] == shellArg0 {
 		shellMain()
 	}
@@ -177,6 +180,11 @@ func main() {
 	if !a.blocked && !installer {
 		go a.boot()
 		go a.care()
+		go a.heartbeat.run(a)
+		go a.release.run(a)
+		if hosted == nil {
+			go a.ups.run(a)
+		}
 		go a.keepCert()
 		go a.keepPublic()
 		go func() {

@@ -86,10 +86,18 @@ var genRe = regexp.MustCompile(`(?m)^\s*Generation:\s+(\d+)`)
 func poolGeneration() string {
 	syscall.Sync()
 	out, err := output(30*time.Second, "/bin/btrfs", "subvolume", "show", dataDir)
-	if m := genRe.FindStringSubmatch(out); err == nil && m != nil {
-		return m[1]
+	m := genRe.FindStringSubmatch(out)
+	if err != nil || m == nil {
+		return ""
 	}
-	return ""
+	gen := m[1]
+	for _, n := range nestedIn(dataDir) { // การเขียนใน subvolume ไม่ขยับรุ่นของตัวแม่
+		out, _ := output(30*time.Second, "/bin/btrfs", "subvolume", "show", dataDir+"/"+n)
+		if m := genRe.FindStringSubmatch(out); m != nil {
+			gen += " " + n + ":" + m[1]
+		}
+	}
+	return gen
 }
 
 // create สร้างจุดกู้คืน force=false จะข้ามเมื่อไม่มีอะไรเปลี่ยนตั้งแต่จุดก่อน
@@ -105,7 +113,7 @@ func (s *Snapshots) create(now time.Time, force bool) error {
 	if err := os.MkdirAll(snapDir, 0700); err != nil {
 		return err
 	}
-	if err := run(2*time.Minute, "/bin/btrfs", "subvolume", "snapshot", "-r", dataDir, snapDir+"/"+now.UTC().Format(snapLayout)); err != nil {
+	if err := takeSnapshot(snapDir + "/" + now.UTC().Format(snapLayout)); err != nil {
 		return err
 	}
 	s.lastGen = poolGeneration()
@@ -117,9 +125,52 @@ func (s *Snapshots) create(now time.Time, force bool) error {
 	return nil
 }
 
-func deleteSnapshot(t time.Time) error {
-	return run(2*time.Minute, "/bin/btrfs", "subvolume", "delete", snapDir+"/"+t.Format(snapLayout))
+func btrfsSnapshot(args ...string) error {
+	return run(2*time.Minute, "/bin/btrfs", append([]string{"subvolume", "snapshot"}, args...)...)
 }
+
+// takeSnapshot: snapshot ของ Btrfs ไม่รวม subvolume ข้างใน แชร์ที่จำกัดพื้นที่จึงถ่ายแยกแล้ววางซ้อนในที่เดิม
+func takeSnapshot(to string) error {
+	nested := nestedIn(dataDir)
+	if len(nested) == 0 {
+		return btrfsSnapshot("-r", dataDir, to)
+	}
+	tmp := snapDir + "/.new"
+	if err := dropSnapshot(tmp); err != nil {
+		return err
+	}
+	if err := btrfsSnapshot(dataDir, tmp); err != nil {
+		return err
+	}
+	for _, n := range nested {
+		if err := os.Remove(tmp + "/" + n); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := btrfsSnapshot("-r", dataDir+"/"+n, tmp+"/"+n); err != nil {
+			return err
+		}
+	}
+	if err := run(time.Minute, "/bin/btrfs", "property", "set", tmp, "ro", "true"); err != nil {
+		return err
+	}
+	return os.Rename(tmp, to)
+}
+
+func dropSnapshot(p string) error {
+	if nested := nestedIn(p); len(nested) > 0 {
+		if err := run(time.Minute, "/bin/btrfs", "property", "set", "-f", p, "ro", "false"); err != nil {
+			return err
+		}
+		for _, n := range nested {
+			if err := delSubvol(p + "/" + n); err != nil {
+				return err
+			}
+		}
+	}
+	return delSubvol(p)
+}
+
+func deleteSnapshot(t time.Time) error { return dropSnapshot(snapDir + "/" + t.Format(snapLayout)) }
 
 func (s *Snapshots) remove(id string) error {
 	if s.status().Running {

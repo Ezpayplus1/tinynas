@@ -1,0 +1,11 @@
+{
+ "api": 1, "id": "timemachine", "name": "สำรอง Mac (Time Machine)", "version": "1.0.0", "arch": "amd64", "license": "GPL-3.0 (Samba)",
+ "description": "ให้ Mac ในบ้านสำรองข้อมูลมาที่ NAS ด้วย Time Machine ข้อมูลสำรองอยู่ในปลั๊กอินนี้ ลบปลั๊กอินแล้วข้อมูลสำรองหายไปด้วย",
+ "exec": ["bin/timemachine"], "memory_mb": 384, "network": true,
+ "ports": [{"port": 10445, "proto": "tcp"}, {"port": 5353, "proto": "udp", "vpn": false}],
+ "settings": [
+  {"key": "password", "label": "รหัสผ่าน", "type": "password", "required": true, "help": "ใส่ใน Mac คู่กับชื่อผู้ใช้ nas อย่างน้อย 8 ตัวอักษร"},
+  {"key": "size", "label": "ใช้พื้นที่ได้ไม่เกิน (GB)", "type": "number", "default": "500", "min": 50, "max": 100000, "help": "ควรเป็นสองเท่าของข้อมูลใน Mac เมื่อเต็ม Mac จะลบชุดเก่าสุดเอง"},
+  {"key": "name", "label": "ชื่อที่แสดงใน Mac", "type": "text", "default": "TinyNAS"}
+ ]
+}

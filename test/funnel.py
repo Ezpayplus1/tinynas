@@ -57,6 +57,8 @@ def suites(ok, refuses, make, blob, until, smb_ready, bundle, switch, settled, s
     def quiet(f, *a, **k):
         try: return f(*a, **k)
         except (OSError, ValueError, http.client.HTTPException): return None
+    def fapi(v, ck, where, /, **b):
+        c = http.client.HTTPConnection("127.0.0.1", v.web, timeout=30); c.request("POST", "/api/files/" + where, json.dumps(b), {"Content-Type": "application/json", "Cookie": ck}); r = c.getresponse(); d = json.loads(r.read()); assert r.status == 200, d; return d, r.headers
     def web(v): return next(p for p in v.get("status")["plugins"] if p["id"] == "web")
     def site(v): return web(v).get("site") or {"state": ""}
     def save(v, public, enabled=True): v.post("plugin/save", name="web", enabled=enabled, vpn=True, public=public, shares=[], settings=dict(site="เว็บ"))
@@ -112,8 +114,13 @@ def suites(ok, refuses, make, blob, until, smb_ready, bundle, switch, settled, s
             w80 = net.forward(ip, 80); c = http.client.HTTPConnection("127.0.0.1", w80, timeout=30); c.request("GET", "/admin", headers={"Host": name}); ok(c.getresponse().status == 200, "เข้า NAS ผ่าน VPN ทางเดิมไม่ถูกเปลี่ยน")
             sm = net.forward(ip, 445); t = time.time(); r = v.smbc("เว็บ", "ann", U, f"get big.bin {v.work}/got", sm); ok(r[0] == 0 and hashlib.sha256(open(v.work + "/got", "rb").read()).hexdigest() == h, f"SMB ผ่าน VPN ใช้ได้พร้อมกัน ({time.time() - t:.1f} วินาที)")
             ui(v, s["url"])
+            # ลิงก์แชร์ใช้ประตูเดียวกัน เปิดปิดแยกจากเว็บ
+            ck = fapi(v, "", "login", name="ann", password=U)[1]["Set-Cookie"].split(";")[0]; l = fapi(v, ck, "link", share="เว็บ", path="big.bin", days=1)[0]; u = l["link"]["path_url"]; ok(not l["public"] and x.get(u)[0] == 404, "ยังไม่เปิดลิงก์ให้คนนอก ประตูที่เปิดเว็บอยู่ก็ไม่ให้ผ่าน")
+            v.post("links/public", enabled=True); s2 = until(lambda: (y := v.get("status")["links"]["site"])["state"] == "on" and y, "ลิงก์สาธารณะ", 60); l = fapi(v, ck, "link", share="docs", path="ลับ.txt", days=1)[0]; ok(l["public"].startswith(s2["url"]) and x.get(l["link"]["path_url"] + "/get")[1].decode() == "ความลับ" and hashlib.sha256(x.get(u + "/get")[1]).hexdigest() == h, f"คนนอกเปิดลิงก์แชร์ได้ที่ {s2['url']}")
+            ok("หน้าร้าน" in x.get()[1].decode() and all(x.get(p)[0] in (400, 404) for p in ("/admin", "/api/files/me", "/api/files/links", "/_s/", "/_s/" + "A" * 26, u + "/../../../admin", l["link"]["path_url"] + "/get/../../../api/status")), "เว็บเดิมยังอยู่ และหน้าอื่นของ NAS ยังปิดจากข้างนอก")
+            save(v, False); time.sleep(3); ok(until(lambda: (quiet(x.get, u) or [0])[0] == 200, "ลิงก์อย่างเดียว", 60) and x.get()[0] in (404, 503), "ปิดเว็บแล้วลิงก์ยังใช้ได้"); save(v, True); wait(v, "on"); v.post("links/public", enabled=False); ok(x.get(u)[0] == 404 and x.get()[0] == 200, "ปิดลิงก์แล้วคนนอกเปิดไม่ได้ทันที เว็บยังอยู่")
             v.post("share/delete", name="เว็บ"); until(lambda: quiet(x.get)[0] == 503, "แชร์หาย", 20); ok(True, "แชร์ถูกลบ คนนอกได้ข้อความว่าปิดชั่วคราว"); v.post("share", name="เว็บ", users=[]); until(lambda: (quiet(x.get) or [0])[0] == 200, "แชร์กลับมา", 30); ok(True, "แชร์กลับมาแล้วเว็บกลับมาที่ลิงก์เดิม")
-            save(v, False); ok((quiet(x.get) or [503])[0] == 503, "กดปิดแล้วคนนอกเข้าไม่ได้ทันที"); time.sleep(5); f.codes.clear(); ok(not quiet(x.raw) and 101 not in f.codes and "site" not in web(v), "Funnel ถูกถอนออกจาก Tailscale")
+            save(v, False); ok((quiet(x.get) or [404])[0] in (404, 503), "กดปิดแล้วคนนอกเข้าไม่ได้ทันที"); time.sleep(5); f.codes.clear(); ok(not quiet(x.raw) and 101 not in f.codes and "site" not in web(v), "Funnel ถูกถอนออกจาก Tailscale")
             c = http.client.HTTPConnection("127.0.0.1", v.ports[8080], timeout=10); c.request("GET", "/"); ok(c.getresponse().status == 200, "ปิดสาธารณะแล้วเว็บในบ้านยังใช้ได้")
             save(v, True); ok(wait(v, "on")["url"] == f"https://{name}:8443" and x.get()[0] == 200, "เปิดใหม่ได้ลิงก์เดิม")
             v.post("power", action="off"); v.wait_off(); ok(not quiet(x.raw), "เครื่องปิด คนนอกเข้าไม่ได้"); v.start([a]); v.post("login", password=PW); v.wait_pool("ok"); s = wait(v, "on", 150)
@@ -146,6 +153,8 @@ systemctl enable -q --now tailscaled; until [ -S /run/tailscale/tailscaled.sock 
             s = until(lambda: (x := v.get("status")["vpn"])["state"] == "on" and x, "VPN", 60); name = s["name"]; wait(v, "enable"); ok(True, "บัญชีที่ยังไม่เปิด Funnel บอกขั้นตอนที่เหลือ"); ok(conf() == mine, "ระหว่างรอไม่แตะค่าของเจ้าของเครื่อง")
             f = Funnel(net, name, 10000); x = Visitor(ca, f); net.allow_funnel(); s = wait(v, "on"); ok(s["url"] == f"https://{name}:10000", f"พอร์ต 8443 ถูกใช้อยู่ จึงใช้ {s['url']}"); outside(v, x, f)
             c = conf(); ok({k: c["TCP"][k] for k in mine["TCP"]} == mine["TCP"] and list(c["AllowFunnel"]) == [f"{name}:10000"], "ค่าของเจ้าของเครื่องอยู่ครบ และเปิดสู่ข้างนอกเฉพาะพอร์ตของเรา")
+            ck = fapi(v, "", "login", name="ann", password=U)[1]["Set-Cookie"].split(";")[0]; v.post("links/public", enabled=True); until(lambda: v.get("status")["links"]["site"]["state"] == "on", "ลิงก์สาธารณะ", 60); l = fapi(v, ck, "link", share="docs", path="ลับ.txt", days=1)[0]; u = l["link"]["path_url"]
+            ok(l["public"].startswith(s["url"]) and x.get(u + "/get")[1].decode() == "ความลับ" and x.get("/admin")[0] in (400, 404), "คนนอกเปิดลิงก์แชร์ได้ หน้าผู้ดูแลยังปิด"); v.post("links/public", enabled=False); ok(x.get(u)[0] == 404 and x.get()[0] == 200, "ปิดลิงก์แล้วเว็บยังอยู่")
             v.sh("systemctl restart tailscaled"); time.sleep(3); until(lambda: (quiet(x.get) or [0])[0] == 200, "Tailscale เริ่มใหม่", 60); ok(True, "Tailscale ของเครื่องเริ่มใหม่แล้วเว็บกลับมาเอง")
             v.sh("systemctl stop tinynas"); ok(conf() == mine, "หยุด TinyNAS แล้วไม่เหลือพอร์ตเปิดค้าง"); v.sh("systemctl start tinynas"); until(lambda: (quiet(x.get) or [0])[0] == 200, "เริ่มใหม่", 90); ok(ca.issued() == 1, "เริ่มใหม่แล้วเว็บกลับมาที่ลิงก์เดิม ใบรับรองเดิม")
             v.sh("sh /opt/tinynas/app/uninstall.sh"); ok(conf() == mine and not quiet(x.raw), "ถอนการติดตั้งแล้วค่า Tailscale ของเครื่องกลับเป็นเหมือนเดิม")
