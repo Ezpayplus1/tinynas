@@ -1,5 +1,5 @@
-# เมื่อเผยแพร่ Release: แนบซอร์สของโปรแกรม GPL/LGPL/MPL ที่อยู่ในไฟล์ที่แจก (ข้อบังคับของใบอนุญาต)
-# ถ้าล้มหรือไฟล์หาย กดรันเองในแท็บ Actions โดยใส่ tag ของ Release เดิมได้ ไฟล์อื่นใน Release ไม่ถูกแตะ
+# When a Release is published: attaches the sources of the GPL/LGPL/MPL programs in the published files (their licenses require it)
+# If it fails or the file is gone, start it by hand in the Actions tab with the tag of the same Release. Other files in the Release aren't touched
 name: Attach GPL sources
 on:
   release:
@@ -21,10 +21,10 @@ jobs:
     steps:
       - name: Check tag
         run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
-      - uses: actions/checkout@v4 # ตัวสคริปต์รุ่นล่าสุด
+      - uses: actions/checkout@v4 # the latest version of the scripts
         with:
           ref: ${{ github.event.repository.default_branch }}
-      - uses: actions/checkout@v4 # ซอร์สของรุ่นที่แจก
+      - uses: actions/checkout@v4 # the source of the published version
         with:
           ref: refs/tags/${{ env.TAG }}
           path: tag
