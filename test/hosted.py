@@ -61,7 +61,7 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U, admin_ui=None):
         ok(v.out("sha256sum /srv/tinynas/docs/big.bin").split()[0] == h, "files from SMB appear in /srv/tinynas byte for byte"); ok("งาน" in v.out("ls /srv/tinynas/docs"), "Thai file names aren't ruined")
         nas = v.out("id -u tinynas"); ok(nas != "1000" and v.out("stat -c %u /srv/tinynas/docs/big.bin") == nas, f"the owner of the files is the system user {nas} not a user of the machine")
         ok(v.sh("cat /srv/tinynas/docs/big.bin | wc -c", root=False)[1].find("denied") > 0, "other users of the machine can't read NAS files directly")
-        t = v.tunnel(445); ok(v.smbc("docs", "ann", U, "ls", t)[0] == 0 and v.smbc("docs", "bob", U, "ls", t)[0] != 0, "opens from this machine itself at smb://localhost with the same rights"); v.unforward()
+        t = v.tunnel(445); until(lambda: v.smbc("docs", "ann", U, "ls", t)[0] == 0, "SMB at localhost", 20); r = v.smbc("docs", "bob", U, "ls", t)[1]; ok("ACCESS_DENIED" in r, "opens from this machine itself at smb://localhost with the same rights" + ("" if "ACCESS_DENIED" in r else ": " + r)); v.unforward()
         ok(v.out("python3 -c \"import urllib.request as u; print(u.urlopen('http://localhost/api/state').status)\"") == "200", "http://localhost opens from this machine")
         v.sh("mkdir -p '/home/somchai/รูป/ย่อย'; echo a > '/home/somchai/รูป/ย่อย/a.txt'; cp -r /home/somchai/รูป /srv/tinynas/docs/ && chown -R tinynas:tinynas /srv/tinynas/docs/รูป")
         r = smb(v, "cd รูป/ย่อย; del a.txt; cd ..; rmdir ย่อย; cd ..; rmdir รูป; ls"); ok("NT_STATUS" not in r and "รูป" not in r, "things copied in with cp and chown can be changed and deleted over SMB" + ("" if "NT_STATUS" not in r else r))

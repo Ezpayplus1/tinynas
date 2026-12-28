@@ -83,7 +83,10 @@ func (l *Links) change(edit func([]Link) ([]Link, error)) error {
 		return err
 	}
 	p := filepath.Join(sysDir, linksSaved)
-	if err := errors.Join(ensureSysDir(), writeSync(p+".new", b), os.Rename(p+".new", p)); err != nil {
+	if err := ensureSysDir(); err != nil {
+		return friendly(err)
+	}
+	if err := replaceFile(p, b); err != nil {
 		return friendly(err)
 	}
 	l.all = all
@@ -196,7 +199,19 @@ type linkView struct {
 
 func (v linkView) T(s string) string  { return tr(v.Lang, s) }
 func (v linkView) Day(t int64) string { return niceDay(v.Lang, t) }
-func (v linkView) Until() string      { return tr(v.Lang, "This link works until "+v.Day(v.Expires)) }
+func (v linkView) Until() string      { return tr(v.Lang, timeLeft(time.Until(time.Unix(v.Expires, 0)))) }
+
+// timeLeft is what the page shows instead of a date, because the server doesn't know the visitor's time zone
+func timeLeft(d time.Duration) string {
+	switch h := int(d.Hours() + .5); {
+	case h < 2:
+		return "This link works for less than 2 more hours"
+	case h < 48:
+		return fmt.Sprintf("This link works for about %d more hours", h)
+	default:
+		return fmt.Sprintf("This link works for about %d more days", (h+12)/24)
+	}
+}
 
 func showLink(w http.ResponseWriter, code int, v linkView) {
 	h := w.Header()

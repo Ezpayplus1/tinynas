@@ -109,7 +109,7 @@ Some suites need more:
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` from restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base`, and Node + Playwright for `plugui` |
 | `termui`, `raidui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped13`, `linuxupdate11` | The published files of 0.3.0 and 0.4.0-0.13.0 in `dist/` |
+| `upgrade`, `shipped`, `shipped5`-`shipped14`, `linuxupdate11` | The published files of 0.3.0 and 0.4.0-0.13.0 in `dist/` |
 | `linux*` | `bash test/ubuntu.sh` first (downloads Ubuntu 24.04 and 26.04 and prepares the machines, uses `xorriso`, `openssh-client` and 5 GB of space). `linuxvpn*` need the same as `vpn`, and `linuxui` needs Node + Playwright |
 
 ## Code map

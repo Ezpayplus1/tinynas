@@ -59,7 +59,7 @@ def suites(ok, refuses, make, put, fetch, blob, until, smb_ready, bundle, switch
         # --- two-step sign-in
         t = v.post("totp/begin"); ok(t["qr"].startswith("data:image/png") and "secret=" + t["secret"] in t["url"], "gives a QR code for the authenticator app")
         refuses("a wrong password can't turn it on", v.post, "totp/enable", code=totp(t["secret"]), password="wrong-pass-1"); refuses("a wrong code can't turn it on", v.post, "totp/enable", code="000000", password=PW)
-        codes = v.post("totp/enable", code=totp(t["secret"], time.time() - 30), password=PW)["codes"]; ok(len(set(codes)) == 8, "turning it on gives 8 recovery codes"); ck, v.cookie = v.cookie, ""
+        time.sleep(max(0, time.time() % 30 - 20)); codes = v.post("totp/enable", code=totp(t["secret"], time.time() - 30), password=PW)["codes"]; ok(len(set(codes)) == 8, "turning it on gives 8 recovery codes"); ck, v.cookie = v.cookie, ""
         ok(v.get("state")["totp"], "the sign-in page knows it must ask for the code"); refuses("the password alone doesn't get in", v.post, "login", password=PW); refuses("the right code with a wrong password doesn't get in", v.post, "login", password="wrong-pass-1", code=totp(t["secret"]))
         c = totp(t["secret"]); v.post("login", password=PW, code=c); ok(v.get("status")["totp"] == dict(on=True, codes=8), "the password and the 6-digit code get in"); refuses("the same code can't be used twice", v.post, "login", password=PW, code=c)
         v.post("login", password=PW, code=codes[0].lower()); ok(v.get("status")["totp"]["codes"] == 7, "a recovery code works instead"); refuses("a recovery code only works once", v.post, "login", password=PW, code=codes[0])

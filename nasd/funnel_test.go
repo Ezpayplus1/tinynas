@@ -359,8 +359,8 @@ func relay(t *testing.T, to string) string {
 	return l.Addr().String()
 }
 
-// a fake tailscaled that keeps the settings it gets. Old versions don't know ProxyProtocol and drop that field silently
-func fakeTailscaled(t *testing.T, old bool, start string) (now func() string, posts *int) {
+// a fake tailscaled that keeps the settings it gets, or always answers with stuck. Old versions don't know ProxyProtocol and drop that field silently
+func fakeTailscaled(t *testing.T, old bool, start string, stuck ...string) (now func() string, posts *int) {
 	conf, posts := start, new(int)
 	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "ts.sock"))
 	if err != nil {
@@ -372,6 +372,9 @@ func fakeTailscaled(t *testing.T, old bool, start string) (now func() string, po
 			*posts++
 			if conf = string(b); old {
 				conf = strings.ReplaceAll(conf, `"ProxyProtocol":1,`, "")
+			}
+			if stuck != nil {
+				conf = stuck[0]
 			}
 			return
 		}
@@ -407,6 +410,10 @@ func TestApplyFunnel(t *testing.T) {
 	now, _ = fakeTailscaled(t, true, theirs)
 	if _, err := a.applyFunnel(true, "n"); err == nil || !strings.Contains(err.Error(), "too old") || now() != theirs {
 		t.Error("an old version must ask for an update and leave nothing behind", err, now())
+	}
+	fakeTailscaled(t, false, "null", "null")
+	if _, err := a.applyFunnel(true, "n"); err == nil || strings.Contains(err.Error(), "too old") || !strings.Contains(err.Error(), "didn't keep") {
+		t.Error("a setting that vanished is not about the version", err)
 	}
 	a.closing.Store(true)
 	if _, err := a.applyFunnel(true, "n"); err == nil {

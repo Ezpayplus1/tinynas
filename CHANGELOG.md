@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.1
+- When Funnel can't be set up, the message now shows what Tailscale really kept. Before, it always said Tailscale was too old, even in the USB version, which has its own new one
+- The update button always fetches the newest list first. Before, it could fail for up to a day after a new version came out
+- A full disk can no longer damage the list of share links or the settings backup. The old file stays if the new one can't be written
+- On the file page in English, the sign-in form no longer clears what you just typed
+- Share links show how much time is left instead of a date, because the date was wrong outside Thailand
+
+Settings, users and files stay as they were. The plugins didn't change.
+
 ## 0.14.0
 - English is now the default language everywhere: the web pages, messages, notifications, plugins, the Linux installer, the documentation and the source code
 - You can switch to Thai. The language chosen on the admin page applies to the NAS, its notifications and new visitors. On the file page each person can choose their own ([guide](docs/GUIDE.md#language))

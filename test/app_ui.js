@@ -7,7 +7,7 @@ const c=await b.newContext({...devices['Pixel 7'],permissions:['notifications']}
 // Chromium outside Google has no FCM key, so only getting the address from Google is faked. The rest is real
 await p.addInitScript(sub=>{let on=null;const mk=k=>({endpoint:sub.endpoint,options:{applicationServerKey:k},toJSON:()=>sub,unsubscribe:async()=>{on=null;return true}});
  PushManager.prototype.subscribe=async o=>on=mk(o.applicationServerKey);PushManager.prototype.getSubscription=async()=>on},a.sub);
-await p.goto(U);ok(await p.evaluate(()=>isSecureContext),'the page is HTTPS that the browser trusts');
+let drawn=0;p.on('request',r=>{if(r.url().endsWith('/api/state'))drawn++});await p.goto(U,{waitUntil:'networkidle'});ok(await p.evaluate(()=>isSecureContext),'the page is HTTPS that the browser trusts');ok(drawn===1,'the sign-in form is drawn once, so nothing typed gets wiped '+drawn);
 await p.fill('[name=user]',a.user);await p.fill('[name=pw]',a.password);await p.tap('button:text("Sign in")');await p.waitForSelector('.top');
 await p.evaluate(()=>navigator.serviceWorker.ready.then(()=>1));const s=await c.newCDPSession(p);await p.reload();await p.waitForSelector('.top');
 const er=(await s.send('Page.getInstallabilityErrors')).installabilityErrors.map(e=>e.errorId).filter(e=>e!=='in-incognito');ok(!er.length,'meets Chrome\'s rules for installing as an app '+er);

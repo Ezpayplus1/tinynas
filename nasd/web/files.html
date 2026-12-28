@@ -263,5 +263,5 @@ function drawUp(){upBox.hidden=!busy&&!failed.length;upBox.replaceChildren(
 addEventListener('beforeunload',e=>{if(busy)e.preventDefault()});
 addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();if(me&&share&&!locked())add([...e.dataTransfer.files].filter(f=>f.size||f.type))});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me)getAlerts().catch(()=>{});if(!document.hidden&&me&&share&&!busy&&!chosen&&!dlg.open&&!view&&!drag)load()});
-enter().catch(x=>{if(!x.message.includes(T('Sign in')))login()});
+enter().catch(x=>{if(x.message!==T('Please sign in'))login()});
 </script></body></html>

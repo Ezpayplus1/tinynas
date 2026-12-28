@@ -135,18 +135,12 @@ func (a *App) learnKey(pw string) {
 	k := newBackupKey(pw)
 	a.op.Lock()
 	defer a.op.Unlock()
-	c := a.config()
-	if len(c.Backup.Key) == 32 || !c.adminOK(pw) {
+	if c := a.config(); len(c.Backup.Key) == 32 || !c.adminOK(pw) {
 		return
 	}
-	c.Backup = k
-	if err := a.save(c); err != nil {
+	if err := a.saveOnly(func(c *Config) error { c.Backup = k; return nil }); err != nil {
 		logf("%v", err)
-		return
 	}
-	a.mu.Lock()
-	a.cfg = c
-	a.mu.Unlock()
 }
 
 // ensureSysDir makes the system's place in the pool. Call it only when the pool is writable
@@ -190,7 +184,7 @@ func (a *App) keepBackup(last *keptBackup) error {
 	if err := ensureSysDir(); err != nil {
 		return err
 	}
-	if err := errors.Join(writeSync(p+".new", b), os.Rename(p+".new", p)); err != nil {
+	if err := replaceFile(p, b); err != nil {
 		return err
 	}
 	*last = keptBackup{sum, time.Now()}
@@ -219,8 +213,7 @@ func (a *App) restoreBackup(d backupData) error {
 	err := withBootWritable(func() error {
 		for _, n := range []string{webAppSaved, vpnSaved, certsSaved} {
 			if b := d.Files[n]; len(b) > 0 {
-				p := filepath.Join(bootDir, n)
-				if err := errors.Join(writeSync(p+".new", b), os.Rename(p+".new", p)); err != nil {
+				if err := replaceFile(filepath.Join(bootDir, n), b); err != nil {
 					return err
 				}
 			}
@@ -304,12 +297,9 @@ func (a *App) needsSetup() bool {
 }
 
 func (a *App) backupRoutes(m *http.ServeMux) {
-	unauthorized := func(w http.ResponseWriter) {
-		deny(w)
-	}
 	m.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authed(r) {
-			unauthorized(w)
+			deny(w)
 			return
 		}
 		b, err := a.backup()
@@ -324,7 +314,7 @@ func (a *App) backupRoutes(m *http.ServeMux) {
 	// only at first setup: look for copies on the connected disks
 	m.HandleFunc("GET /api/backup/found", func(w http.ResponseWriter, r *http.Request) {
 		if !a.needsSetup() {
-			unauthorized(w)
+			deny(w)
 			return
 		}
 		a.op.Lock()
@@ -337,7 +327,7 @@ func (a *App) backupRoutes(m *http.ServeMux) {
 	})
 	m.HandleFunc("POST /api/backup/restore", func(w http.ResponseWriter, r *http.Request) {
 		if !a.needsSetup() && !a.authed(r) {
-			unauthorized(w)
+			deny(w)
 			return
 		}
 		q, ok := decodeLimit[struct {

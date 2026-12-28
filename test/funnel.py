@@ -56,7 +56,7 @@ def suites(ok, refuses, make, blob, until, smb_ready, bundle, switch, settled, s
     from push import Pebble
     def quiet(f, *a, **k):
         try: return f(*a, **k)
-        except (OSError, ValueError, http.client.HTTPException): return None
+        except (OSError, ValueError, TypeError, http.client.HTTPException): return None  # TypeError: the NAS has no PeerAPI yet, right after tailscaled restarts
     def fapi(v, ck, where, /, **b):
         c = http.client.HTTPConnection("127.0.0.1", v.web, timeout=30); c.request("POST", "/api/files/" + where, json.dumps(b), {"Content-Type": "application/json", "Cookie": ck}); r = c.getresponse(); d = json.loads(r.read()); assert r.status == 200, d; return d, r.headers
     def web(v): return next(p for p in v.get("status")["plugins"] if p["id"] == "web")

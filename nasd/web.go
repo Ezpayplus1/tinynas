@@ -105,13 +105,7 @@ func saveBootFile(name string, b []byte) error {
 	if sealed.Load() {
 		return nil
 	}
-	return withBootWritable(func() error {
-		p := filepath.Join(bootDir, name)
-		if err := writeSync(p+".new", b); err != nil {
-			return err
-		}
-		return os.Rename(p+".new", p)
-	})
+	return withBootWritable(func() error { return replaceFile(filepath.Join(bootDir, name), b) })
 }
 
 // withBootWritable makes the USB drive writable only for the short moment of saving
@@ -250,17 +244,10 @@ func (a *App) applyShares(c Config, drop bool) error {
 
 // update changes settings, saves them to the USB drive first, then uses them. The caller must hold a.op
 func (a *App) update(drop bool, edit func(*Config) error) error {
-	c := a.config()
-	if err := edit(&c); err != nil {
+	if err := a.saveOnly(edit); err != nil {
 		return err
 	}
-	if err := a.save(c); err != nil {
-		return err
-	}
-	a.mu.Lock()
-	a.cfg = c
-	a.mu.Unlock()
-	return a.applyShares(c, drop)
+	return a.applyShares(a.config(), drop)
 }
 
 // closePool unmounts the pool before the program ends. It doesn't release the lock: a care round still running must finish writing before the unmount, or not write at all,

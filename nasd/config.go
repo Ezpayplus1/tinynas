@@ -136,7 +136,15 @@ func writeSync(p string, b []byte) error {
 	return err
 }
 
-// saveConfig gets the new file onto the disk first, then swaps the names
+// replaceFile gets the new file onto the disk first, then swaps the names
+func replaceFile(p string, b []byte) error {
+	if err := writeSync(p+".new", b); err != nil {
+		return err
+	}
+	return os.Rename(p+".new", p)
+}
+
+// saveConfig is like replaceFile but keeps the previous settings as .bak
 func saveConfig(dir string, c Config) error {
 	b, err := json.MarshalIndent(c, "", " ")
 	if err != nil {

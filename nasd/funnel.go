@@ -514,14 +514,23 @@ func (a *App) applyFunnel(on bool, name string) (uint16, error) {
 	if err := tsCall(ctx, "POST", "serve-config", conf, nil); err != nil || !on {
 		return port, err
 	}
-	if now, undo, err := load(); err != nil {
+	now, undo, err := load()
+	if err != nil {
 		return port, err
-	} else if !reflect.DeepEqual(now["TCP"], conf["TCP"]) { // old versions don't know ProxyProtocol and drop it silently
-		planFunnel(undo, false, "", nil)
-		tsCall(ctx, "POST", "serve-config", undo, nil)
+	}
+	tcp, _ := now["TCP"].(map[string]any)
+	got, _ := tcp[strconv.Itoa(int(port))].(map[string]any)
+	ours := got["TCPForward"] == gateAddr
+	if ours && got["ProxyProtocol"] == 1.0 {
+		return port, nil
+	}
+	planFunnel(undo, false, "", nil)
+	tsCall(ctx, "POST", "serve-config", undo, nil)
+	if ours { // old versions don't know ProxyProtocol and drop it silently
 		return 0, errors.New("Tailscale on this machine is too old. Update Tailscale first")
 	}
-	return port, nil
+	b, _ := json.Marshal(tcp)
+	return 0, fmt.Errorf("Tailscale didn't keep the setting. It has %s", b)
 }
 
 // portBusy: a port used by the NAS or a plugin. tailscaled would take its connections over VPN
