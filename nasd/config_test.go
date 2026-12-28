@@ -39,6 +39,20 @@ func TestConfigSurvivesTornWrite(t *testing.T) {
 	}
 }
 
+func TestReplaceFileKeepsTheOldOneOnAFullDisk(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "links.json")
+	if err := replaceFile(p, []byte("good")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/full", p+".new"); err != nil {
+		t.Fatal(err)
+	}
+	err := replaceFile(p, []byte("new"))
+	if fi, serr := os.Lstat(p); err == nil || serr != nil || !fi.Mode().IsRegular() || fi.Size() != 4 {
+		t.Errorf("%v, the old file was replaced", err)
+	}
+}
+
 func TestConfigEmptyIsFirstRun(t *testing.T) {
 	if c, err := loadConfig(t.TempDir()); err != nil || c.AdminHash != nil {
 		t.Fatal(c, err)

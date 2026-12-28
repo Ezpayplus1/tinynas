@@ -104,12 +104,6 @@ func (w *Wifi) current() (cfg WifiConfig, port string) {
 	return w.cfg, w.port
 }
 
-func (w *Wifi) setFail(s string) {
-	w.mu.Lock()
-	w.fail = s
-	w.mu.Unlock()
-}
-
 func findWifi() string {
 	ents, _ := os.ReadDir("/sys/class/net")
 	for _, e := range ents {

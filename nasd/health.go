@@ -177,10 +177,7 @@ func (s *Scrub) saveLocked() {
 	b, _ := json.Marshal(s.st)
 	err := os.MkdirAll(poolState, 0700)
 	if err == nil {
-		err = writeSync(poolState+"/scrub.json.new", b)
-	}
-	if err == nil {
-		err = os.Rename(poolState+"/scrub.json.new", poolState+"/scrub.json")
+		err = replaceFile(poolState+"/scrub.json", b)
 	}
 	if err != nil {
 		logf("saving scrub state: %v", err)

@@ -309,11 +309,7 @@ func (p installed) saveState() error {
 	if err != nil {
 		return err
 	}
-	f := p.dir + "/state.json"
-	if err := writeSync(f+".new", b); err != nil {
-		return err
-	}
-	return os.Rename(f+".new", f)
+	return replaceFile(p.dir+"/state.json", b)
 }
 
 func listPlugins(root string) (out []installed) {

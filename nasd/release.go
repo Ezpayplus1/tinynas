@@ -332,10 +332,10 @@ func (a *App) releaseRoutes(post func(string, bool, func(http.ResponseWriter, re
 	post("release/cancel", false, func(http.ResponseWriter, req) error { a.release.stop(); return nil })
 	post("release/install", false, func(w http.ResponseWriter, q req) error {
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2*time.Hour + time.Minute))
-		c := a.release.get()
-		if c.Version == "" {
-			return errors.New("Check for updates first")
+		if err := a.release.check(); err != nil { // the server only has the files of the newest release, a list from yesterday may point to files that are gone
+			return err
 		}
+		c := a.release.get()
 		if q.Name == "" {
 			f := c.Update
 			if hosted != nil {

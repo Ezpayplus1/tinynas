@@ -17,6 +17,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -185,6 +186,39 @@ func TestCatalog(t *testing.T) {
 		if newer(x.a, x.b) != x.want {
 			t.Error(x)
 		}
+	}
+}
+
+// GitHub only serves the files of the newest release, so installing must not trust a list from yesterday
+func TestInstallAsksForTheNewestList(t *testing.T) {
+	sign, h := withKey(t), strings.Repeat("ab", 32)
+	list := func(v string) string {
+		return `{"version":"` + v + `","update":{"name":"a.update","size":1,"sha256":"` + h + `"},"linux":{"name":"a.run","size":1,"sha256":"` + h + `"},"plugins":[{"id":"web","version":"1","file":{"name":"web-` + v + `.tnp","size":2,"sha256":"` + h + `"}}]}`
+	}
+	var asked []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		switch r.URL.Path {
+		case "/tinynas.json":
+			io.WriteString(w, list("2.0"))
+		case "/tinynas.json.sig":
+			io.WriteString(w, sign("tinynas-catalog\n"+list("2.0")))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer s.Close()
+	defer func(was string) { releaseBase = was }(releaseBase)
+	releaseBase = s.URL + "/"
+	a := testApp()
+	a.release.last, _ = parseCatalog([]byte(list("1.0")), sign("tinynas-catalog\n"+list("1.0")))
+	a.releaseRoutes(func(path string, _ bool, run func(http.ResponseWriter, req) error) {
+		if path == "release/install" {
+			run(httptest.NewRecorder(), req{Name: "web"})
+		}
+	}, func(func(req) error) func(http.ResponseWriter, req) error { return nil })
+	if len(asked) == 0 || asked[len(asked)-1] != "/web-2.0.tnp" {
+		t.Error("asked for", asked)
 	}
 }
 
@@ -399,6 +433,22 @@ func TestZipDir(t *testing.T) {
 		names = append(names, f.Name)
 	}
 	if got := strings.Join(names, " "); got != "top/a.txt top/sub/ top/sub/ไทย.txt" {
+		t.Error(got)
+	}
+}
+
+func TestTimeLeft(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		10 * time.Minute:              "This link works for less than 2 more hours",
+		24*time.Hour - time.Second:    "This link works for about 24 more hours",
+		7*24*time.Hour - time.Second:  "This link works for about 7 more days",
+		2*24*time.Hour + 13*time.Hour: "This link works for about 3 more days",
+	} {
+		if got := timeLeft(d); got != want {
+			t.Errorf("%v: %q", d, got)
+		}
+	}
+	if got := tr("th", timeLeft(7*24*time.Hour)); got != "ลิงก์ใช้ได้อีกประมาณ 7 วัน" {
 		t.Error(got)
 	}
 }

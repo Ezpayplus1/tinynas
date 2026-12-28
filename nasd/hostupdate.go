@@ -58,11 +58,7 @@ func (u *Updater) arm(trial string) error {
 		}
 	}
 	if trial != "" {
-		p := filepath.Join(dir, trialFile)
-		if err := writeSync(p+".new", []byte(trial+"\n")); err != nil {
-			return err
-		}
-		if err := os.Rename(p+".new", p); err != nil {
+		if err := replaceFile(filepath.Join(dir, trialFile), []byte(trial+"\n")); err != nil {
 			return err
 		}
 	}
@@ -102,7 +98,10 @@ func syncUnit(app string) {
 		if old, _ := os.ReadFile(dst); bytes.Equal(b, old) {
 			continue
 		}
-		if err := errors.Join(writeSync(dst+".new", b), os.Chmod(dst+".new", 0644), os.Rename(dst+".new", dst)); err != nil {
+		if err = replaceFile(dst, b); err == nil {
+			err = os.Chmod(dst, 0644)
+		}
+		if err != nil {
 			logf("%s: %v", dst, err)
 			continue
 		}
