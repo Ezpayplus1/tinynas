@@ -1,5 +1,5 @@
-// wifitest สร้างวง Wi-Fi จำลองใน VM ก่อน nasd เริ่ม: การ์ดหนึ่งเป็นเราเตอร์ที่ต่อกับ eth1 อีกการ์ดเป็นของ NAS
-// อยู่เฉพาะในอิมเมจทดสอบ (build.sh testwifi)
+// wifitest creates a fake Wi-Fi network in the VM before nasd starts: one card is a router connected to eth1, the other belongs to the NAS
+// Only in the test image (build.sh testwifi)
 package main
 
 import (
@@ -18,7 +18,7 @@ import (
 
 const dir = "/wifitest/"
 
-func say(f string, a ...any) { // หน้าทดสอบอ่านผ่าน terminal
+func say(f string, a ...any) { // The test page reads it through the terminal
 	if l, err := os.OpenFile("/run/wifitest.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
 		fmt.Fprintf(l, f+"\n", a...)
 		l.Close()
@@ -73,7 +73,7 @@ func main() {
 	b, err := os.ReadFile(dir + "index.json")
 	must("index", err)
 	must("index", json.Unmarshal(b, &struct{ Modules *map[string]module }{&mods}))
-	if len(os.Args) > 1 { // โหลดทุกโมดูลที่แจก ไดรเวอร์ที่ไม่มีอุปกรณ์ต้องโหลดได้โดยไม่ล้ม
+	if len(os.Args) > 1 { // Loads every module we ship. Drivers without a device must load without crashing
 		time.Sleep(20 * time.Second)
 		var bad []string
 		files, _ := filepath.Glob(dir + "mod/*.ko")
@@ -82,7 +82,7 @@ func main() {
 				bad = append(bad, err.Error())
 			}
 		}
-		say("โหลดโมดูล %d ตัว ไม่ได้ %d ตัว %s", len(files), len(bad), strings.Join(bad, ", "))
+		say("loaded modules: %d failed: %d %s", len(files), len(bad), strings.Join(bad, ", "))
 		return
 	}
 	must("radio", load("mac80211_hwsim", "radios=2"))

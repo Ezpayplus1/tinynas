@@ -19,18 +19,18 @@ func TestKeepTail(t *testing.T) {
 	for i := range 1000 {
 		b = keepTail(b, []byte(strings.Repeat("ก", i%7)+"\n"), 400)
 		if len(b) > 400 {
-			t.Fatal("เกินเพดาน", len(b))
+			t.Fatal("over the limit", len(b))
 		}
 	}
 	if !strings.HasPrefix(string(b), "ก") && b[0] != '\n' || !bytes.HasSuffix(b, []byte("\n")) {
-		t.Fatalf("ต้องเริ่มที่ต้นบรรทัด: %q", b[:8])
+		t.Fatalf("must start at the beginning of a line: %q", b[:8])
 	}
-	if b := keepTail(nil, bytes.Repeat([]byte("x"), 1000), 400); len(b) != 300 { // ไม่มีบรรทัดใหม่เลยก็ต้องตัดได้
+	if b := keepTail(nil, bytes.Repeat([]byte("x"), 1000), 400); len(b) != 300 { // must be able to cut even without a single new line
 		t.Fatal(len(b))
 	}
 }
 
-// fakeTerminal ใช้ท่อแทน shell: ข้อความที่พิมพ์ออกมาทาง in ข้อความจากคำสั่งใส่ทาง out
+// fakeTerminal uses pipes instead of a shell: typed text comes out of in, command output goes into out
 func fakeTerminal(t *testing.T, a *App) (s *termSession, out *os.File) {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -82,30 +82,30 @@ func TestTerminalSocket(t *testing.T) {
 	s, out := fakeTerminal(t, a)
 
 	if _, err := dialTerm(t, srv, "s=wrong", "", s.ticket); err == nil {
-		t.Fatal("ไม่ได้เข้าสู่ระบบแต่ต่อได้")
+		t.Fatal("connected without signing in")
 	}
 	if _, err := dialTerm(t, srv, "s=tok", "http://evil.example", s.ticket); err == nil {
-		t.Fatal("เว็บอื่นต่อได้")
+		t.Fatal("another website could connect")
 	}
-	c, err := dialTerm(t, srv, "s=tok", srv.URL, "เดา")
+	c, err := dialTerm(t, srv, "s=tok", srv.URL, "guess")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, why := readTerm(t, c); why != termEnded {
-		t.Fatal("ตั๋วผิดแต่ต่อได้", why)
+		t.Fatal("connected with a wrong ticket", why)
 	}
 
-	out.WriteString("ก่อนต่อ\n")
+	out.WriteString("before\n")
 	time.Sleep(50 * time.Millisecond)
 	c1, err := dialTerm(t, srv, "s=tok", srv.URL, s.ticket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := readTerm(t, c1); b != "\x1bcก่อนต่อ\n" {
+	if b, _ := readTerm(t, c1); b != "\x1bcbefore\n" {
 		t.Fatalf("%q", b)
 	}
-	out.WriteString("สด\n")
-	if b, _ := readTerm(t, c1); b != "สด\n" {
+	out.WriteString("live\n")
+	if b, _ := readTerm(t, c1); b != "live\n" {
 		t.Fatalf("%q", b)
 	}
 	c2, err := dialTerm(t, srv, "s=tok", srv.URL, s.ticket)
@@ -113,16 +113,16 @@ func TestTerminalSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, why := readTerm(t, c1); why != termMoved {
-		t.Fatal("หน้าเดิมต้องถูกแทนที่", why)
+		t.Fatal("the old page must be replaced", why)
 	}
-	if b, _ := readTerm(t, c2); b != "\x1bcก่อนต่อ\nสด\n" {
-		t.Fatalf("ข้อความขาดหรือซ้ำ %q", b)
+	if b, _ := readTerm(t, c2); b != "\x1bcbefore\nlive\n" {
+		t.Fatalf("text missing or repeated %q", b)
 	}
 
 	old := s.ticket
 	a.dropSessions()
 	if _, why := readTerm(t, c2); why != termLogin || a.terminal.find(old) != nil {
-		t.Fatal("ออกจากระบบแล้วยังต่ออยู่", why)
+		t.Fatal("still connected after signing out", why)
 	}
 }
 
@@ -151,9 +151,9 @@ func TestTerminalFlow(t *testing.T) {
 		b, _ := readTerm(t, c)
 		got += len(b)
 	}
-	select { // ยังไม่ได้บอกว่าแสดงแล้ว คำสั่งต้องถูกชะลอไว้
+	select { // not reported as shown yet, so the command must be slowed down
 	case <-wrote:
-		t.Fatal("ส่งล่วงหน้าไม่จำกัด")
+		t.Fatal("sends ahead without a limit")
 	case <-time.After(200 * time.Millisecond):
 	}
 	for got < total {
@@ -168,14 +168,14 @@ func TestTerminalFlow(t *testing.T) {
 	if got != total {
 		t.Fatal(got)
 	}
-	c.CloseNow() // ปิดหน้าไปแล้ว คำสั่งต้องไม่ค้าง
+	c.CloseNow() // the page is closed, the command must not hang
 	time.Sleep(50 * time.Millisecond)
 	done := make(chan bool)
 	go func() { out.Write(bytes.Repeat([]byte("x\n"), termWindow)); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("ค้างเมื่อไม่มีใครเปิดหน้า")
+		t.Fatal("stuck when nobody has the page open")
 	}
 }
 
@@ -184,15 +184,15 @@ func TestTerminalIdle(t *testing.T) {
 	s := newTermSession(nil, func() bool { return busy }, nil)
 	s.used = time.Now().Add(-time.Hour)
 	if s.idle(termIdle) {
-		t.Fatal("มีงานรันอยู่ ห้ามปิด")
+		t.Fatal("a job is running, must not close")
 	}
 	busy = false
 	if !s.idle(termIdle) {
-		t.Fatal("ไม่ได้ใช้นานแล้วต้องปิด")
+		t.Fatal("must close after long without use")
 	}
 	s.touch()
 	if s.idle(termIdle) {
-		t.Fatal("เพิ่งพิมพ์ ห้ามปิด")
+		t.Fatal("just typed, must not close")
 	}
 }
 
@@ -209,7 +209,7 @@ func TestTerminalNeedsPassword(t *testing.T) {
 		r.Header.Set("Cookie", c.cookie)
 		w := httptest.NewRecorder()
 		if a.handler().ServeHTTP(w, r); w.Code != c.want || a.terminal.cur != nil {
-			t.Errorf("%+v ได้ %d", c, w.Code)
+			t.Errorf("%+v got %d", c, w.Code)
 		}
 	}
 }

@@ -23,21 +23,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ของเสริมที่เครื่องส่วนใหญ่ไม่ได้ใช้: โมดูลเคอร์เนล เฟิร์มแวร์ Wi-Fi และ wpa_supplicant
+// Extras most machines don't need: kernel modules, Wi-Fi firmware and wpa_supplicant.
 //
-// ทั้งหมดเป็น tar.xz ก้อนเดียวบน USB ไม่อยู่ในแรม แตกเฉพาะไฟล์ที่ต้องใช้ตอนที่ต้องใช้ จึงไม่มีผลกับเครื่องที่ไม่มี Wi-Fi
-// ก้อนนี้ต่อท้าย tailscaled.gz เพราะรุ่นก่อน 0.11 รับไฟล์อัปเดตที่มีแค่สองไฟล์ และตรวจ sha256 ของทั้งไฟล์ให้อยู่แล้ว
+// They are one tar.xz on the USB drive, not in memory. Only the needed files are unpacked, when they are needed, so machines without Wi-Fi are not affected.
+// It follows tailscaled.gz in the same file, because versions before 0.11 accept updates with two files only, and they already check the sha256 of the whole file
 //
-//	gzip(tailscaled) | tar.xz | ตำแหน่งที่ tar.xz เริ่ม (8 ไบต์) | extrasMagic
+//	gzip(tailscaled) | tar.xz | where tar.xz starts (8 bytes) | extrasMagic
 
 const extrasMagic = "TNASXTR1"
 
-var extrasSHA string // ของ tar.xz ใส่ตอนบิลด์
+var extrasSHA string // of the tar.xz, set at build time
 
 type extraModule struct {
-	Deps  []string `json:"deps,omitempty"`  // ทุกตัวที่ต้องโหลดก่อน เรียงแล้ว
-	Alias []string `json:"alias,omitempty"` // อุปกรณ์ที่รองรับ
-	After []string `json:"after,omitempty"` // ตัวช่วยที่โมดูลเรียกหาเองทีหลัง
+	Deps  []string `json:"deps,omitempty"`  // everything to load before it, in order
+	Alias []string `json:"alias,omitempty"` // supported devices
+	After []string `json:"after,omitempty"` // helpers the module asks for later by itself
 }
 
 type Extras struct {
@@ -47,10 +47,10 @@ type Extras struct {
 	ready   bool
 	checked bool
 	modules map[string]extraModule
-	fw      map[string]string // ชื่อที่ไดรเวอร์ขอ -> ไฟล์
+	fw      map[string]string // name the driver asks for -> file
 }
 
-// openExtras คืนส่วน tar.xz ในไฟล์
+// openExtras returns the tar.xz part of the file
 func openExtras(archive string) (*os.File, *io.SectionReader, error) {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -58,7 +58,7 @@ func openExtras(archive string) (*os.File, *io.SectionReader, error) {
 	}
 	bad := func() (*os.File, *io.SectionReader, error) {
 		f.Close()
-		return nil, nil, errors.New("ไฟล์ใน USB ไม่มีของเสริม")
+		return nil, nil, errors.New("The extras are missing on the USB drive")
 	}
 	st, err := f.Stat()
 	var end [16]byte
@@ -75,7 +75,7 @@ func openExtras(archive string) (*os.File, *io.SectionReader, error) {
 	return f, io.NewSectionReader(f, at, st.Size()-16-at), nil
 }
 
-// extract ส่งไฟล์ที่ต้องการให้ got ทีละไฟล์ หยุดเมื่อครบ คืนชื่อที่ไม่พบ
+// extract gives the wanted files to got one by one and stops when it has them all. It returns the names not found
 func (x *Extras) extract(want []string, got func(name string, r io.Reader) error) ([]string, error) {
 	f, sec, err := openExtras(x.archive)
 	if err != nil {
@@ -88,7 +88,7 @@ func (x *Extras) extract(want []string, got func(name string, r io.Reader) error
 			return want, err
 		}
 		if hex.EncodeToString(h.Sum(nil)) != extrasSHA {
-			return want, errors.New("ไฟล์ Wi-Fi บน USB เสียหรือไม่ตรงรุ่น เขียน USB ใหม่")
+			return want, errors.New("The Wi-Fi files on the USB drive are damaged or from another version. Write the USB drive again")
 		}
 		x.checked = true
 	}
@@ -157,7 +157,7 @@ func moduleLoaded(name string) bool {
 	return err == nil
 }
 
-// order เรียงโมดูลที่ต้องโหลดจริงพร้อมตัวที่ต้องมาก่อน
+// order lists the modules that really have to be loaded, dependencies first
 func (x *Extras) order(names []string, loaded func(string) bool) (out []string) {
 	var later []string
 	var add func(string)
@@ -174,7 +174,7 @@ func (x *Extras) order(names []string, loaded func(string) bool) (out []string) 
 	for _, n := range names {
 		add(n)
 	}
-	for len(later) > 0 { // ตัวช่วยพึ่งตัวหลักอีกที จึงต่อท้ายหลังตัวหลักเข้าไปแล้ว
+	for len(later) > 0 { // helpers depend on the main module, so they come after it
 		n := later[0]
 		later = later[1:]
 		add(n)
@@ -182,7 +182,7 @@ func (x *Extras) order(names []string, loaded func(string) bool) (out []string) 
 	return
 }
 
-// load โหลดโมดูลพร้อมทุกตัวที่ต้องมาก่อน ตัวที่โหลดแล้วถูกข้าม
+// load loads a module and everything it needs first. Loaded ones are skipped
 func (x *Extras) load(names ...string) error {
 	x.loading.Lock()
 	defer x.loading.Unlock()
@@ -191,9 +191,9 @@ func (x *Extras) load(names ...string) error {
 		return err
 	}
 	var errs error
-	for _, n := range order { // ไม่ถือ x.mu: ไดรเวอร์บางตัวขอเฟิร์มแวร์ก่อนที่ InitModule จะคืน
+	for _, n := range order { // x.mu is not held: some drivers ask for firmware before InitModule returns
 		if err := unix.InitModule(files[n], ""); err != nil && !errors.Is(err, unix.EEXIST) {
-			errs = errors.Join(errs, fmt.Errorf("โหลด %s: %w", n, err))
+			errs = errors.Join(errs, fmt.Errorf("Loading %s: %w", n, err))
 		}
 		delete(files, n)
 	}
@@ -219,12 +219,12 @@ func (x *Extras) files(names []string) (order []string, files map[string][]byte,
 		return
 	})
 	if err == nil && len(left) > 0 {
-		err = fmt.Errorf("ไม่มีโมดูล %s", strings.Join(left, " "))
+		err = fmt.Errorf("Missing module %s", strings.Join(left, " "))
 	}
 	return order, files, err
 }
 
-// matching หาโมดูลที่รองรับอุปกรณ์ alias ของโมดูลเป็นรูปแบบเดียวกับ shell
+// matching finds modules that support a device. A module's alias is a shell pattern
 func (x *Extras) matching(alias string) (out []string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -240,7 +240,7 @@ func (x *Extras) matching(alias string) (out []string) {
 	return
 }
 
-// ---- อุปกรณ์และเฟิร์มแวร์ ----
+// ---- devices and firmware ----
 
 func parseUevent(b []byte) map[string]string {
 	m := map[string]string{}
@@ -252,7 +252,7 @@ func parseUevent(b []byte) map[string]string {
 	return m
 }
 
-// firmware ส่งไฟล์ที่ไดรเวอร์ขอให้เคอร์เนล ถ้าไม่มีต้องบอกทันที ไม่เช่นนั้นไดรเวอร์จะรอหนึ่งนาที
+// firmware gives the kernel the file a driver asked for. If there is none it must say so at once, or the driver waits a minute
 func (x *Extras) firmware(dir, name string) {
 	set := func(v string) error { return os.WriteFile(dir+"/loading", []byte(v), 0) }
 	x.mu.Lock()
@@ -280,7 +280,7 @@ func (x *Extras) firmware(dir, name string) {
 	}
 }
 
-// watchDevices โหลดไดรเวอร์ Wi-Fi ของอุปกรณ์ที่มีอยู่และที่เสียบเข้ามาทีหลัง และส่งเฟิร์มแวร์ตามที่ไดรเวอร์ขอ
+// watchDevices loads Wi-Fi drivers for devices that are present or plugged in later, and sends the firmware the drivers ask for
 func (x *Extras) watchDevices() {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, unix.NETLINK_KOBJECT_UEVENT)
 	if err == nil {
@@ -293,7 +293,7 @@ func (x *Extras) watchDevices() {
 	}
 	tried := map[string]bool{}
 	found := make(chan string, 256)
-	go func() { // แยกจากตัวอ่าน เพราะโหลดไดรเวอร์แล้วไดรเวอร์จะขอเฟิร์มแวร์กลับมาทันที
+	go func() { // apart from the reader, because a driver asks for firmware as soon as it is loaded
 		for alias := range found {
 			for _, m := range x.matching(alias) {
 				if tried[m] {
@@ -311,7 +311,7 @@ func (x *Extras) watchDevices() {
 		for _, pat := range []string{"/sys/bus/pci/devices/*/modalias", "/sys/bus/usb/devices/*/modalias"} {
 			files, _ := filepath.Glob(pat)
 			for _, f := range files {
-				if _, err := os.Stat(filepath.Dir(f) + "/driver"); err != nil { // ที่มีแล้วใช้ไดรเวอร์ในเคอร์เนล
+				if _, err := os.Stat(filepath.Dir(f) + "/driver"); err != nil { // existing ones use drivers built into the kernel
 					found <- sysStr(f)
 				}
 			}
@@ -331,7 +331,7 @@ func (x *Extras) watchDevices() {
 			logf("devices: %v", err)
 			return
 		}
-		if a, ok := from.(*unix.SockaddrNetlink); !ok || a.Pid != 0 { // ข้อความจากเคอร์เนลเท่านั้น
+		if a, ok := from.(*unix.SockaddrNetlink); !ok || a.Pid != 0 { // only messages from the kernel
 			continue
 		}
 		ev := parseUevent(buf[:n])

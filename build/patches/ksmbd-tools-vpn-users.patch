@@ -1,5 +1,5 @@
-TinyNAS: ผู้ที่ต่อมาจากช่วง IP ของ VPN (100.64.0.0/10 และ fd7a:115c:a1e0::/48) เข้าแชร์ได้เฉพาะผู้ใช้ที่มีชื่อใน
-/etc/ksmbd/vpn.users อ่านไฟล์ไม่ได้ = ไม่ให้เข้า
+TinyNAS: people connecting from the VPN's IP ranges (100.64.0.0/10 and fd7a:115c:a1e0::/48) can only open shares if their name is in
+/etc/ksmbd/vpn.users. If the file can't be read, nobody gets in
 --- a/tools/management/tree_conn.c
 +++ b/tools/management/tree_conn.c
 @@ -16,6 +16,48 @@

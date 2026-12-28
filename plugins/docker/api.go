@@ -18,10 +18,10 @@ import (
 	"time"
 )
 
-// engineAPI คุยกับ dockerd ทาง unix socket ใช้แค่ไม่กี่คำสั่ง จึงไม่ต้องพาไลบรารีของ Docker มาทั้งชุด
+// engineAPI talks to dockerd through a unix socket. It only needs a few commands, so the whole Docker library isn't included
 type engineAPI struct{ c *http.Client }
 
-var errNoDocker = errors.New("ติดต่อ Docker ไม่ได้")
+var errNoDocker = errors.New("Can't reach Docker")
 
 func newAPI(path string) *engineAPI {
 	return &engineAPI{&http.Client{Transport: &http.Transport{DisableCompression: true,
@@ -54,7 +54,7 @@ func (d *engineAPI) open(ctx context.Context, method, path string, body any) (*h
 	r, err := d.c.Do(q)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, errors.New("Docker ใช้เวลานานเกินไป")
+			return nil, errors.New("Docker took too long")
 		}
 		return nil, errNoDocker
 	}
@@ -118,7 +118,7 @@ func (d *engineAPI) containers(ctx context.Context) (l []container, err error) {
 	return
 }
 
-// demux อ่านข้อความที่ Docker ส่งรวม stdout กับ stderr มา ถ้าคอนเทนเนอร์มี tty จะไม่มีหัวกำกับ
+// demux reads the mixed stdout and stderr Docker sends. With a tty the container's output has no headers
 func demux(r io.Reader, limit int) string {
 	raw, _ := io.ReadAll(io.LimitReader(r, 16<<20))
 	var out []byte
@@ -148,27 +148,23 @@ func (d *engineAPI) logs(ctx context.Context, id string) (string, error) {
 	return demux(r.Body, 256<<10), nil
 }
 
-func (d *engineAPI) exec(ctx context.Context, id, cmd string) (string, error) {
+func (d *engineAPI) exec(ctx context.Context, id, cmd string) (out string, late bool, err error) {
 	var x struct{ Id string }
 	if err := d.call(ctx, "POST", "/containers/"+url.PathEscape(id)+"/exec", map[string]any{"AttachStdout": true, "AttachStderr": true, "Cmd": []string{"sh", "-c", cmd}}, &x); err != nil {
-		return "", err
+		return "", false, err
 	}
 	r, err := d.open(ctx, "POST", "/exec/"+x.Id+"/start", map[string]any{"Detach": false, "Tty": false})
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer r.Body.Close()
-	out := demux(r.Body, 256<<10)
-	if ctx.Err() != nil {
-		out += "\n(หยุดรอ เกินหนึ่งนาที คำสั่งอาจยังทำงานอยู่ในคอนเทนเนอร์)"
-	}
-	return out, nil
+	return demux(r.Body, 256<<10), ctx.Err() != nil, nil
 }
 
-// ---- ผู้ช่วยที่เป็น root ----
+// ---- the helper that is root ----
 
-// หน้าเว็บนี้ไม่ได้เป็น root แต่ไฟล์ที่คอนเทนเนอร์สร้างส่วนใหญ่เป็นของ root จึงลบหรือเปลี่ยนเจ้าของเองไม่ได้
-// ทางออกที่ใช้ได้ทั้งใน TinyNAS OS และบน Linux คือให้ Docker เปิดโปรแกรมนี้เองในคอนเทนเนอร์ที่ไม่มีเครือข่ายและเห็นแค่โฟลเดอร์เดียว
+// This web page isn't root, but most files made by containers belong to root, so it can't delete them or change their owner.
+// What works both in TinyNAS OS and on Linux is to let Docker start this same program in a container without a network that sees only one folder
 
 func helperImage(exe []byte) (tag string, archive io.Reader) {
 	var layer bytes.Buffer

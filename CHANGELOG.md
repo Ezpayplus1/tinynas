@@ -1,96 +1,105 @@
-# บันทึกการเปลี่ยนแปลง
+# Changelog
+
+## 0.14.0
+- English is now the default language everywhere: the web pages, messages, notifications, plugins, the Linux installer, the documentation and the source code
+- You can switch to Thai. The language chosen on the admin page applies to the NAS, its notifications and new visitors. On the file page each person can choose their own ([guide](docs/GUIDE.md#language))
+- The Linux installer speaks Thai on a machine set to Thai
+- More languages can be added with one file ([how](docs/BUILD.md#translations)), and plugins can carry their own translations ([how](docs/PLUGINS.md#translations))
+- All plugins have new versions with English text. The old versions still work, but show Thai
+
+**After updating, the pages are in English until you change them.** For Thai: admin page → This NAS → Language → ไทย. Settings, users and files stay as they were, and you can go back to 0.13.
 
 ## 0.13.0
-**ดูแลง่ายขึ้น**
-- บอกเมื่อมีรุ่นใหม่ และอัปเดตทั้งระบบกับปลั๊กอินด้วยปุ่มในหน้าผู้ดูแล ไฟล์ที่โหลดต้องมีลายเซ็นของผู้ออกรุ่น ไม่ติดตั้งเองและปิดการตรวจได้ ([คู่มือ](docs/GUIDE.md#อัปเดต-ตั้งแต่-040))
-- สำรองการตั้งค่าแบบเข้ารหัส NAS เก็บสำเนาไว้ในดิสก์ข้อมูลเอง USB พังแล้วกู้ผู้ใช้ แชร์ และ VPN กลับมาได้ด้วยรหัสผู้ดูแลเดิม ([คู่มือ](docs/GUIDE.md#สำรองและกู้คืนการตั้งค่า))
-- เตือนเมื่อ NAS ดับ ผ่านบริการข้างนอกเช่น healthchecks.io ([คู่มือ](docs/GUIDE.md#เตือนเมื่อ-nas-ดับ))
-- แบบ USB ต่อ UPS ผ่านสาย USB ได้ ไฟดับแล้วปิดเครื่องเองก่อนแบตหมด ([คู่มือ](docs/GUIDE.md#ups))
-- รหัสสองชั้นหน้าผู้ดูแล พร้อมรหัสกู้คืน ([คู่มือ](docs/GUIDE.md#รหัสสองชั้นหน้าผู้ดูแล))
+**Easier to look after**
+- Tells you about new versions, and updates the system and plugins with a button on the admin page. Downloads must be signed by the publisher. It never installs by itself, and you can turn the check off ([guide](docs/GUIDE.md#updating-from-040))
+- Encrypted settings backup. The NAS keeps a copy on the data disks, so if the USB drive fails you get users, shares and VPN back with the old admin password ([guide](docs/GUIDE.md#back-up-and-restore-settings))
+- Alerts you when the NAS is down, through an outside service such as healthchecks.io ([guide](docs/GUIDE.md#alert-when-the-nas-is-down))
+- The USB version works with a UPS connected by USB and shuts down before the battery runs out ([guide](docs/GUIDE.md#ups))
+- Two-step sign-in for the admin page, with recovery codes ([guide](docs/GUIDE.md#two-step-sign-in-for-the-admin-page))
 
-**ใช้ได้มากขึ้น**
-- ลิงก์แชร์ไฟล์หรือโฟลเดอร์ที่หมดอายุเอง ให้คนนอกบ้านเปิดได้ถ้าผู้ดูแลเปิดไว้ ([คู่มือ](docs/GUIDE.md#ลิงก์แชร์ชั่วคราว))
-- ภาพตัวอย่างในหน้าไฟล์
-- จำกัดพื้นที่ต่อแชร์ ([คู่มือ](docs/GUIDE.md#จำกัดพื้นที่ของแชร์))
-- ปลั๊กอินใหม่ Time Machine สำหรับสำรอง Mac ([คู่มือ](docs/GUIDE.md#time-machine-สำรอง-mac)) ยังไม่ได้ลองกับ Mac จริง
+**Does more**
+- Links to files or folders that expire by themselves. People outside can open them if the admin allows it ([guide](docs/GUIDE.md#temporary-share-links))
+- Previews on the file page
+- Space limits per share ([guide](docs/GUIDE.md#limit-the-space-of-a-share))
+- A new Time Machine plugin for backing up Macs ([guide](docs/GUIDE.md#time-machine-mac-backup)). Not yet tried with a real Mac
 
-การขึ้นมา 0.13.0 ครั้งนี้ยังต้องอัปเดตจากไฟล์เหมือนเดิม หลังจากนั้นใช้ปุ่มได้ การตั้งค่าเดิมอยู่ครบ
-หลังอัปเดต ให้ออกจากระบบแล้วเข้าหน้าผู้ดูแลใหม่หนึ่งครั้ง เพื่อให้ NAS เริ่มสำรองการตั้งค่า
-ถ้าย้อนกลับไปรุ่นเก่า รหัสสองชั้นจะไม่ถูกถาม ลิงก์แชร์เปิดไม่ได้ และจุดกู้คืนใหม่จะไม่มีไฟล์ของแชร์ที่เคยจำกัดพื้นที่ ถ้าแก้ค่าใด ๆ ในรุ่นเก่า ต้องตั้งขีดจำกัด รหัสสองชั้น และเตือนเมื่อ NAS ดับใหม่เมื่อกลับมา
+Moving to 0.13.0 still needs a file update. After that you can use the button. Your settings are kept.
+After updating, sign out and sign in to the admin page once so the NAS starts backing up its settings.
+If you go back to an older version, the second code isn't asked for, share links don't open, and new restore points leave out shares that had a space limit. If you change any setting in the older version, set limits, two-step sign-in and the down alert again when you return.
 
 ## 0.12.0
-- ปลั๊กอินโฮสต์เว็บเปิดให้คนนอกบ้านเห็นได้ ด้วยลิงก์คงที่ผ่าน Tailscale Funnel ไม่ต้องมีโดเมนและไม่ต้องตั้งเราเตอร์ ค่าเริ่มต้นคือปิด คนนอกเข้าถึงได้แค่ไฟล์ในแชร์ของเว็บ ([คู่มือ](docs/GUIDE.md#เปิดให้คนนอกบ้านเห็น))
-- บน Linux ที่มี Tailscale อยู่แล้ว ค่า `tailscale serve` และ `funnel` ของเครื่องไม่ถูกแตะ และพอร์ตของ TinyNAS ถูกถอนออกเมื่อหยุดหรือถอนการติดตั้ง
-- ปลั๊กอินขอช่อง `web.public` ได้ ([คู่มือ](docs/PLUGINS.md#หน้าเว็บ))
+- The web hosting plugin can be opened to people outside, with a permanent link through Tailscale Funnel. No domain or router setup is needed. It is off by default, and outsiders only reach the files in the website's share ([guide](docs/GUIDE.md#let-people-outside-see-it))
+- On a Linux machine that already has Tailscale, its own `tailscale serve` and `funnel` settings aren't touched, and the TinyNAS port is removed when TinyNAS stops or is uninstalled
+- Plugins can ask for `web.public` ([guide](docs/PLUGINS.md#web-page))
 
-ต้องอัปเดต**สองอย่าง**: ตัว NAS เป็น 0.12.0 และปลั๊กอินโฮสต์เว็บเป็น 1.1.0 การตั้งค่าเดิมอยู่ครบ
+You need to update **two things**: the NAS to 0.12.0 and the web hosting plugin to 1.1.0. Your settings are kept.
 
 ## 0.11.0
-- ปลั๊กอิน Docker: รันแอปจากอิมเมจด้วยแบบฟอร์มหรือไฟล์ compose อัปเดต ดูบันทึก และรันคำสั่งในแอปได้จากหน้าเว็บ แบบ USB มี Docker มาให้ในปลั๊กอิน ส่วนบน Linux ใช้ Docker ของเครื่อง ([คู่มือ](docs/GUIDE.md#docker))
-- บน Linux อัปเดตและย้อนรุ่นจากหน้าเว็บได้เหมือนแบบ USB ส่งไฟล์ `.run` แล้วรุ่นใหม่ที่ทำงานไม่ครบจะกลับรุ่นเดิมเอง ปิดได้ด้วย `--no-web-update` ([คู่มือ](docs/LINUX.md#อัปเดต))
-- เลือก RAID ได้: JBOD, RAID 0, RAID 1 สองหรือสามสำเนา และ RAID 10 เพิ่มดิสก์หรือเปลี่ยนแบบทีหลังได้โดยไฟล์อยู่ครบ ([คู่มือ](docs/GUIDE.md#เลือก-raid))
-- ใช้ IPv6 ได้ทั้งหน้าเว็บ SMB และปลั๊กอิน เข้าได้เฉพาะในบ้านและ VPN
-- แบบ USB ใช้ Wi-Fi ได้ ตั้งจากหน้าเว็บ หรือวางไฟล์ `wifi.txt` ใน USB ถ้าเครื่องไม่มีช่องสายแลน ([คู่มือ](docs/GUIDE.md#wi-fi))
-- แก้: ไฟดับระหว่างส่งไฟล์อัปเดตแล้วที่ใน USB บูตหายไป จนอัปเดตครั้งต่อไปบอกว่าที่เต็ม ตอนนี้คืนให้เองเมื่อเปิดเครื่อง
-- Terminal: `ping`, `netstat` และ `nslookup` ใช้กับ IPv6 ได้
-- แก้: ถ้าหน้าผู้ดูแลแสดงข้อมูลบางอย่างไม่ได้ จะบอกสาเหตุ แทนที่จะค้างที่หน้าเข้าสู่ระบบ
+- Docker plugin: run apps from images with a form or a compose file, update them, read their logs and run commands in them from the web page. The USB version brings Docker in the plugin, and on Linux it uses the machine's own Docker ([guide](docs/GUIDE.md#docker))
+- On Linux, update and go back a version from the web page like the USB version. Send a `.run` file, and a version that doesn't work fully is undone by itself. Turn this off with `--no-web-update` ([guide](docs/LINUX.md#updating))
+- Choose a RAID type: JBOD, RAID 0, RAID 1 with two or three copies, and RAID 10. You can add disks or change the type later and keep your files ([guide](docs/GUIDE.md#choose-a-raid-type))
+- IPv6 for the web pages, SMB and plugins, only from home and over VPN
+- The USB version supports Wi-Fi. Set it up on the web page, or with a `wifi.txt` file on the USB drive if the machine has no network port ([guide](docs/GUIDE.md#wi-fi))
+- Fixed: after a power cut while sending an update file, space on the boot USB drive was lost until the next update said it was full. It is now recovered at startup
+- Terminal: `ping`, `netstat` and `nslookup` work with IPv6
+- Fixed: if the admin page can't show something, it now says why instead of getting stuck on the sign-in page
 
-แบบ USB อัปเดตจาก 0.4 ขึ้นไปได้จากหน้าเว็บด้วยไฟล์ `.update` ซึ่งใหญ่ขึ้นเป็นราว 36 MB เพราะมีไดรเวอร์ Wi-Fi
-บน Linux การขึ้นจาก 0.10 มา 0.11 ต้องรันไฟล์ `.run` ทับอีกครั้งเดียว หลังจากนั้นอัปเดตจากหน้าเว็บได้
-**บน Linux คนที่รู้รหัสผู้ดูแล NAS จะเปลี่ยนโปรแกรมที่รันเป็น root ได้** ผ่านการอัปเดตจากหน้าเว็บและปลั๊กอิน Docker ถ้าไม่ต้องการ ให้ติดตั้งด้วย `--no-web-update`
-ถ้าย้อนกลับไปรุ่นเก่า Wi-Fi จะใช้ไม่ได้และต้องต่อสายแลน ส่วน RAID แบบใหม่ยังเปิดไฟล์ได้ แต่อย่าสั่งเปลี่ยนหรือเพิ่มดิสก์จากรุ่นเก่า
+The USB version updates from 0.4 or later on the web page with the `.update` file, which is now about 36 MB because it includes Wi-Fi drivers.
+On Linux, moving from 0.10 to 0.11 means running the `.run` file over the old version once. After that you can update from the web page.
+**On Linux, someone who knows the NAS admin password can replace a program that runs as root**, through web updates and the Docker plugin. If you don't want that, install with `--no-web-update`.
+If you go back to an older version, Wi-Fi stops working and you need a cable. Files on the new RAID types still open, but don't change or add disks from the older version.
 
 ## 0.10.0
-- หน้าเว็บไฟล์: ลากไฟล์และโฟลเดอร์เพื่อย้ายได้ ทั้งด้วยเมาส์และนิ้ว ย้ายหลายรายการและย้ายข้ามแชร์ได้ มีปุ่ม "ย้าย" และ "เลิกทำ" ชื่อซ้ำไม่ทับของเดิม
-- หน้าเว็บไฟล์: ดูรายละเอียดของไฟล์ โฟลเดอร์ และทั้งแชร์ มีแถบบอกว่าอยู่ในโฟลเดอร์ไหน และคลิกขวาเปิดเมนูได้
-- สิทธิ์ของแชร์ตั้งได้รายคนเป็น แก้ไขได้ / ดูอย่างเดียว / เข้าไม่ได้ ใช้กับ SMB หน้าเว็บ และ WebDAV เหมือนกัน ([คู่มือ](docs/GUIDE.md#สิทธิ์ของแชร์))
-- ปลั๊กอิน WebDAV 1.1.0 รองรับแชร์ที่ดูได้อย่างเดียว ปลั๊กอินอื่นไม่เปลี่ยน
-- ติดตั้งและอัปเดตบน Linux ด้วย `git clone` ได้ ไม่ต้องบิลด์เอง ([คู่มือ](docs/LINUX.md#ติดตั้ง))
-- แก้: กดไฟล์ PDF ในหน้าเว็บไฟล์แล้วไม่เปิด
-- แก้: ส่งไฟล์อัปเดตแล้วรอนาน เดิมเขียน USB บูตราว 39,000 ครั้งต่อการอัปเดต เหลือราว 300 ครั้ง จึงเร็วขึ้นมากและ USB สึกน้อยลง ไฟดับระหว่างเขียนยังกลับรุ่นเดิมได้เหมือนเดิม
+- File page: drag files and folders to move them, with a mouse or a finger. You can move several at once and move between shares. There are "Move" and "Undo" buttons, and a taken name never overwrites a file
+- File page: see details of a file, a folder or a whole share. A bar shows which folder you are in, and right-click opens the menu
+- Set access to a share per person: can edit, view only or no access. It applies the same way to SMB, the web page and WebDAV ([guide](docs/GUIDE.md#access-to-shares))
+- WebDAV plugin 1.1.0 supports view-only shares. Other plugins didn't change
+- Install and update on Linux with `git clone`, without building ([guide](docs/LINUX.md#install))
+- Fixed: PDF files didn't open on the file page
+- Fixed: a long wait after sending an update file. Each update used to write to the boot USB drive about 39,000 times, now about 300, so it is much faster and wears the drive less. A power cut while writing still brings back the old version
 
-อัปเดตจาก 0.4 ขึ้นไปได้จากหน้าเว็บด้วยไฟล์ `.update` ส่วนแบบติดตั้งบน Linux ให้รันไฟล์ `.run` ใหม่ทับ แชร์เดิมมีสิทธิ์เท่าเดิม
-การอัปเดตมา 0.10.0 ครั้งนี้ยังรอนานเหมือนเดิม เพราะรุ่นเก่าเป็นตัวเขียน USB บางตัวอาจใช้หลายนาที อย่าเพิ่งปิดหน้าเว็บ
-ถ้าย้อนกลับไปรุ่นเก่า คนที่ "ดูอย่างเดียว" จะเข้าแชร์นั้นไม่ได้ ไม่ได้กลายเป็นแก้ไขได้
+Update from 0.4 or later on the web page with the `.update` file. On Linux, run the new `.run` file over the old version. Shares keep the same access.
+The update to 0.10.0 itself is still slow, because the old version does the writing. It can take several minutes on some USB drives, so keep the page open.
+If you go back to an older version, people with view-only access can't open that share. They don't become able to edit.
 
 ## 0.9.0
-- ติดตั้งบน Linux ที่มีอยู่แล้วได้ด้วยไฟล์เดียว `tinynas-0.9.0-linux.run` ทำงานเป็นบริการหนึ่งในเครื่อง ไม่แตะเครือข่าย ไฟร์วอลล์ หรือโปรแกรมเดิม และถอนออกได้หมด ([คู่มือ](docs/LINUX.md))
-- บน Linux ใช้พื้นที่ว่างในเครื่องเป็นที่เก็บข้อมูลได้ ไม่ต้องมีดิสก์ว่างทั้งลูก และขยายทีหลังได้
-- ปลั๊กอินที่พอร์ตชนกับโปรแกรมอื่นลองเปิดใหม่เองเมื่อพอร์ตว่าง
-- สร้างที่เก็บข้อมูลหรือเปลี่ยนดิสก์แล้วล้างตารางพาร์ทิชันเดิมให้แน่นอน ของเดิมอาจค้างในไดรฟ์บางรุ่น ทำให้เครื่องอื่นเห็นพาร์ทิชันเก่าทับอยู่บนข้อมูล
-- ก่อนเลือกดิสก์ หน้าผู้ดูแลบอกถ้าเป็นดิสก์ของ Windows
-- Terminal: เน็ตช้าแล้วกดเปิดไม่ติดโดยไม่มีข้อความบอก แก้แล้ว
+- Installs on an existing Linux with one file, `tinynas-0.9.0-linux.run`. It runs as one service, doesn't touch the network, firewall or other programs, and can be removed completely ([guide](docs/LINUX.md))
+- On Linux, use free space on the machine as storage without an empty disk, and add more later
+- A plugin whose port is taken by another program tries again when the port is free
+- Creating storage or replacing a disk now always clears the old partition table. On some drives the old one could stay, and other machines would see old partitions on top of the data
+- The admin page tells you when a disk belongs to Windows before you choose it
+- Terminal: fixed the open button doing nothing, without a message, on a slow connection
 
-รุ่นที่บูตจาก USB อัปเดตจาก 0.4 ขึ้นไปได้จากหน้าเว็บด้วยไฟล์ `.update` และย้อนกลับได้ การใช้งานเหมือน 0.8.0
+The USB version updates from 0.4 or later on the web page with the `.update` file and can go back. It works the same as 0.8.0.
 
 ## 0.8.0
-- Terminal ในหน้าผู้ดูแล ใช้ได้ทั้งคอมและมือถือ ต้องใส่รหัสผู้ดูแลทุกครั้งที่เปิด และคำสั่งที่รันอยู่ทำต่อแม้ปิดหน้า
-- คำสั่ง `reboot` และ `poweroff` ใน terminal ปิดเครื่องอย่างปลอดภัย
+- A terminal on the admin page, for computers and phones. It asks for the admin password every time, and running commands go on after you close the page
+- The `reboot` and `poweroff` commands in the terminal shut down safely
 
-อัปเดตจาก 0.4 ขึ้นไปได้จากหน้าเว็บด้วยไฟล์ `.update` และย้อนกลับได้
+Update from 0.4 or later on the web page with the `.update` file. You can go back.
 
 ## 0.7.0
-- ระบบปลั๊กอิน: ติดตั้งจากไฟล์ `.tnp` ในหน้าผู้ดูแล แต่ละตัวทำงานในกล่องแยก เห็นเฉพาะแชร์ที่เลือกให้ และมีเพดานแรม
-- ปลั๊กอินชุดแรก: โฮสต์เว็บ, WebDAV, สำรองนอกบ้าน, ดูหนังบนทีวี (DLNA), ซิงก์ไฟล์ (Syncthing)
-- ไฟร์วอลล์ปิดทุกพอร์ตที่ระบบหรือปลั๊กอินที่เปิดอยู่ไม่ได้ประกาศไว้
+- Plugins: install `.tnp` files on the admin page. Each one runs in its own sandbox, only sees the shares you choose and has a memory limit
+- The first plugins: web hosting, WebDAV, offsite backup, media for TVs (DLNA) and file sync (Syncthing)
+- The firewall closes every port that the system or a running plugin hasn't declared
 
-อัปเดตจาก 0.4 ขึ้นไปได้จากหน้าเว็บด้วยไฟล์ `.update` และย้อนกลับได้ ปลั๊กอินเก็บในดิสก์ข้อมูล รุ่นเก่ามองไม่เห็นและไม่แตะ
+Update from 0.4 or later on the web page with the `.update` file. You can go back. Plugins live on the data disks, where older versions don't see or touch them.
 
 ## 0.6.0
-- แอปบนมือถือ (PWA) พร้อมแจ้งเตือนในแอป ผ่าน HTTPS ของ Tailscale
-- อิมเมจ 0.2-0.5 มีใบรับรองของเครื่องที่ใช้บิลด์ปนอยู่ในรายการที่เชื่อถือ แก้แล้ว ให้อัปเดต
+- A phone app (PWA) with notifications, over Tailscale's HTTPS
+- Images from 0.2 to 0.5 had a certificate from the build machine in their trusted list. This is fixed, so please update
 
 ## 0.5.0
-- เปิดไฟล์ผ่านเบราว์เซอร์ ใช้บนมือถือได้โดยไม่ต้องลงแอป
+- Open files in a browser, so phones need no app
 
 ## 0.4.0
-- อัปเดตจากหน้าเว็บแบบย้อนกลับเองได้, IP คงที่, เฟิร์มแวร์การ์ดแลน
+- Updates from the web page that undo themselves, static IP, network card firmware
 
 ## 0.3.0
-- จุดกู้คืนอัตโนมัติ, ตรวจสุขภาพดิสก์, แจ้งเตือนผ่าน ntfy
+- Automatic restore points, disk health checks, notifications through ntfy
 
 ## 0.2.0
-- เข้าจากนอกบ้านผ่าน Tailscale
+- Access from anywhere through Tailscale
 
 ## 0.1.0
-- รุ่นแรก: Btrfs, SMB, หน้าผู้ดูแล
+- First version: Btrfs, SMB and the admin page

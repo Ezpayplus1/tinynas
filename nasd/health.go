@@ -59,37 +59,37 @@ func judge(r smartReport) DiskHealth {
 			r.Status.Passed = false
 		}
 		if n.MediaErrs > 0 {
-			warn("ข้อผิดพลาดของหน่วยความจำ %d ครั้ง", n.MediaErrs)
+			warn("%d memory error(s)", n.MediaErrs)
 		}
 		if n.Used >= 90 {
-			warn("ใช้อายุการเขียนไปแล้ว %d%%", n.Used)
+			warn("%d%% of its write life used", n.Used)
 		}
 	}
 	for _, a := range r.ATA.Table {
-		if v := a.Raw.Value & 0xffffffff; v > 0 { // บางยี่ห้อใส่ข้อมูลอื่นไว้ในไบต์บน
+		if v := a.Raw.Value & 0xffffffff; v > 0 { // some brands put other data in the upper bytes
 			switch a.ID {
 			case 5:
-				warn("เซกเตอร์เสียที่ย้ายแล้ว %d จุด", v)
+				warn("%d bad sector(s) moved", v)
 			case 197:
-				warn("เซกเตอร์ที่อ่านไม่ได้และรอย้าย %d จุด", v)
+				warn("%d unreadable sector(s) waiting to be moved", v)
 			case 198:
-				warn("เซกเตอร์ที่แก้ไม่ได้ %d จุด", v)
+				warn("%d sector(s) can't be corrected", v)
 			}
 		}
 	}
 	if h.Temp >= hot {
-		warn("ร้อน %d°C", h.Temp)
+		warn("Hot, %d°C", h.Temp)
 	}
 	if !r.Status.Passed {
 		h.Level = "fail"
-		h.Issues = append([]string{"ดิสก์แจ้งว่ากำลังจะพัง ควรเปลี่ยนโดยเร็ว"}, h.Issues...)
+		h.Issues = append([]string{"The disk reports that it is about to fail. Replace it soon"}, h.Issues...)
 	}
 	return h
 }
 
 type Smart struct {
 	mu sync.Mutex
-	m  map[string]DiskHealth // key: ชื่อ+seq กันผลของลูกเก่าติดไปกับลูกใหม่
+	m  map[string]DiskHealth // key: name+seq, so results of an old disk don't stick to a new one
 }
 
 func diskKey(d Disk) string { return d.Name + "/" + d.Seq }
@@ -100,7 +100,7 @@ func (s *Smart) check(disks []Disk) {
 		if d.Use == "boot" {
 			continue
 		}
-		// -n standby: ไม่ปลุกดิสก์ที่หลับ  smartctl คืนรหัสไม่ใช่ 0 แม้อ่านได้ จึงดูที่ JSON แทน
+		// -n standby: don't wake sleeping disks. smartctl may return non-zero even when it worked, so look at the JSON
 		out, _ := output(time.Minute, "/bin/smartctl", "-j", "-H", "-A", "-n", "standby", "/dev/"+d.Name)
 		var r smartReport
 		h := DiskHealth{Level: "unknown", Issues: []string{}}
@@ -126,7 +126,7 @@ func (s *Smart) get(d Disk) (DiskHealth, bool) {
 	return h, ok
 }
 
-// ---- ตรวจข้อมูลทั้งพูล (scrub) ----
+// ---- checking the whole pool (scrub) ----
 
 const (
 	scrubEvery = 30 * 24 * time.Hour
@@ -137,7 +137,7 @@ type ScrubStatus struct {
 	Running       bool      `json:"running"`
 	Progress      string    `json:"progress,omitempty"`
 	Last          time.Time `json:"last"`
-	Checked       bool      `json:"checked"` // false = ยังไม่เคยตรวจ (Last คือวันที่เริ่มนับ)
+	Checked       bool      `json:"checked"` // false = never checked (Last is when counting started)
 	Corrected     uint64    `json:"corrected"`
 	Uncorrectable uint64    `json:"uncorrectable"`
 	Error         string    `json:"error,omitempty"`
@@ -156,7 +156,7 @@ func (s *Scrub) status() ScrubStatus {
 	return s.st
 }
 
-// load อ่านผลครั้งก่อนจากพูล พูลที่ไม่เคยมีบันทึกเริ่มนับ 30 วันจากวันนี้
+// load reads the last result from the pool. A pool without one starts counting 30 days from today
 func (s *Scrub) load(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -187,7 +187,7 @@ func (s *Scrub) saveLocked() {
 	}
 }
 
-// due: ถึงกำหนด หรือบันทึกอยู่ในอนาคต (นาฬิกาเคยเพี้ยน)
+// due: time has come, or the record is in the future (the clock was wrong once)
 func (s ScrubStatus) due(now time.Time) bool {
 	return !s.Running && !s.Last.IsZero() && (now.Sub(s.Last) >= scrubEvery || s.Last.Sub(now) > 24*time.Hour)
 }
@@ -196,7 +196,7 @@ func (s *Scrub) start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.st.Running {
-		return errors.New("กำลังตรวจอยู่แล้ว")
+		return errors.New("A check is already running")
 	}
 	if err := run(time.Minute, "/bin/btrfs", "scrub", "start", dataDir); err != nil {
 		return err
@@ -229,7 +229,7 @@ func (s *Scrub) watch(done chan struct{}) {
 		s.mu.Lock()
 		s.st.Running, s.st.Progress = false, ""
 		if err != nil || m == nil || m[1] != "finished" {
-			s.st.Error = "ตรวจไม่จบ จะเริ่มใหม่ภายหลัง"
+			s.st.Error = "The check didn't finish. It will start again later"
 		} else {
 			s.st.Last, s.st.Checked, s.st.Error = time.Now(), true, ""
 			s.st.Corrected, s.st.Uncorrectable = parseScrub(raw)

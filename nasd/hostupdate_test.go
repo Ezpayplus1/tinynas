@@ -35,7 +35,7 @@ func runFile(version string, files ...entry) []byte {
 	}
 	t.Close()
 	z.Close()
-	return append(fmt.Appendf(nil, "#!/bin/sh\n# ตัวติดตั้ง TinyNAS\n# tinynas-linux amd64 %s %x\nexit 0\n__PAYLOAD__\n", version, sha256.Sum256(p.Bytes())), p.Bytes()...)
+	return append(fmt.Appendf(nil, "#!/bin/sh\n# TinyNAS installer\n# tinynas-linux amd64 %s %x\nexit 0\n__PAYLOAD__\n", version, sha256.Sum256(p.Bytes())), p.Bytes()...)
 }
 
 func goodRun(version string, extra ...entry) []byte {
@@ -50,30 +50,30 @@ func TestReceiveRunBad(t *testing.T) {
 	flip := bytes.Clone(good)
 	flip[len(flip)-20] ^= 1
 	for what, b := range map[string][]byte{
-		"ขาดท้าย":         good[:len(good)-30],
-		"เพี้ยนหนึ่งบิต":  flip,
-		"รุ่นไม่ตรงหัว":   bytes.Replace(good, []byte("amd64 0.11.0 "), []byte("amd64 0.12.0 "), 1),
-		"รุ่นเก่า":        []byte("#!/bin/sh\n# ตัวติดตั้ง TinyNAS 0.10.0\n__PAYLOAD__\nxx"),
-		"ไฟล์ของแบบ USB":  bundle(info("tinynas", "amd64", "2", "K", "T"), part{"kernel", "K"}, part{"tailscaled.gz", "T"}),
-		"ว่าง":            nil,
-		"ออกนอกโฟลเดอร์":  goodRun("0.11.0", entry{name: "../evil", body: "x", mode: 0755}),
-		"ที่อยู่เต็ม":     goodRun("0.11.0", entry{name: "/evil", body: "x", mode: 0755}),
-		"ลิงก์ออกข้างนอก": goodRun("0.11.0", entry{name: "./x", link: "/etc"}, entry{name: "./x/evil", body: "x", mode: 0755}),
-		"ลิงก์ขึ้นบน":     goodRun("0.11.0", entry{name: "./x", link: ".."}, entry{name: "./x/evil", body: "x", mode: 0755}),
-		"สคริปต์อื่น":     []byte("#!/bin/sh\necho hi\n"),
-		"ไม่มี info":      runFile("0.11.0", bin),
-		"ไม่มี nasd":      runFile("0.11.0", entry{name: "./info.json", body: `{"name":"tinynas-linux","arch":"amd64","version":"0.11.0"}`, mode: 0644}, entry{name: "./guard.sh", body: "x", mode: 0644}),
+		"end missing":                     good[:len(good)-30],
+		"one bit flipped":                 flip,
+		"version differs from the header": bytes.Replace(good, []byte("amd64 0.11.0 "), []byte("amd64 0.12.0 "), 1),
+		"old version":                     []byte("#!/bin/sh\n# TinyNAS installer 0.10.0\n__PAYLOAD__\nxx"),
+		"file for the USB version":        bundle(info("tinynas", "amd64", "2", "K", "T"), part{"kernel", "K"}, part{"tailscaled.gz", "T"}),
+		"empty":                           nil,
+		"out of the folder":               goodRun("0.11.0", entry{name: "../evil", body: "x", mode: 0755}),
+		"absolute path":                   goodRun("0.11.0", entry{name: "/evil", body: "x", mode: 0755}),
+		"link to the outside":             goodRun("0.11.0", entry{name: "./x", link: "/etc"}, entry{name: "./x/evil", body: "x", mode: 0755}),
+		"link upwards":                    goodRun("0.11.0", entry{name: "./x", link: ".."}, entry{name: "./x/evil", body: "x", mode: 0755}),
+		"another script":                  []byte("#!/bin/sh\necho hi\n"),
+		"no info":                         runFile("0.11.0", bin),
+		"no nasd":                         runFile("0.11.0", entry{name: "./info.json", body: `{"name":"tinynas-linux","arch":"amd64","version":"0.11.0"}`, mode: 0644}, entry{name: "./guard.sh", body: "x", mode: 0644}),
 	} {
 		d := t.TempDir()
 		in := filepath.Join(d, "in")
 		os.Mkdir(in, 0755)
 		if s, err := unpackRun(bytes.NewReader(b), in); err == nil {
-			t.Errorf("%s: ต้องไม่รับ ได้ %v", what, s)
+			t.Errorf("%s: must be refused, got %v", what, s)
 		} else {
 			t.Logf("%s: %v", what, err)
 		}
 		if l, _ := os.ReadDir(d); len(l) != 1 {
-			t.Errorf("%s: เขียนออกนอกโฟลเดอร์ %v", what, l)
+			t.Errorf("%s: wrote out of the folder %v", what, l)
 		}
 	}
 }
@@ -86,9 +86,9 @@ func TestUnpackRunGood(t *testing.T) {
 		t.Fatal(s, err)
 	}
 	if fi, err := os.Stat(d + "/bin/nasd"); err != nil || fi.Mode() != 0755 {
-		t.Error("สิทธิ์ไฟล์ต้องเป็น 0755 ไม่มี setuid", fi.Mode(), err)
+		t.Error("file mode must be 0755 without setuid", fi.Mode(), err)
 	}
 	if l, _ := os.Readlink(d + "/bin/["); l != "nasd" {
-		t.Error("ลิงก์ของคำสั่งต้องอยู่ครบ", l)
+		t.Error("the command's links must all be there", l)
 	}
 }

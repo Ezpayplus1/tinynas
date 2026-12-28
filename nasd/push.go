@@ -21,17 +21,17 @@ import (
 	"time"
 )
 
-// Web Push: RFC 8030 (ส่ง) 8291 (เข้ารหัสถึงเครื่องปลายทาง) 8292 (VAPID)
-// Google และ Apple เป็นแค่ผู้ส่งต่อ อ่านข้อความไม่ได้
+// Web Push: RFC 8030 (sending), 8291 (encryption to the device), 8292 (VAPID).
+// Google and Apple only pass messages on and can't read them
 
 var (
-	errPushGone  = errors.New("เครื่องนี้ถอนแอปหรือปิดแจ้งเตือนแล้ว")
-	errPushRetry = errors.New("จะลองส่งใหม่")
-	errPushNet   = fmt.Errorf("NAS ติดต่อบริการแจ้งเตือนไม่ได้ %w", errPushRetry)
-	pushTest     string // ใส่ตอนบิลด์ชุดทดสอบเท่านั้น
+	errPushGone  = errors.New("This device removed the app or turned off notifications")
+	errPushRetry = errors.New("will try again")
+	errPushNet   = fmt.Errorf("The NAS can't reach the notification service, %w", errPushRetry)
+	pushTest     string // only set when building the test version
 )
 
-// ปลายทางมาจากเบราว์เซอร์ของผู้ใช้ จึงรับเฉพาะบริการจริง ไม่ให้ใช้ NAS ยิงคำขอไปที่อื่น
+// the destination comes from the user's browser, so only real services are accepted, or the NAS could be used to send requests elsewhere
 var pushHosts = []string{"fcm.googleapis.com", "jmt17.google.com", "push.apple.com", "push.services.mozilla.com", "notify.windows.com"}
 
 func checkEndpoint(s string) error {
@@ -40,7 +40,7 @@ func checkEndpoint(s string) error {
 	}
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || len(s) > 1000 {
-		return errors.New("ที่อยู่รับแจ้งเตือนไม่ถูกต้อง")
+		return errors.New("Invalid notification address")
 	}
 	h := strings.ToLower(u.Hostname())
 	for _, p := range pushHosts {
@@ -48,7 +48,7 @@ func checkEndpoint(s string) error {
 			return nil
 		}
 	}
-	return errors.New("ยังไม่รองรับบริการแจ้งเตือนของเบราว์เซอร์นี้")
+	return errors.New("This browser's notification service isn't supported yet")
 }
 
 func (d *PushDevice) setKeys(p256dh, auth string) error {
@@ -61,12 +61,12 @@ func (d *PushDevice) setKeys(p256dh, auth string) error {
 	}
 	d.P256dh, d.Auth = dec(p256dh), dec(auth)
 	if _, err := ecdh.P256().NewPublicKey(d.P256dh); err != nil || len(d.Auth) != 16 {
-		return errors.New("กุญแจของเครื่องนี้ไม่ถูกต้อง")
+		return errors.New("This device's key is not valid")
 	}
 	return nil
 }
 
-// encryptPush เข้ารหัสตาม RFC 8291 ผู้ถือกุญแจลับในเครื่องปลายทางเท่านั้นที่อ่านได้
+// encryptPush encrypts as in RFC 8291. Only the holder of the private key on the device can read it
 func encryptPush(plain, p256dh, auth []byte, as *ecdh.PrivateKey, salt []byte) ([]byte, error) {
 	ua, err := ecdh.P256().NewPublicKey(p256dh)
 	if err != nil {
@@ -133,7 +133,7 @@ func sendPush(key *ecdsa.PrivateKey, d PushDevice, p pastAlert) error {
 	if err := checkEndpoint(d.Endpoint); err != nil {
 		return err
 	}
-	p.Text = cutRunes(p.Text, 600) // ข้อความไทยกินตัวละ 3 ไบต์ เพดานของบริการคือ 4 KB
+	p.Text = cutRunes(p.Text, 600) // a Thai letter takes 3 bytes, and the services allow 4 KB
 	plain, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -159,13 +159,13 @@ func sendPush(key *ecdsa.PrivateKey, d PushDevice, p pastAlert) error {
 	r.Header.Set("Authorization", auth)
 	r.Header.Set("Content-Encoding", "aes128gcm")
 	r.Header.Set("Content-Type", "application/octet-stream")
-	r.Header.Set("TTL", "604800") // เครื่องที่ปิดอยู่ยังได้รับภายในหนึ่งสัปดาห์
+	r.Header.Set("TTL", "604800") // a device that is off still gets it within a week
 	r.Header.Set("Urgency", map[bool]string{true: "high", false: "normal"}[p.Urgent])
 	resp, err := pushHTTP.Do(r)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
-			err = ue.Err // ตัดที่อยู่ปลายทางออก เพราะเป็นความลับของเครื่องนั้น
+			err = ue.Err // cut out the destination address, because it is that device's secret
 		}
 		return fmt.Errorf("%w: %v", errPushNet, err)
 	}
@@ -177,8 +177,8 @@ func sendPush(key *ecdsa.PrivateKey, d PushDevice, p pastAlert) error {
 	case c == 404 || c == 410:
 		return errPushGone
 	case c == 429 || c >= 500:
-		return fmt.Errorf("บริการแจ้งเตือนไม่พร้อม (%d) %w", c, errPushRetry)
+		return fmt.Errorf("The notification service isn't available (%d), %w", c, errPushRetry)
 	default:
-		return fmt.Errorf("บริการแจ้งเตือนไม่รับข้อความ (%d %s)", c, strings.ToValidUTF8(strings.TrimSpace(string(why)), ""))
+		return fmt.Errorf("The notification service rejected the message (%d %s)", c, strings.ToValidUTF8(strings.TrimSpace(string(why)), ""))
 	}
 }

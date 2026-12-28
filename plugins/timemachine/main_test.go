@@ -9,7 +9,7 @@ import (
 )
 
 func TestNTHash(t *testing.T) {
-	for pw, want := range map[string]string{ // เทียบกับ openssl md4 ของข้อความ UTF-16LE
+	for pw, want := range map[string]string{ // compared with openssl md4 of the UTF-16LE text
 		"password": "8846F7EAEE8FB117AD06BDD830B7586C",
 		"":         "31D6CFE0D16AE931B73C59D7E0C089C0",
 	} {
@@ -21,13 +21,13 @@ func TestNTHash(t *testing.T) {
 
 func TestOneLine(t *testing.T) {
 	if got := oneLine("NAS\n[global]\n guest ok = yes; %U"); strings.ContainsAny(got, "\n=;%") {
-		t.Errorf("แทรกบรรทัดใน smb.conf ได้: %q", got)
+		t.Errorf("a line could be slipped into smb.conf: %q", got)
 	}
 	if got := oneLine(strings.Repeat("ก", 40)); len(got) > 60 || strings.ContainsRune(got, '\uFFFD') {
-		t.Errorf("ตัดชื่อผิด %q", got)
+		t.Errorf("name cut wrongly %q", got)
 	}
 	if oneLine(" \t") != "TinyNAS" {
-		t.Error("ชื่อว่าง")
+		t.Error("empty name")
 	}
 }
 
@@ -76,10 +76,10 @@ func TestAnswer(t *testing.T) {
 		t.Error(port0, addr, txt)
 	}
 	if _, l := a.answer(ask(t, "_ipp._tcp.local.", dnsmessage.TypePTR), ip); len(l) != 0 {
-		t.Error("ตอบเรื่องที่ไม่ใช่ของตัวเอง")
+		t.Error("answered about something that isn't ours")
 	}
 	if _, l := a.answer(m, ip); len(l) != 0 {
-		t.Error("ตอบคำตอบของเครื่องอื่น จะวนไม่จบ")
+		t.Error("answered another machine's answer, which would never end")
 	}
 	for i := range m {
 		a.answer(m[:i], ip)

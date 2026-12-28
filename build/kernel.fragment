@@ -1,4 +1,4 @@
-# ต่อยอดจาก tinyconfig: เปิดเฉพาะที่ NAS ต้องใช้
+# On top of tinyconfig: only what a NAS needs
 CONFIG_64BIT=y
 CONFIG_SMP=y
 CONFIG_NR_CPUS=64
@@ -51,7 +51,7 @@ CONFIG_EFI_STUB=y
 CONFIG_CMDLINE_BOOL=y
 CONFIG_CMDLINE="console=ttyS0,115200 console=tty0 quiet panic=15"
 
-# ความปลอดภัย: มีบริการเครือข่ายอยู่ในเคอร์เนล
+# Security: there is a network service inside the kernel
 CONFIG_CPU_MITIGATIONS=y
 CONFIG_MITIGATION_PAGE_TABLE_ISOLATION=y
 CONFIG_MITIGATION_RETPOLINE=y
@@ -65,7 +65,7 @@ CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y
 CONFIG_SLAB_FREELIST_RANDOM=y
 CONFIG_SLAB_FREELIST_HARDENED=y
 
-# ฮาร์ดแวร์พื้นฐาน
+# Basic hardware
 CONFIG_PCI=y
 CONFIG_PCI_MSI=y
 CONFIG_PCIEPORTBUS=y
@@ -91,7 +91,7 @@ CONFIG_RTC_CLASS=y
 CONFIG_RTC_HCTOSYS=y
 CONFIG_RTC_DRV_CMOS=y
 
-# ดิสก์
+# Disks
 CONFIG_BLOCK=y
 CONFIG_PARTITION_ADVANCED=y
 CONFIG_MSDOS_PARTITION=y
@@ -128,7 +128,7 @@ CONFIG_VIRTIO_PCI=y
 CONFIG_VIRTIO_BLK=y
 CONFIG_SCSI_VIRTIO=y
 
-# ระบบไฟล์
+# File systems
 CONFIG_BTRFS_FS=y
 CONFIG_BTRFS_FS_POSIX_ACL=y
 CONFIG_VFAT_FS=y
@@ -139,7 +139,7 @@ CONFIG_NLS_ISO8859_1=y
 CONFIG_NLS_UTF8=y
 CONFIG_INOTIFY_USER=y
 
-# เครือข่ายและ SMB
+# Network and SMB
 CONFIG_NET=y
 CONFIG_PACKET=y
 CONFIG_UNIX=y
@@ -193,7 +193,7 @@ CONFIG_USB_NET_AX8817X=y
 CONFIG_USB_NET_AX88179_178A=y
 CONFIG_USB_NET_CDCETHER=y
 
-# allnoconfig ปิดค่าที่ปกติเปิด จึงต้องระบุเอง
+# allnoconfig turns off things that are normally on, so they are listed here
 CONFIG_MITIGATION_RETHUNK=y
 CONFIG_MITIGATION_UNRET_ENTRY=y
 CONFIG_MITIGATION_IBPB_ENTRY=y
@@ -223,9 +223,9 @@ CONFIG_PCI_QUIRKS=y
 CONFIG_DMI=y
 CONFIG_TCP_CONG_CUBIC=y
 
-# VPN และไฟร์วอลล์ (0.2)
+# VPN and firewall (0.2)
 CONFIG_TUN=y
-# tailscaled นับคิวรับจาก sysfs ซึ่งมีเฉพาะเมื่อเปิด RPS
+# tailscaled counts receive queues from sysfs, which only exist with RPS
 CONFIG_RPS=y
 CONFIG_IP_ADVANCED_ROUTER=y
 CONFIG_IP_MULTIPLE_TABLES=y
@@ -235,7 +235,7 @@ CONFIG_NF_TABLES=y
 CONFIG_NF_TABLES_IPV4=y
 CONFIG_NF_TABLES_IPV6=y
 
-# ปลั๊กอิน: แต่ละตัวเห็นเฉพาะไฟล์ โปรเซส และเครือข่ายที่ได้รับอนุญาต และมีเพดานแรมของตัวเอง
+# Plugins: each one only sees the files, processes and network it is allowed, and has its own memory limit
 CONFIG_NAMESPACES=y
 CONFIG_PID_NS=y
 CONFIG_IPC_NS=y
@@ -244,17 +244,17 @@ CONFIG_USER_NS=n
 CONFIG_CGROUPS=y
 CONFIG_MEMCG=y
 CONFIG_CGROUP_PIDS=y
-# DLNA ใช้ multicast ประกาศตัวในวงแลน
+# DLNA uses multicast to announce itself on the LAN
 CONFIG_IP_MULTICAST=y
 
-# โมดูล: โหลดเฉพาะเมื่อพบอุปกรณ์หรือมีคนใช้ เครื่องที่ไม่มี Wi-Fi และไม่เปิด Docker จึงไม่เสียแรม
+# Modules: only loaded when a device is found or someone uses them, so machines without Wi-Fi or Docker spend no memory on them
 CONFIG_MODULES=y
 CONFIG_TRIM_UNUSED_KSYMS=y
-# เฟิร์มแวร์ Wi-Fi ไม่อยู่ในแรม เคอร์เนลขอชื่อไฟล์ผ่าน /sys/class/firmware แล้ว nasd ส่งให้จาก USB (wifi.go)
+# Wi-Fi firmware isn't in memory. The kernel asks for a file name through /sys/class/firmware and nasd sends it from the USB drive (wifi.go)
 CONFIG_FW_LOADER_USER_HELPER=y
 CONFIG_FW_LOADER_USER_HELPER_FALLBACK=y
 
-# Wi-Fi ที่พบบ่อยในโน้ตบุ๊ก มินิพีซี และ USB (เฟิร์มแวร์อยู่ใน build/firmware.txt)
+# Wi-Fi common in laptops, mini PCs and USB sticks (the list of firmware files is in build/wifi-firmware.sha256)
 CONFIG_WIRELESS=y
 CONFIG_RFKILL=m
 CONFIG_CFG80211=m
@@ -332,7 +332,7 @@ CONFIG_RT2800USB_RT35XX=y
 CONFIG_RT2800USB_RT53XX=y
 CONFIG_RT2800USB_RT55XX=y
 
-# ปลั๊กอิน Docker
+# Docker plugin
 CONFIG_UTS_NS=y
 CONFIG_POSIX_MQUEUE=y
 CONFIG_KEYS=y

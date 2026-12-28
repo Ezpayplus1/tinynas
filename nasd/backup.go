@@ -18,18 +18,18 @@ import (
 	"time"
 )
 
-// สำรองการตั้งค่าทั้งหมดของเครื่องเป็นไฟล์เดียวที่เข้ารหัสด้วยรหัสผู้ดูแล
-// ระบบเขียนสำเนาไว้ในดิสก์ข้อมูลเองด้วย USB พังแล้วเสียบอันใหม่จึงกลับมาครบ โดยไม่ต้องเคยดาวน์โหลดอะไรไว้
+// Backs up all settings of the machine into one file, encrypted with the admin password.
+// The system also keeps a copy on the data disks, so a new USB drive gets everything back even if nothing was ever downloaded
 
 const (
-	sysDir      = dataDir + "/.tinynas" // subvolume แยก: ของระบบในพูล ไม่อยู่ในจุดกู้คืน
+	sysDir      = dataDir + "/.tinynas" // a separate subvolume: it belongs to the system and is not part of restore points
 	backupName  = "settings.tnb"
 	backupMagic = "TNASSET1"
 	backupMax   = 1 << 20
 	lookDir     = "/run/look"
 )
 
-// BackupKey มาจากรหัสผู้ดูแล เก็บไว้เพื่อเขียนสำเนาใหม่ได้เองโดยไม่ต้องถามรหัส
+// BackupKey comes from the admin password. It is kept so new copies can be written without asking for the password
 type BackupKey struct {
 	Salt []byte `json:"salt"`
 	Key  []byte `json:"key"`
@@ -43,7 +43,7 @@ func newBackupKey(pw string) BackupKey {
 
 type backupData struct {
 	Version string            `json:"version"`
-	Linux   bool              `json:"linux"` // ทำจาก TinyNAS ที่ติดตั้งบน Linux
+	Linux   bool              `json:"linux"` // made by a TinyNAS installed on Linux
 	Files   map[string][]byte `json:"files"`
 }
 
@@ -71,7 +71,7 @@ func sealBackup(d backupData, k BackupKey) ([]byte, error) {
 func openBackup(b []byte, pw string) (d backupData, err error) {
 	n := len(backupMagic) + 16
 	if len(b) < n || !bytes.HasPrefix(b, []byte(backupMagic)) {
-		return d, errors.New("ไม่ใช่ไฟล์สำรองการตั้งค่าของ TinyNAS (.tnb)")
+		return d, errors.New("This is not a TinyNAS settings backup (.tnb)")
 	}
 	c, err := backupCipher(hashAdmin(pw, b[len(backupMagic):n]))
 	if err != nil {
@@ -79,16 +79,16 @@ func openBackup(b []byte, pw string) (d backupData, err error) {
 	}
 	plain, err := c.Open(nil, nil, b[n:], b[:n])
 	if err != nil {
-		return d, errors.New("รหัสไม่ถูกต้อง หรือไฟล์เสีย ใช้รหัสผู้ดูแล ณ วันที่สำรอง")
+		return d, errors.New("Wrong password, or the file is damaged. Use the admin password from the day of the backup")
 	}
 	var conf Config
 	if json.Unmarshal(plain, &d) != nil || json.Unmarshal(d.Files[configName], &conf) != nil || len(conf.AdminHash) != 32 {
-		return d, errors.New("ไฟล์สำรองไม่สมบูรณ์")
+		return d, errors.New("The backup file is incomplete")
 	}
 	return d, nil
 }
 
-// collectBackup รวมไฟล์ตั้งค่า การเข้าสู่ระบบที่ค้างอยู่ไม่ติดไปด้วย
+// collectBackup gathers the settings files. Open sign-ins are left out
 func (a *App) collectBackup() (backupData, error) {
 	d := backupData{Version: version, Linux: hosted != nil, Files: map[string][]byte{}}
 	b, err := json.Marshal(a.config())
@@ -118,7 +118,7 @@ func (a *App) collectBackup() (backupData, error) {
 func (a *App) backup() ([]byte, error) {
 	k := a.config().Backup
 	if len(k.Key) != 32 {
-		return nil, errors.New("ออกจากระบบแล้วเข้าใหม่หนึ่งครั้ง แล้วลองอีกครั้ง")
+		return nil, errors.New("Sign out and in again once, then try again")
 	}
 	d, err := a.collectBackup()
 	if err != nil {
@@ -127,7 +127,7 @@ func (a *App) backup() ([]byte, error) {
 	return sealBackup(d, k)
 }
 
-// learnKey จำกุญแจจากรหัสที่เพิ่งตรวจผ่าน สำหรับเครื่องที่ตั้งรหัสไว้ตั้งแต่ก่อน 0.13.0
+// learnKey remembers the key from a password that was just checked, for machines whose password was set before 0.13.0
 func (a *App) learnKey(pw string) {
 	if len(a.config().Backup.Key) == 32 {
 		return
@@ -149,7 +149,7 @@ func (a *App) learnKey(pw string) {
 	a.mu.Unlock()
 }
 
-// ensureSysDir สร้างที่เก็บของระบบในพูล เรียกเมื่อพูลเขียนได้เท่านั้น
+// ensureSysDir makes the system's place in the pool. Call it only when the pool is writable
 func ensureSysDir() error {
 	if _, err := os.Lstat(sysDir); !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -165,7 +165,7 @@ type keptBackup struct {
 	at  time.Time
 }
 
-// keepBackup เขียนสำเนาลงดิสก์ข้อมูลเมื่อค่าเปลี่ยน เรียกจากรอบดูแล
+// keepBackup writes a copy to the data disks when something changed. Called from the care loop
 func (a *App) keepBackup(last *keptBackup) error {
 	k := a.config().Backup
 	if len(k.Key) != 32 || sealed.Load() {
@@ -197,9 +197,9 @@ func (a *App) keepBackup(last *keptBackup) error {
 	return nil
 }
 
-// ---- กู้คืน ----
+// ---- restore ----
 
-// sealed: กู้คืนแล้วกำลังเริ่มใหม่ ค่าเก่าที่ยังอยู่ในแรมห้ามเขียนทับของที่เพิ่งกู้คืน
+// sealed: restored and about to restart. The old settings still in memory must not overwrite what was just restored
 var sealed atomic.Bool
 
 func (a *App) restoreBackup(d backupData) error {
@@ -207,7 +207,7 @@ func (a *App) restoreBackup(d backupData) error {
 	if err := json.Unmarshal(d.Files[configName], &c); err != nil {
 		return err
 	}
-	if d.Linux != (hosted != nil) { // คนละแบบ: เครือข่ายและที่อยู่ไฟล์เป็นเรื่องของเครื่องเดิม
+	if d.Linux != (hosted != nil) { // other kind of install: the network and the pool file belong to the old machine
 		c.Net, c.Wifi, c.File = NetConfig{}, WifiConfig{}, ""
 	}
 	if c.File != "" {
@@ -243,7 +243,7 @@ type foundBackup struct {
 	data  []byte
 }
 
-// peekPool เปิดพูลแบบอ่านอย่างเดียวชั่วคราว ไม่เขียนอะไรลงดิสก์แม้แต่การเล่นบันทึกค้าง
+// peekPool mounts a pool read-only for a moment. Nothing is written to the disks, not even a log replay
 func peekPool(m map[uint64]Disk, want int) (f foundBackup, err error) {
 	dev := ""
 	for id, d := range m {
@@ -305,7 +305,7 @@ func (a *App) needsSetup() bool {
 
 func (a *App) backupRoutes(m *http.ServeMux) {
 	unauthorized := func(w http.ResponseWriter) {
-		http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+		deny(w)
 	}
 	m.HandleFunc("GET /api/backup", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authed(r) {
@@ -321,7 +321,7 @@ func (a *App) backupRoutes(m *http.ServeMux) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="tinynas-settings-%s.tnb"`, time.Now().Format("2006-01-02")))
 		w.Write(b)
 	})
-	// ตอนตั้งค่าครั้งแรกเท่านั้น: หาสำเนาในดิสก์ที่เสียบอยู่
+	// only at first setup: look for copies on the connected disks
 	m.HandleFunc("GET /api/backup/found", func(w http.ResponseWriter, r *http.Request) {
 		if !a.needsSetup() {
 			unauthorized(w)
@@ -343,8 +343,8 @@ func (a *App) backupRoutes(m *http.ServeMux) {
 		q, ok := decodeLimit[struct {
 			File     []byte `json:"file"`
 			UUID     string `json:"uuid"`
-			Password string `json:"password"` // ของไฟล์สำรอง
-			Admin    string `json:"admin"`    // ของเครื่องนี้ ถ้าตั้งไว้แล้ว
+			Password string `json:"password"` // of the backup file
+			Admin    string `json:"admin"`    // of this machine, if it is already set
 		}](w, r, backupMax*2)
 		if !ok {
 			return
@@ -353,10 +353,10 @@ func (a *App) backupRoutes(m *http.ServeMux) {
 		defer a.op.Unlock()
 		reply(w, map[string]bool{"ok": true}, func() error {
 			if sealed.Load() || a.closing.Load() {
-				return errors.New("กำลังเริ่มใหม่")
+				return errors.New("Restarting")
 			}
 			if !a.needsSetup() && !a.checkAdmin(q.Admin) {
-				return errors.New("รหัสผู้ดูแลของเครื่องนี้ไม่ถูกต้อง")
+				return errors.New("The admin password of this NAS is wrong")
 			}
 			if len(q.File) == 0 && a.needsSetup() {
 				for _, f := range a.findBackups() {
@@ -365,10 +365,10 @@ func (a *App) backupRoutes(m *http.ServeMux) {
 					}
 				}
 				if len(q.File) == 0 {
-					return errors.New("ไม่พบสำเนาในดิสก์นี้แล้ว")
+					return errors.New("The copy is no longer on this disk")
 				}
 			}
-			a.login.Lock() // เดารหัสของไฟล์ได้ช้าเท่ากับรหัสผู้ดูแล
+			a.login.Lock() // guessing the file's password is as slow as guessing the admin password
 			d, err := openBackup(q.File, q.Password)
 			if err != nil {
 				time.Sleep(500 * time.Millisecond)

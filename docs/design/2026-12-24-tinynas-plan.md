@@ -1,34 +1,34 @@
 # TinyNAS Implementation Plan
 
-**Goal:** อิมเมจ USB ที่บูตเป็น NAS จัดการผ่านเว็บได้ และเบาที่สุดเท่าที่ทำได้
+**Goal:** A USB image that boots into a NAS managed on a web page, as light as possible
 
-**Architecture:** เคอร์เนลฝัง initramfs ไว้ในตัว มี `/init` เป็นโปรแกรม Go ตัวเดียว (PID 1)
-ที่ mount ระบบ, ขอ IP, เปิดพูล Btrfs, คุม ksmbd และให้บริการหน้าเว็บ
-การตั้งค่าอยู่ใน `config.json` บนพาร์ทิชัน FAT ของ USB
+**Architecture:** A kernel with a built-in initramfs. `/init` is one Go program (PID 1)
+that mounts the system, gets an IP, opens the Btrfs pool, controls ksmbd and serves the web page.
+Settings are in `config.json` on the USB drive's FAT partition
 
-**Tech Stack:** Linux 6.18 LTS, Go (stdlib เท่านั้น), btrfs-progs, ksmbd-tools, syslinux
+**Tech Stack:** Linux 6.18 LTS, Go (stdlib only), btrfs-progs, ksmbd-tools, syslinux
 
 **Spec:** 2026-12-24-tinynas-design.md
 
 ## Global Constraints
-- อิมเมจ <= 40 MB, แรมว่าง <= 100 MB, x86-64
-- ฟอร์แมตต้องส่งชื่อดิสก์ยืนยันตรงกัน และห้ามแตะดิสก์บูตหรือดิสก์ที่ใช้อยู่ (ตรวจฝั่งเซิร์ฟเวอร์)
-- ไม่มี dependency ภายนอกใน Go
+- Image <= 40 MB, idle memory <= 100 MB, x86-64
+- Formatting needs the matching disk name as confirmation and never touches the boot disk or a disk in use (checked on the server)
+- No external dependencies in Go
 
 ## Review Focus
-1. ดิสก์คู่หายไปลูกหนึ่ง: บูตได้ อ่านไฟล์ได้ และหน้าเว็บเตือน
-2. ไฟดับระหว่างเขียน config: กลับไปใช้ไฟล์สำรองได้
-3. ชื่อแชร์หรือผู้ใช้แปลก ๆ (`../`, ขึ้นบรรทัดใหม่, `[`): ปฏิเสธ
-4. ลบผู้ใช้คนสุดท้ายของแชร์: แชร์ต้องไม่กลายเป็นเปิดให้ทุกคน
-5. USB บูตพังหรือลืมรหัส: นำพูลเดิมกลับมาใช้ได้โดยไม่ฟอร์แมต
+1. One of two disks is missing: it boots, files can be read, and the web page warns
+2. The power fails while writing the config: the spare file is used
+3. Odd share or user names (`../`, line breaks, `[`): refused
+4. Deleting a share's last user: the share must not open to everyone
+5. The boot USB drive fails or the password is forgotten: the pool can be used again without formatting
 
 ## Tasks
-- [x] 1. เคอร์เนล: `build/kernel.fragment`, `build/build.sh` ตรวจว่าทุกค่าที่ขอถูกเปิดจริง
-- [x] 2. เครื่องมือ static: `btrfs.box`, `ksmbd.tools`
-- [x] 3. `nasd/config.go`: `Load(dir)`, `Save(dir)`, ตรวจชื่อ, แฮชรหัสผ่าน (Review Focus 2, 3)
+- [x] 1. Kernel: `build/kernel.fragment`, and `build/build.sh` checks that every requested option is really on
+- [x] 2. Static tools: `btrfs.box`, `ksmbd.tools`
+- [x] 3. `nasd/config.go`: `Load(dir)`, `Save(dir)`, name checks, password hashes (Review Focus 2, 3)
 - [x] 4. `nasd/smb.go`: `smbConf(Config) string`, `ntHash(string) [16]byte` (Review Focus 4)
-- [x] 5. `nasd/disk.go`, `nasd/pool.go`: รายชื่อดิสก์, superblock, สร้าง/นำเข้า/เปลี่ยนดิสก์ (Review Focus 1, 5)
-- [x] 6. `nasd/dhcp.go`, `nasd/net.go`: DHCP พร้อมต่ออายุ
-- [x] 7. `nasd/web.go`, `nasd/web/index.html`: API, เซสชัน, หน้าเว็บไทย
-- [x] 8. `nasd/main.go`: ลำดับบูต, ปุ่มเปิดปิด, ปิดเครื่องอย่างปลอดภัย
-- [x] 9. อิมเมจบูตได้ทั้ง UEFI และ BIOS, `test/e2e.py` ทดสอบใน QEMU และวัดแรม
+- [x] 5. `nasd/disk.go`, `nasd/pool.go`: disk list, superblock, creating/importing/replacing disks (Review Focus 1, 5)
+- [x] 6. `nasd/dhcp.go`, `nasd/net.go`: DHCP with renewal
+- [x] 7. `nasd/web.go`, `nasd/web/index.html`: API, sessions, web page in Thai
+- [x] 8. `nasd/main.go`: boot order, power button, safe shutdown
+- [x] 9. An image that boots with UEFI and BIOS, and `test/e2e.py` that tests in QEMU and measures memory

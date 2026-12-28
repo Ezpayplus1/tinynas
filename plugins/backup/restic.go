@@ -20,7 +20,7 @@ import (
 	"tinynas-plugins/host"
 )
 
-// restic ทำงานหนักทั้งหมด: เข้ารหัส ตัดส่วนซ้ำ และคุยกับปลายทาง ส่วนนี้แค่เรียกและแปลผล
+// restic does all the hard work: encryption, removing duplicates and talking to the destination. This part only calls it and reads the results
 
 const hostTag = "tinynas"
 
@@ -28,14 +28,14 @@ type restic struct {
 	bin    string
 	dest   *url.URL
 	env    []string
-	shares []string // ที่อยู่ในกล่องของปลั๊กอิน
+	shares []string // path in the plugin's box
 	keep   [3]int
 }
 
 func newRestic(c host.Config) (r restic, err error) {
 	u, err := url.Parse(strings.TrimSpace(c.Settings["url"]))
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.RawQuery != "" {
-		return r, errors.New("ที่อยู่ปลายทางต้องขึ้นต้นด้วย https:// หรือ http:// และไม่มีรหัสอยู่ในนั้น")
+		return r, errors.New("The destination must start with https:// or http:// and contain no password")
 	}
 	r.bin, r.dest = "/app/bin/restic", u
 	r.env = append(os.Environ(), "RESTIC_PASSWORD="+c.Settings["password"], "RESTIC_CACHE_DIR=/data/cache", "RESTIC_PROGRESS_FPS=0.5")
@@ -43,10 +43,10 @@ func newRestic(c host.Config) (r restic, err error) {
 	switch c.Settings["kind"] {
 	case "s3":
 		if strings.Trim(u.Path, "/") == "" {
-			return r, errors.New("ที่อยู่แบบ S3 ต้องมีชื่อ bucket ต่อท้าย")
+			return r, errors.New("An S3 address must end with a bucket name")
 		}
 		if user == "" || secret == "" {
-			return r, errors.New("ใส่ Key ID และ Secret key ของปลายทาง")
+			return r, errors.New("Enter the Key ID and Secret key of the destination")
 		}
 		r.env = append(r.env, "RESTIC_REPOSITORY=s3:"+u.String(), "AWS_ACCESS_KEY_ID="+user, "AWS_SECRET_ACCESS_KEY="+secret)
 	case "rest":
@@ -55,7 +55,7 @@ func newRestic(c host.Config) (r restic, err error) {
 		}
 		r.env = append(r.env, "RESTIC_REPOSITORY=rest:"+u.String(), "RESTIC_REST_USERNAME="+user, "RESTIC_REST_PASSWORD="+secret)
 	default:
-		return r, errors.New("เลือกชนิดปลายทาง")
+		return r, errors.New("Choose the kind of destination")
 	}
 	for _, s := range c.Shares {
 		r.shares = append(r.shares, s.Path)
@@ -72,12 +72,12 @@ type exitError struct {
 func (e exitError) Error() string {
 	switch e.code {
 	case 11:
-		return "ปลายทางถูกงานอื่นล็อกอยู่"
+		return "The destination is locked by another job"
 	case 12:
-		return "รหัสเข้ารหัสไม่ตรงกับที่ใช้ตอนสำรองครั้งแรก"
+		return "The encryption password doesn't match the one from the first backup"
 	}
 	if e.text == "" {
-		return fmt.Sprintf("restic หยุดด้วยรหัส %d", e.code)
+		return fmt.Sprintf("restic stopped with code %d", e.code)
 	}
 	return e.text
 }
@@ -90,11 +90,11 @@ func exitCode(err error) int {
 	return -1
 }
 
-// run เรียก restic แล้วส่งผลทีละบรรทัดให้ line ข้อความผิดพลาดรวมไว้ใน error
+// run calls restic and gives its output to line, line by line. Error messages end up in error
 func (r restic) run(ctx context.Context, line func([]byte), args ...string) error {
 	cmd := exec.CommandContext(ctx, r.bin, args...)
 	cmd.Env = r.env
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) } // ให้ปลดล็อกปลายทางก่อนจบ
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) } // so it unlocks the destination before ending
 	cmd.WaitDelay = 8 * time.Second
 	var bad bytes.Buffer
 	cmd.Stderr = &tail{b: &bad}
@@ -117,7 +117,7 @@ func (r restic) run(ctx context.Context, line func([]byte), args ...string) erro
 	}
 	err = cmd.Wait()
 	if ctx.Err() != nil {
-		return errors.New("ถูกหยุดกลางทาง")
+		return errors.New("Stopped halfway")
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
@@ -135,7 +135,7 @@ func (t *tail) Write(p []byte) (int, error) {
 	return t.b.Write(p)
 }
 
-// lastMessage ดึงข้อความจาก JSON ของ restic ถ้ามี ไม่เช่นนั้นใช้บรรทัดสุดท้าย
+// lastMessage takes the message from restic's JSON if there is one, otherwise the last line
 func lastMessage(s string) (out string) {
 	for _, l := range strings.Split(s, "\n") {
 		var m struct {
@@ -169,11 +169,11 @@ type summary struct {
 
 var reachPause = 3 * time.Second
 
-// reach ตรวจว่าต่อปลายทางได้ก่อนเรียก restic เพราะ restic ลองซ้ำเงียบ ๆ นานถึง 15 นาที
-// ผู้ใช้ที่พิมพ์ที่อยู่ผิดต้องรู้ตั้งแต่ครั้งแรก
+// reach checks that the destination answers before calling restic, because restic silently tries again for up to 15 minutes,
+// and someone who typed a wrong address should know the first time
 func (r restic) reach(ctx context.Context) (err error) {
 	if r.dest == nil {
-		return nil // ที่เก็บในเครื่อง ใช้เฉพาะตอนทดสอบ
+		return nil // local storage, only used in tests
 	}
 	host, port := r.dest.Hostname(), r.dest.Port()
 	if port == "" {
@@ -184,7 +184,7 @@ func (r restic) reach(ctx context.Context) (err error) {
 		if try > 0 {
 			select {
 			case <-ctx.Done():
-				return errors.New("ถูกหยุดกลางทาง")
+				return errors.New("Stopped halfway")
 			case <-time.After(reachPause):
 			}
 		}
@@ -203,16 +203,16 @@ func (r restic) reach(ctx context.Context) (err error) {
 	var cert *tls.CertificateVerificationError
 	switch {
 	case errors.As(err, &cert):
-		return fmt.Errorf("ใบรับรองของปลายทางใช้ไม่ได้: %w", cert.Err)
+		return fmt.Errorf("The destination's certificate is not valid: %w", cert.Err)
 	case errors.As(err, &dns) && dns.IsNotFound:
-		return fmt.Errorf("ไม่พบที่อยู่ปลายทาง %s ตรวจตัวสะกด", host)
+		return fmt.Errorf("The destination address %s can't be found. Check the spelling", host)
 	case errors.Is(err, syscall.ECONNREFUSED):
-		return fmt.Errorf("ปลายทาง %s ไม่รับการเชื่อมต่อ ตรวจที่อยู่และพอร์ต", net.JoinHostPort(host, port))
+		return fmt.Errorf("The destination %s refused the connection. Check the address and port", net.JoinHostPort(host, port))
 	}
-	return fmt.Errorf("ติดต่อปลายทาง %s ไม่ได้ ตรวจอินเทอร์เน็ตและที่อยู่", host)
+	return fmt.Errorf("Can't reach the destination %s. Check the internet connection and the address", host)
 }
 
-// ensure เตรียมที่เก็บปลายทาง สร้างให้เฉพาะเมื่อปลายทางตอบชัดว่ายังไม่มี
+// ensure prepares the storage at the destination. It is only created when the destination clearly says there is none
 func (r restic) ensure(ctx context.Context) error {
 	if err := r.reach(ctx); err != nil {
 		return err
@@ -224,12 +224,12 @@ func (r restic) ensure(ctx context.Context) error {
 	return err
 }
 
-// backup คืน partial เมื่อสำรองได้แต่มีบางไฟล์อ่านไม่ได้
+// backup returns partial when it worked but some files couldn't be read
 func (r restic) backup(ctx context.Context, progress func(float64)) (sum summary, partial bool, err error) {
 	if err := r.ensure(ctx); err != nil {
 		return sum, false, err
 	}
-	r.run(ctx, nil, "unlock") // ลบเฉพาะล็อกที่ค้างจากไฟดับ
+	r.run(ctx, nil, "unlock") // only removes locks left by a power cut
 	args := append([]string{"backup", "--json", "--host", hostTag, "--exclude", ".tinynas-upload-*"}, r.shares...)
 	err = r.run(ctx, func(b []byte) {
 		var m summary
@@ -249,7 +249,7 @@ func (r restic) backup(ctx context.Context, progress func(float64)) (sum summary
 	return sum, false, err
 }
 
-// forget ลบชุดเก่าตามที่ตั้ง และเก็บ 3 ชุดล่าสุดไว้เสมอแม้ตั้งเป็นศูนย์ทั้งหมด
+// forget deletes old backups as set, and always keeps the last 3 even if everything is set to zero
 func (r restic) forget(ctx context.Context, prune bool) error {
 	args := []string{"forget", "--host", hostTag, "--group-by", "host", "--keep-last", "3"}
 	for i, f := range []string{"--keep-daily", "--keep-weekly", "--keep-monthly"} {
@@ -313,7 +313,7 @@ func (r restic) ls(ctx context.Context, snap, dir string) (out []node, more bool
 	return
 }
 
-// restore วางไฟล์ใน dst ซึ่งต้องเป็นโฟลเดอร์ใหม่ จึงไม่มีทางทับของเดิม
+// restore puts files in dst, which must be a new folder, so nothing can be overwritten
 func (r restic) restore(ctx context.Context, snap, p string, dir bool, dst string) error {
 	if err := r.reach(ctx); err != nil {
 		return err
@@ -322,13 +322,13 @@ func (r restic) restore(ctx context.Context, snap, p string, dir bool, dst strin
 		return err
 	}
 	from, args := p, []string(nil)
-	if !dir { // restic กู้เป็นโฟลเดอร์ ไฟล์เดียวจึงต้องกรองชื่อ
+	if !dir { // restic restores folders, so a single file needs a name filter
 		from = path.Dir(p)
 		args = []string{"--include", "/" + strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`).Replace(path.Base(p))}
 	}
 	err := r.run(ctx, nil, append([]string{"restore", snap + ":" + from, "--target", dst, "--no-lock"}, args...)...)
 	if err != nil {
-		os.Remove(dst) // ลบเฉพาะเมื่อว่าง ถ้ากู้ได้บางส่วนให้เก็บไว้
+		os.Remove(dst) // only deleted when empty. A partial restore is kept
 	}
 	return err
 }

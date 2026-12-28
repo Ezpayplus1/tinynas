@@ -11,18 +11,18 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// ตัวประกาศ Bonjour เท่าที่ Mac ต้องใช้เพื่อเห็นดิสก์ Time Machine ใช้ IPv4 อย่างเดียว
-// เปิดหนึ่ง socket ต่อหนึ่งการ์ดแลน คำตอบจึงมี IP ของวงที่ถามมาเสมอ
+// A Bonjour announcer with just what a Mac needs to see a Time Machine disk. IPv4 only.
+// There is one socket per LAN card, so answers always have the IP of the network that asked
 
 var mdnsGroup = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 
 const mdnsTTL = 120
 
 type announcer struct {
-	name string // ชื่อที่คนเห็น
-	host string // ชื่อเครื่อง
+	name string // the name people see
+	host string // the machine name
 	mu   sync.Mutex
-	on   map[string]*net.UDPConn // การ์ดแลน+IP → socket
+	on   map[string]*net.UDPConn // LAN card+IP → socket
 }
 
 func newAnnouncer(name string) *announcer {
@@ -35,7 +35,7 @@ func newAnnouncer(name string) *announcer {
 	return &announcer{name: name, host: strings.Trim("tm-"+h, "-") + ".local.", on: map[string]*net.UDPConn{}}
 }
 
-// label ใส่ชื่อที่มีจุดหรือช่องว่างได้ เพราะ dnsmessage แบ่งชื่อด้วยจุดเท่านั้น
+// label allows names with dots or spaces, because dnsmessage only splits names at dots
 func label(s string) string { return strings.ReplaceAll(s, ".", " ") }
 
 type record struct {
@@ -104,7 +104,7 @@ func (a *announcer) message(id uint16, l []record, ttl uint32) []byte {
 	return m
 }
 
-// answer คืนระเบียนที่ตรงกับคำถาม และระเบียนที่ผู้ถามจะต้องถามต่อ
+// answer returns the records that match the question, and those the asker would ask for next
 func (a *announcer) answer(q []byte, ip net.IP) (id uint16, out []record) {
 	var p dnsmessage.Parser
 	h, err := p.Start(q)
@@ -173,9 +173,9 @@ func (a *announcer) open(key string, i net.Interface, ip net.IP) {
 	}
 	if raw, err := c.SyscallConn(); err == nil {
 		raw.Control(func(fd uintptr) {
-			syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, 49, 0) // IP_MULTICAST_ALL: รับเฉพาะการ์ดนี้
+			syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, 49, 0) // IP_MULTICAST_ALL: only receive from this card
 			syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_MULTICAST_TTL, 255)
-			syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 1) // โปรแกรมในเครื่องเดียวกันบน Linux
+			syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_MULTICAST_LOOP, 1) // programs on the same machine on Linux
 		})
 	}
 	a.mu.Lock()
@@ -199,7 +199,7 @@ func (a *announcer) open(key string, i net.Interface, ip net.IP) {
 				continue
 			}
 			to := mdnsGroup
-			if from.Port != 5353 { // ผู้ถามแบบ DNS ธรรมดารอคำตอบที่ตัวเอง
+			if from.Port != 5353 { // a plain DNS asker waits for the answer itself
 				to = from
 			} else {
 				id = 0
@@ -209,7 +209,7 @@ func (a *announcer) open(key string, i net.Interface, ip net.IP) {
 	}()
 }
 
-// bye บอกให้ Mac เอาชื่อนี้ออกจากรายการทันที
+// bye tells Macs to take this name off the list at once
 func (a *announcer) bye() {
 	a.mu.Lock()
 	defer a.mu.Unlock()

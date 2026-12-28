@@ -1,11 +1,11 @@
-"""Ubuntu ใน QEMU สำหรับทดสอบ TinyNAS ที่ติดตั้งบน Linux ที่มีอยู่แล้ว
-ต้องมี $TINYNAS_UBUNTU/{base-<รุ่น>.qcow2,id} ซึ่งสร้างด้วย test/ubuntu.sh"""
+"""Ubuntu in QEMU for testing TinyNAS installed on an existing Linux
+Needs $TINYNAS_UBUNTU/{base-<version>.qcow2,id} made with test/ubuntu.sh"""
 import fcntl, os, shutil, socket, subprocess, tempfile, time
 from vm import VM, OUT, free_port
 
 BASE = os.environ.get("TINYNAS_UBUNTU", os.path.join(os.path.dirname(OUT), "ubuntu"))
 RUN = os.path.join(OUT, "tinynas-linux.run")
-if os.path.exists(RUN):  # สำเนาของชุดนี้เอง บิลด์ใหม่ระหว่างทดสอบได้โดยตัวติดตั้งไม่เปลี่ยนกลางทาง
+if os.path.exists(RUN):  # This suite's own copy, so a new build during the test doesn't change the installer halfway
     _copy = tempfile.NamedTemporaryFile(prefix="tinynas-", suffix=".run"); shutil.copyfile(RUN, _copy.name); RUN = _copy.name
 
 class Linux(VM):
@@ -28,11 +28,11 @@ class Linux(VM):
     def _up(self, limit=240):
         t = time.time()
         while self.sh("true", check=False)[0]:
-            if time.time() - t > limit: raise Exception("Ubuntu ไม่ขึ้น: " + open(self.log, errors="replace").read()[-2000:])
+            if time.time() - t > limit: raise Exception("Ubuntu didn't start: " + open(self.log, errors="replace").read()[-2000:])
             time.sleep(1)
 
     def _ask(self, cmd):
-        """สั่ง QEMU แล้วรอคำตอบ"""
+        """Sends a QEMU command and waits for the answer"""
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(60); s.connect(self.mon); f = s.makefile("rwb", buffering=0); b = b""
             for c in (None, cmd):
@@ -41,15 +41,15 @@ class Linux(VM):
             return b.decode(errors="replace")
 
     def _resume(self):
-        """สถานะถูกเก็บขณะหยุดเครื่องไว้ จึงต้องสั่งให้เดินต่อ"""
+        """The state was saved while the machine was paused, so it must be told to continue"""
         for _ in range(100):
             if os.path.exists(self.mon) and "running" in self._ask("info status"): return
             if os.path.exists(self.mon): self._ask("cont")
             time.sleep(.2)
-        raise Exception("เครื่องที่เก็บสถานะไว้ไม่เดินต่อ")
+        raise Exception("the machine with the saved state didn't continue")
 
     def start(self, disks=()):
-        """เริ่มต่อจาก Ubuntu ที่บูตเสร็จแล้ว (บูตจริงครั้งละเกือบสองนาที) แล้วเสียบดิสก์ การรีบูตหลังจากนี้เป็นของจริง"""
+        """Continues from an Ubuntu that has already booted (a real boot takes almost two minutes), then plugs in the disks. Reboots after this are real"""
         disk, state = warm(self.release, self.mem)
         subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", disk, "-F", "qcow2", self.root], check=True)
         self._run(["-incoming", f"exec:cat {state}"]); self._resume(); self._up(60); self.sh(f"date -s @{time.time():.0f}")
@@ -63,16 +63,16 @@ class Linux(VM):
                 "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10"]
 
     def sh(self, cmd, check=True, limit=300, root=True):
-        """สั่งงานใน Ubuntu ผ่าน SSH คืน (รหัส, ข้อความ)"""
+        """Runs a command in Ubuntu over SSH. Returns (code, text)"""
         ssh = self._ssh("ssh", "-p") + ["somchai@127.0.0.1", "sudo bash -s" if root else "bash -s"]
         try: r = subprocess.run(ssh, input=cmd, capture_output=True, text=True, timeout=limit)
-        except subprocess.TimeoutExpired as e:  # บอกว่าค้างที่ไหน ไม่อย่างนั้นเครื่องถูกลบไปพร้อมหลักฐาน
-            print(f"--- ค้างเกิน {limit} วินาที: {cmd[:200]}\n{(e.stdout or b'').decode(errors='replace')[-3000:]}", flush=True)
+        except subprocess.TimeoutExpired as e:  # Say where it got stuck, otherwise the machine is deleted together with the evidence
+            print(f"--- stuck for more than {limit} seconds: {cmd[:200]}\n{(e.stdout or b'').decode(errors='replace')[-3000:]}", flush=True)
             for look in ("ps -eo pid,ppid,stat,wchan:30,etimes,args --forest | grep -v ' \\[' | tail -70", "systemctl list-jobs; journalctl -u tinynas -n 30 --no-pager", "dmesg | tail -30; cat /proc/loadavg; free -m; ip -br a; ip route"):
                 try: print("$", look, subprocess.run(ssh, input=look, capture_output=True, text=True, timeout=40).stdout, sep="\n", flush=True)
-                except subprocess.TimeoutExpired: print("$", look, "\nเครื่องไม่ตอบ", flush=True)
+                except subprocess.TimeoutExpired: print("$", look, "\nThe machine didn't answer", flush=True)
             raise
-        if check and r.returncode: raise AssertionError(f"คำสั่งล้มเหลว ({r.returncode}): {cmd}\n{r.stdout}{r.stderr}")
+        if check and r.returncode: raise AssertionError(f"command failed ({r.returncode}): {cmd}\n{r.stdout}{r.stderr}")
         return r.returncode, r.stdout + r.stderr
 
     def out(self, cmd, **k): return self.sh(cmd, **k)[1].strip()
@@ -81,12 +81,12 @@ class Linux(VM):
         subprocess.run(self._ssh("scp", "-P") + [src, "somchai@127.0.0.1:" + dst], check=True, capture_output=True)
 
     def tunnel(self, port):
-        """พอร์ตในเครื่องทดสอบที่ไปโผล่เป็น localhost ของ Ubuntu"""
+        """A port on the test machine that shows up as localhost in Ubuntu"""
         p = free_port(); self.fw = subprocess.Popen(self._ssh("ssh", "-p") + ["-N", "-L", f"127.0.0.1:{p}:127.0.0.1:{port}", "somchai@127.0.0.1"])
         for _ in range(40):
             try: socket.create_connection(("127.0.0.1", p), 1).close(); return p
             except OSError: time.sleep(.5)
-        raise AssertionError("ssh -L ไม่ขึ้น")
+        raise AssertionError("ssh -L didn't start")
 
     def unforward(self): self.fw.kill(); self.fw.wait()
 
@@ -95,7 +95,7 @@ class Linux(VM):
         return self.sh("sh /tmp/tinynas.run " + " ".join(a), check=check)
 
 def warm(release, mem):
-    """คืน (ดิสก์, สถานะเครื่อง) ที่บูตเสร็จแล้ว สร้างครั้งแรกครั้งเดียวต่อรุ่น"""
+    """Returns (disk, machine state) after booting. Made once per version"""
     disk, state = (os.path.join(BASE, f"warm-{release}.{x}") for x in ("qcow2", "state")); base = os.path.join(BASE, f"base-{release}.qcow2")
     with open(os.path.join(BASE, f"warm-{release}.lock"), "w") as l:
         fcntl.flock(l, fcntl.LOCK_EX)

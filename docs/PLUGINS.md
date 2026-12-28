@@ -1,18 +1,18 @@
-# เขียนปลั๊กอินให้ TinyNAS
+# Write a plugin for TinyNAS
 
-ปลั๊กอินคือไฟล์ `.tnp` ที่มีโปรแกรม Linux x86-64 แบบ static หนึ่งตัวขึ้นไปกับไฟล์ `plugin.json`
-เขียนด้วยภาษาใดก็ได้ที่บิลด์เป็นไบนารี static ได้ (ในกล่องไม่มี shell, libc หรือโปรแกรมอื่นให้เรียก)
+A plugin is a `.tnp` file with one or more static Linux x86-64 programs and a `plugin.json` file.
+Write it in any language that can build a static binary (the sandbox has no shell, libc or other programs to call).
 
-ตัวอย่างที่สั้นที่สุดคือ [`plugins/web`](../plugins/web) มีแค่ `plugin.json` กับ `main.go`
+The shortest example is [`plugins/web`](../plugins/web), which has only `plugin.json` and `main.go`.
 
-## แพ็กเกจ
+## Package
 
-`.tnp` คือ tar ที่บีบด้วย gzip
+A `.tnp` file is a tar compressed with gzip.
 
-- ไฟล์แรกต้องเป็น `plugin.json`
-- มีได้เฉพาะไฟล์และโฟลเดอร์ปกติ ห้ามลิงก์ ชื่อใช้ได้เฉพาะ `A-Z a-z 0-9 . _ + @ -`
-- รวมไม่เกิน 1 GB และ 5,000 ไฟล์
-- ใส่ `licenses.txt` ถ้ามีโค้ดของคนอื่นอยู่ข้างใน
+- The first file must be `plugin.json`
+- Only normal files and folders are allowed, no links. Names may use `A-Z a-z 0-9 . _ + @ -`
+- At most 1 GB and 5,000 files in total
+- Add `licenses.txt` if it contains other people's code
 
 ```bash
 tar cf - plugin.json bin licenses.txt | gzip -9 > hello-1.0.0.tnp
@@ -24,127 +24,150 @@ tar cf - plugin.json bin licenses.txt | gzip -9 > hello-1.0.0.tnp
 {
   "api": 1,
   "id": "hello",
-  "name": "ทักทาย",
+  "name": "Hello",
   "version": "1.0.0",
   "arch": "amd64",
   "license": "MIT",
-  "description": "หนึ่งหรือสองประโยคว่าทำอะไรให้ผู้ใช้",
+  "description": "One or two sentences on what it does for the user",
   "exec": ["bin/hello"],
   "memory_mb": 64,
   "network": false,
   "shares": "ro",
-  "web": {"port": 8090, "auth": "user", "open": "เปิดหน้า"},
+  "web": {"port": 8090, "auth": "user", "open": "Open the page"},
   "ports": [],
   "settings": [
-    {"key": "greeting", "label": "คำทักทาย", "type": "text", "default": "สวัสดี"}
+    {"key": "greeting", "label": "Greeting", "type": "text", "default": "Hello"}
   ]
 }
 ```
 
-| ช่อง | ความหมาย |
+| Field | Meaning |
 |---|---|
-| `api` | ต้องเป็น `1` |
-| `id` | ชื่อถาวร `a-z 0-9 -` ใช้จับคู่ตอนอัปเดต |
-| `exec` | โปรแกรมในแพ็กเกจ ตามด้วยอาร์กิวเมนต์ |
-| `memory_mb` | เพดานแรม 16-8192 เกินแล้วปลั๊กอินถูกฆ่าและเปิดใหม่ เครื่องที่แรมน้อยจะได้ไม่เกินครึ่งหนึ่งของแรมทั้งหมด |
-| `network` | `true` = ต่ออินเทอร์เน็ตและเครื่องอื่นในบ้านได้ ไม่ใส่ = ไม่มีเครือข่ายเลย |
-| `shares` | `"ro"` หรือ `"rw"` = ผู้ดูแลเลือกแชร์ให้ใช้ได้หลายอัน ไม่ใส่ = ไม่ขอ |
-| `web` | หน้าเว็บของปลั๊กอิน ดูข้างล่าง |
-| `ports` | พอร์ตอื่นที่เปิดเอง `{"port", "proto": "tcp"/"udp", "vpn"}` ต้องมี `network` และอยู่ตั้งแต่ 1024 ขึ้นไป พอร์ตที่ไม่ประกาศจะถูกไฟร์วอลล์ปิด |
-| `docker` | `true` = สั่ง Docker ได้ ดู[ข้างล่าง](#สิทธิ์-docker) |
-| `settings` | ช่องตั้งค่าในหน้าผู้ดูแล |
+| `api` | Must be `1` |
+| `id` | A permanent name, `a-z 0-9 -`, used to match updates |
+| `exec` | The program in the package, followed by its arguments |
+| `memory_mb` | Memory limit, 16-8192. Above it the plugin is killed and started again. On machines with little memory a plugin gets at most half of the total |
+| `network` | `true` = can connect to the internet and other devices at home. Left out = no network at all |
+| `shares` | `"ro"` or `"rw"` = the admin can choose several shares for it. Left out = doesn't ask |
+| `web` | The plugin's web page, see below |
+| `ports` | Other ports it opens itself, `{"port", "proto": "tcp"/"udp", "vpn"}`. Needs `network`, and ports must be 1024 or higher. The firewall closes ports that aren't declared |
+| `docker` | `true` = can control Docker, see [below](#docker-rights) |
+| `settings` | Fields on the admin page |
+| `i18n` | Translations, see [below](#translations) |
 
-ชนิดของ `settings`: `text`, `password`, `number`, `bool`, `select` (มี `options`), `time`, `share` (มี `mode` เป็น `ro` หรือ `rw`)
-ใส่ `required`, `default` และ `help` ได้ ค่าชนิด `password` ไม่ถูกส่งกลับไปที่เบราว์เซอร์ ส่วน `time` เก็บเป็นเวลา UTC
+Types of `settings`: `text`, `password`, `number`, `bool`, `select` (with `options`), `time` and `share` (with `mode` set to `ro` or `rw`).
+You can add `required`, `default` and `help`. Values of type `password` are never sent back to the browser. `time` is stored in UTC.
 
-ขอสิทธิ์เท่าที่ใช้จริง ผู้ดูแลเห็นรายการสิทธิ์ก่อนเปิดใช้ และถ้ารุ่นใหม่ขอเพิ่ม ปลั๊กอินจะถูกปิดจนกว่าผู้ดูแลจะยืนยัน
+Ask only for the rights you really use. The admin sees the list before turning the plugin on, and if a new version asks for more, the plugin stays off until the admin confirms.
 
-## สิ่งที่ปลั๊กอินเห็น
+## What a plugin sees
 
-| ที่อยู่ | คืออะไร |
+| Path | What it is |
 |---|---|
-| `/app` | แพ็กเกจ อ่านอย่างเดียว เป็นที่เดียวที่รันโปรแกรมได้ |
-| `/data` | ที่เก็บของปลั๊กอินเอง อยู่ในพูล คงอยู่เมื่ออัปเดต หายเมื่อลบปลั๊กอิน (เป็น `HOME` ด้วย) |
-| `/tmp` | ไฟล์ชั่วคราว อยู่บนดิสก์ ไม่กินแรม |
-| `/shares/<ชื่อแชร์>` | แชร์ที่ผู้ดูแลเลือกให้ |
-| `/share/<key>` | แชร์ที่เลือกในช่องตั้งค่าชนิด `share` |
-| `/etc/tinynas.json` | ค่าที่ตั้งไว้ อยู่ใน `TINYNAS_CONFIG` ด้วย |
-| `/run` | socket และไฟล์สถานะ |
+| `/app` | The package, read-only. The only place programs can run from |
+| `/data` | The plugin's own storage, in the pool. Kept on updates, deleted with the plugin (also `HOME`) |
+| `/tmp` | Temporary files, on disk so they don't use memory |
+| `/shares/<share name>` | Shares the admin chose |
+| `/share/<key>` | The share chosen in a setting of type `share` |
+| `/etc/tinynas.json` | The settings, also in `TINYNAS_CONFIG` |
+| `/run` | The socket and the status file |
 
-`/etc/tinynas.json` หน้าตาแบบนี้:
+`/etc/tinynas.json` looks like this:
 
 ```json
 {
-  "settings": {"greeting": "สวัสดี"},
-  "shares": [{"name": "รูป", "path": "/shares/รูป", "mode": "ro"}]
+  "settings": {"greeting": "Hello"},
+  "shares": [{"name": "photos", "path": "/shares/photos", "mode": "ro"}]
 }
 ```
 
-โปรแกรมรันเป็นเจ้าของเดียวกับไฟล์ที่ผู้ใช้สร้างผ่าน SMB (uid/gid 1000 ใน TinyNAS OS ส่วนบน Linux เป็นเลขอื่น อย่าเขียนเลขตายตัว) ไม่มี capability ใด ๆ และเห็นเฉพาะโปรเซสของตัวเอง
-ถ้าแชร์ที่ได้รับถูกลบ TinyNAS จะหยุดปลั๊กอิน จึงไม่มีทางที่โปรแกรมจะเห็นโฟลเดอร์ว่างแทนแชร์จริง
+The program runs as the owner of the files users create over SMB (uid/gid 1000 in TinyNAS OS, another number on Linux, so don't hard-code it). It has no capabilities and only sees its own processes.
+If a share it was given is deleted, TinyNAS stops the plugin, so a program never sees an empty folder in place of the real share.
 
-## หน้าเว็บ
+## Web page
 
-เปิด HTTP บน unix socket ที่ `TINYNAS_SOCKET` ไม่ต้องเปิดพอร์ตและไม่ต้องขอ `network`
-TinyNAS รับการเชื่อมต่อที่ `web.port` แทน ทั้ง HTTP และ HTTPS ตรวจสิทธิ์แล้วค่อยส่งต่อ
+Serve HTTP on the unix socket at `TINYNAS_SOCKET`. You don't open a port or ask for `network`.
+TinyNAS accepts connections on `web.port`, both HTTP and HTTPS, checks access and then passes them on.
 
-| `auth` | ใครเข้าได้ |
+| `auth` | Who can open it |
 |---|---|
-| `none` | ทุกคนในวงแลน (และ VPN ถ้าผู้ดูแลเปิดไว้) |
-| `user` | ผู้ใช้ของ NAS ผ่านคุกกี้ของเว็บไฟล์หรือ HTTP Basic |
-| `admin` | ผู้ดูแลที่เข้าสู่ระบบแล้ว |
+| `none` | Everyone on the local network (and VPN if the admin allows it) |
+| `user` | NAS users, with the file page's cookie or HTTP Basic |
+| `admin` | An admin who is signed in |
 
-`"public": true` ใช้ได้ตั้งแต่ 0.12 และเฉพาะกับ `none` ผู้ดูแลจะมีช่องให้ติ๊กเปิดปลั๊กอินสู่อินเทอร์เน็ตผ่าน Tailscale Funnel ค่าเริ่มต้นคือปิด และเปิดได้ทีละปลั๊กอิน
-คำขอจากข้างนอกมีแค่ `GET` และ `HEAD` ไม่มีคุกกี้และ `Authorization` และมี `X-Forwarded-For` เป็นที่อยู่จริงของผู้ชม TinyNAS รุ่นเก่ากว่าไม่สนใจช่องนี้
+`"public": true` works since 0.12 and only with `none`. The admin then gets a checkbox to open the plugin to the internet through Tailscale Funnel. It is off by default, and only one plugin can be public at a time.
+Requests from outside are only `GET` and `HEAD`, without cookies or `Authorization`, and `X-Forwarded-For` holds the visitor's real address. Older TinyNAS versions ignore this field.
 
-คำขอที่ผ่านการตรวจแบบ `user` มีเฮดเดอร์เพิ่มมา:
+Every request has `X-Tinynas-Lang`, the language this person sees, such as `en` or `th` (since 0.14).
 
-- `X-Tinynas-User` ชื่อผู้ใช้
-- `X-Tinynas-Shares` แชร์ที่คนนั้นแก้ไขได้ เป็น JSON array ที่เข้ารหัสแบบ URL
-- `X-Tinynas-Readonly` แชร์ที่คนนั้นดูได้อย่างเดียว รูปแบบเดียวกัน (ตั้งแต่ 0.10) ปลั๊กอินที่ไม่รู้จักเฮดเดอร์นี้จะไม่เห็นแชร์เหล่านั้น จึงไม่เผลอให้เขียน
+Requests that passed the `user` check have extra headers:
 
-**ปลั๊กอินต้องตรวจเองว่าผู้ใช้มีสิทธิ์ในแชร์ที่ขอ** เพราะปลั๊กอินเห็นทุกแชร์ที่ผู้ดูแลให้ไว้ ไม่ใช่แค่ของคนนั้น
-เฮดเดอร์เหล่านี้ปลอมจากข้างนอกไม่ได้ และคุกกี้กับรหัสผ่านของ TinyNAS ไม่ถูกส่งมาถึงปลั๊กอิน
+- `X-Tinynas-User`: the user name
+- `X-Tinynas-Shares`: shares this person can edit, as a URL-encoded JSON array
+- `X-Tinynas-Readonly`: shares this person can only view, in the same format (since 0.10). A plugin that doesn't know this header won't see those shares, so it can't let someone write to them by accident
 
-## สิทธิ์ docker
-ใช้ได้ตั้งแต่ 0.11 เท่ากับให้สิทธิ์ root จึงต้องมี `network` และ `web.auth` เป็น `admin` ผู้ดูแลต้องใส่รหัสตอนเปิดใช้ และเปิดได้ทีละปลั๊กอิน
-`/etc/tinynas.json` จะมี `docker` เพิ่มมา:
+**The plugin must check that the user has access to the share they ask for**, because the plugin sees every share the admin gave it, not only that person's.
+These headers can't be faked from outside, and TinyNAS cookies and passwords never reach the plugin.
+
+## Translations
+
+Write everything in English and add other languages under `i18n` in `plugin.json` (since 0.14, older versions ignore it):
+
+```json
+"i18n": {
+  "th": {
+    "Hello": "ทักทาย",
+    "Open the page": "เปิดหน้า",
+    "Greeting": "คำทักทาย",
+    "{0} file(s) sent": "ส่งแล้ว {0} ไฟล์"
+  }
+}
+```
+
+- The key is the exact English text. `{0}`, `{1}` stand for values, and the translation can use them in another order
+- TinyNAS translates `name`, `description`, `open`, the `settings` (label, help and options) and the text in the status file. Text without a translation stays in English
+- Write `1 file(s)`. English readers see "1 file" and "2 files"
+- For the plugin's own page, use `X-Tinynas-Lang`. In Go, [`plugins/host`](../plugins/host/lang.go) has `Translations`, `Lang`, `Tr`, `Reply` and `Page`, so the page and its messages use the same list. [`plugins/backup`](../plugins/backup) is an example
+
+## Docker rights
+Available since 0.11. This equals root access, so it needs `network` and `web.auth` set to `admin`. The admin must enter their password to turn it on, and only one such plugin can run at a time.
+`/etc/tinynas.json` then also has `docker`:
 
 ```json
 {"docker": {"own": true, "data": "/data", "shares": "/shares", "uid": 1000}}
 ```
 
-| `own` | อยู่ที่ไหน | ปลั๊กอินต้องทำอะไร |
+| `own` | Where | What the plugin must do |
 |---|---|---|
-| `true` | TinyNAS OS | รันเป็น root และ PID 1 ในกล่องที่สร้างคอนเทนเนอร์ได้ ต้องเปิด dockerd เอง โดยไม่ให้แตะไฟร์วอลล์ (`iptables: false`) TinyNAS ทำ NAT ให้เครือข่ายแบบ bridge |
-| `false` | Linux ที่มีอยู่แล้ว | รันในกล่องปกติ Docker ของเครื่องอยู่ที่ `/run/docker.sock` ถ้าเครื่องไม่มี Docker จะต่อไม่ติด |
+| `true` | TinyNAS OS | It runs as root and PID 1 in a sandbox that can create containers. It must start dockerd itself and keep it away from the firewall (`iptables: false`). TinyNAS does NAT for bridge networks |
+| `false` | An existing Linux | It runs in the normal sandbox. The machine's Docker is at `/run/docker.sock`. If the machine has no Docker, the connection fails |
 
-`data` และ `shares` คือที่อยู่ของ `/data` และแชร์เมื่อมองจาก dockerd ใช้ค่านี้เวลาผูกโฟลเดอร์เข้าคอนเทนเนอร์ ตัวอย่างอยู่ใน [`plugins/docker`](../plugins/docker)
+`data` and `shares` are where `/data` and the shares are as dockerd sees them. Use them when mounting folders into containers. See [`plugins/docker`](../plugins/docker) for an example.
 
-## สถานะ
+## Status
 
-เขียนไฟล์ JSON ที่ `TINYNAS_STATUS` (เขียนไฟล์ใหม่แล้ว rename ทับ) ข้อความจะแสดงในหน้าผู้ดูแล
+Write a JSON file at `TINYNAS_STATUS` (write a new file and rename it over the old one). The text shows on the admin page.
 
 ```json
-{"level": "ok", "text": "สำรองล่าสุดเมื่อ 2 ชั่วโมงก่อน"}
+{"level": "ok", "text": "Last backup 2 hours ago"}
 ```
 
-ปลั๊กอินที่มีสิทธิ์ `docker` ใส่ `"ports": ["8096/tcp"]` เพิ่มได้ TinyNAS เปิดไฟร์วอลล์ให้พอร์ตที่อยู่ในรายการ และปิดเมื่อหายไปจากรายการ
+A plugin with the `docker` right can add `"ports": ["8096/tcp"]`. TinyNAS opens the firewall for the ports in the list and closes them when they leave it.
 
-`level` เป็น `ok`, `warn` หรือ `error` ระดับ `error` ส่งแจ้งเตือนไปมือถือด้วย จึงใช้เฉพาะเรื่องที่ผู้ดูแลต้องลงมือแก้
+`level` is `ok`, `warn` or `error`. `error` also sends a notification to phones, so only use it when the admin has to do something.
 
-## วงจรชีวิต
+## Lifecycle
 
-- เปลี่ยนค่า อัปเดต หรือปิดเครื่อง: ได้ `SIGTERM` และมีเวลา 10 วินาที
-- จบเองหรือล้ม: TinyNAS เปิดใหม่ โดยรอนานขึ้นเรื่อย ๆ จนถึง 5 นาที
-- stdout และ stderr อยู่ในปุ่ม "บันทึก" ของหน้าผู้ดูแล อย่าพิมพ์รหัสผ่านลงไป
+- Settings changed, an update, or shutting down: you get `SIGTERM` and have 10 seconds
+- It exits or crashes: TinyNAS starts it again and waits longer each time, up to 5 minutes
+- stdout and stderr show under "Log" on the admin page. Don't print passwords
 
-แพ็กเกจ Go [`plugins/host`](../plugins/host/host.go) มีฟังก์ชันสำหรับทั้งหมดนี้: `Load`, `Serve`, `User`, `Status`, `StatusPorts`, `Stop`
+The Go package [`plugins/host`](../plugins/host/host.go) has functions for all of this: `Load`, `Serve`, `User`, `Status`, `StatusPorts` and `Stop`.
 
-## ขอบเขตของกล่อง
+## What the sandbox can and can't do
 
-ปลั๊กอินใช้เคอร์เนลเดียวกับ NAS กล่องกันโปรแกรมที่มีบั๊กหรือถูกเจาะไม่ให้ไปถึงไฟล์นอกแชร์ที่ให้ การตั้งค่า และรหัสต่าง ๆ
-แต่ไม่ได้กันช่องโหว่ของเคอร์เนลเอง และปลั๊กอินที่ได้ทั้งแชร์และเครือข่ายสามารถส่งไฟล์ในแชร์นั้นออกไปได้
-ใช้ `io_uring`, `ptrace`, `unshare`, `mount`, `bpf` และ socket นอกจาก unix กับ IP ไม่ได้ โปรแกรม Go, Rust และ C ทั่วไปไม่ต้องใช้ของเหล่านี้ หรือมีทางสำรองอยู่แล้ว
+Plugins share the kernel with the NAS. The sandbox keeps a buggy or hacked program away from settings, passwords and files outside the shares it was given.
+It doesn't protect against holes in the kernel itself, and a plugin that has both shares and network access can send the files in those shares elsewhere.
+`io_uring`, `ptrace`, `unshare`, `mount`, `bpf` and sockets other than unix and IP don't work. Normal Go, Rust and C programs don't need them or have a fallback.
 
-`test/probe` คือปลั๊กอินที่พยายามแหกกล่อง ใช้ในชุดทดสอบ `plug` และ `linuxbox`
+`test/probe` is a plugin that tries to break out. The `plug` and `linuxbox` test suites use it.

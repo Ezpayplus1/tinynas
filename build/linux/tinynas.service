@@ -1,11 +1,11 @@
 [Unit]
 Description=TinyNAS
-# ให้โปรแกรมเดิมของเครื่องได้พอร์ตก่อน และให้บริการนี้หยุดก่อน systemd ถอดที่เก็บข้อมูล
+# Programs already on the machine get their ports first, and this service stops before systemd unmounts the storage
 After=local-fs.target network.target nftables.service ufw.service firewalld.service tailscaled.service smbd.service smb.service srv-tinynas.mount
 
 [Service]
 Type=exec
-# เลือกช่องที่จะเปิด และกลับรุ่นเดิมถ้ารุ่นที่เพิ่งลองใช้ไม่ได้
+# Picks the slot to start, and goes back to the old version if the one just tried doesn't work
 ExecStartPre=-/bin/sh /opt/tinynas/guard.sh
 ExecStart=/opt/tinynas/app/bin/nasd host
 Restart=on-failure

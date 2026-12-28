@@ -17,10 +17,10 @@ import (
 	"time"
 )
 
-// HTTPS สำหรับแอปบนมือถือ: เบราว์เซอร์ยอมให้ติดตั้งแอปและรับแจ้งเตือนเฉพาะหน้าที่มีใบรับรองจริง
-// tailscaled ขอใบจาก Let's Encrypt ให้ในชื่อ tinynas.<tailnet>.ts.net หน้าของ NAS เปิดได้ผ่าน VPN เท่านั้น ส่วนเว็บสาธารณะอยู่ใน funnel.go
+// HTTPS for the phone app: browsers only allow installing apps and notifications on pages with a real certificate.
+// tailscaled gets one from Let's Encrypt for tinynas.<tailnet>.ts.net. The NAS pages only open over VPN. The public website is in funnel.go
 
-const certsSaved = "tailscale-certs.json" // บน USB: Let's Encrypt ให้ใบซ้ำได้แค่ 5 ใบต่อสัปดาห์ ห้ามขอใหม่ทุกครั้งที่บูต
+const certsSaved = "tailscale-certs.json" // on the USB drive: Let's Encrypt gives the same certificate only 5 times a week, so never ask again at every boot
 
 type HTTPS struct {
 	mu     sync.Mutex
@@ -47,7 +47,7 @@ func (h *HTTPS) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return h.cert, nil
 }
 
-// ready คืนชื่อที่เปิดด้วย HTTPS ได้จริงในตอนนี้
+// ready returns the name that really opens with HTTPS right now
 func (h *HTTPS) ready() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -60,10 +60,10 @@ func (h *HTTPS) ready() string {
 func (h *HTTPS) covers(name string) bool { return name != "" && h.ready() == name }
 
 func (a *App) appURL() string {
-	if !a.config().VPN.HTTPS { // ใบรับรองอาจมีไว้ให้เว็บสาธารณะอย่างเดียว
+	if !a.config().VPN.HTTPS { // the certificate may be there only for the public website
 		return ""
 	}
-	if n, v := a.https.ready(), a.vpn.status(); n != "" && v.State == "on" && v.Name == n { // เปลี่ยนชื่อเครื่องแล้วต้องรอใบใหม่
+	if n, v := a.https.ready(), a.vpn.status(); n != "" && v.State == "on" && v.Name == n { // after renaming the machine, wait for a new certificate
 		return "https://" + n + webPort(httpsPort(), 443)
 	}
 	return ""
@@ -92,7 +92,7 @@ func (a *App) httpsStatus() HTTPSStatus {
 	return s
 }
 
-// keepCert ขอใบเมื่อทุกอย่างพร้อม และมาดูใบที่ tailscaled ต่ออายุให้ทุก 12 ชั่วโมง
+// keepCert gets a certificate when everything is ready, and looks for one renewed by tailscaled every 12 hours
 func (a *App) keepCert() {
 	const again = 12 * time.Hour
 	var next time.Time
@@ -115,11 +115,11 @@ func (a *App) keepCert() {
 			continue
 		}
 		cert, err := a.https.fetch(name)
-		if a.wantCert() { // อาจออกจากบัญชีระหว่างรอ
-			keepCerts(a.vpn.save) // เก็บแม้ล้มเหลว เพราะกุญแจบัญชี ACME ก็อยู่ในนั้น
+		if a.wantCert() { // may have signed out while waiting
+			keepCerts(a.vpn.save) // kept even after a failure, because the ACME account key is in there too
 		}
 		if err != nil {
-			// ถอยห่างขึ้นเรื่อย ๆ: Let's Encrypt ล็อกหนึ่งชั่วโมงเมื่อล้มเหลวเกิน 5 ครั้ง
+			// wait longer each time: Let's Encrypt locks out for an hour after 5 failures
 			wait = min(max(2*wait, 10*time.Minute), 6*time.Hour)
 			next = time.Now().Add(wait)
 			a.https.fail(err)
@@ -139,7 +139,7 @@ func (h *HTTPS) set(c *tls.Certificate, name, detail string) {
 
 func (h *HTTPS) fail(err error) {
 	h.mu.Lock()
-	h.detail = "ขอใบรับรองไม่สำเร็จ จะลองใหม่เอง: " + cutRunes(err.Error(), 300)
+	h.detail = "Couldn't get a certificate. It will try again by itself: " + cutRunes(err.Error(), 300)
 	h.mu.Unlock()
 }
 
@@ -173,7 +173,7 @@ func (h *HTTPS) fetch(name string) (*tls.Certificate, error) {
 	return &c, c.Leaf.VerifyHostname(name)
 }
 
-// keep คัดลอกใบและกุญแจลง USB เมื่อเปลี่ยน
+// keep copies the certificate and key to the USB drive when they change
 func keepCerts(save func(string, []byte) error) {
 	files := map[string][]byte{}
 	ents, _ := os.ReadDir(vpnDir + "/certs")
@@ -193,7 +193,7 @@ func keepCerts(save func(string, []byte) error) {
 	}
 }
 
-// restoreCerts วางใบเดิมกลับก่อนเปิด tailscaled
+// restoreCerts puts the old certificate back before tailscaled starts
 func restoreCerts(from, vpnDir string) {
 	b, err := os.ReadFile(filepath.Join(from, certsSaved))
 	files := map[string][]byte{}
@@ -209,7 +209,7 @@ func restoreCerts(from, vpnDir string) {
 	}
 }
 
-// toHTTPS พาผู้ที่เปิดชื่อ VPN ด้วย HTTP ไปหน้าที่ติดตั้งแอปได้ ส่วนการเปิดด้วย IP ไม่ถูกแตะ
+// toHTTPS sends people who opened the VPN name over HTTP to the page that can install the app. Opening by IP is left alone
 func (a *App) toHTTPS(w http.ResponseWriter, r *http.Request) bool {
 	u := a.appURL()
 	host := r.Host
@@ -225,7 +225,7 @@ func (a *App) toHTTPS(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// quietTLS ไม่ให้การจับมือที่ล้มเหลวรกจอ แต่ข้อผิดพลาดอื่น เช่น โปรแกรมล้มกลางคำขอ ต้องเห็น
+// quietTLS keeps failed handshakes out of the log, but other errors, such as a crash in a request, must be seen
 type quietTLS struct{}
 
 func (quietTLS) Write(p []byte) (int, error) {
@@ -239,7 +239,7 @@ func (a *App) serveTLS(port int, h http.Handler) error {
 	s := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 		ErrorLog:     log.New(quietTLS{}, "", 0),
-		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, // HTTP/1.1 แบบเดียวกับพอร์ต 80 ที่ทดสอบการส่งไฟล์แล้ว
+		TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, // HTTP/1.1, the same as port 80 where sending files was tested
 		TLSConfig:    &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: a.https.get}}
 	l, err := listenWeb(port)
 	if err != nil {

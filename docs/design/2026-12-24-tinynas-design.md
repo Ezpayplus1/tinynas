@@ -1,30 +1,30 @@
-# TinyNAS: แบบที่อนุมัติแล้ว
+# TinyNAS: the approved design
 
-## เป้าหมาย
-NAS OS ที่กินทรัพยากรน้อยที่สุด สำหรับ PC/mini PC แบบ x86-64 ใช้ในบ้าน
-(การใช้ในบ้านเป็นการตีความของผู้ออกแบบ ผู้ใช้ไม่ได้แก้)
+## Goal
+A NAS OS that uses as few resources as possible, for x86-64 PCs and mini PCs at home
+(home use is the designer's reading, which the user didn't correct).
 
-- อิมเมจไม่เกิน 40 MB
-- แรมตอนว่างไม่เกิน 100 MB (วัดจริงใน VM)
-- เขียนลง USB, บูต, แล้วจัดการผ่านหน้าเว็บจากเครื่องอื่น
+- Image of at most 40 MB
+- At most 100 MB of memory when idle (measured in a VM)
+- Write it to a USB drive, boot, then manage it on a web page from another machine
 
-## แนวทางที่พิจารณา
-1. **เคอร์เนล + Go ตัวเดียวเป็น PID 1 + Btrfs + ksmbd (เลือก)**: เบาที่สุด
-   แลกกับฟีเจอร์ SMB ที่น้อยกว่า และผ่านการใช้งานจริงน้อยกว่า Samba
-2. Alpine + Samba: ทำง่ายและเข้ากันได้กว้างกว่า แต่ใหญ่กว่า
+## Approaches considered
+1. **Kernel + one Go program as PID 1 + Btrfs + ksmbd (chosen)**: the lightest,
+   in exchange for fewer SMB features and less real-world use than Samba
+2. Alpine + Samba: easier to make and more compatible, but larger
 
-## สิ่งที่ต้องมี
-- รันจากแรมทั้งหมด มีเครื่องมือดิสก์เท่าที่จำเป็น
-- Btrfs ดิสก์เดียว หรือสำเนาคู่ 2 ลูก
-- แชร์ SMB ผ่าน ksmbd
-- หน้าเว็บ: สถานะดิสก์ พื้นที่ แรม, เพิ่มแชร์, ผู้ใช้, ปิดเครื่อง
-- ตั้งรหัสผ่านตอนเปิดครั้งแรก
-- ต้องพิมพ์ชื่อดิสก์ยืนยันก่อนฟอร์แมตทุกครั้ง
+## Must have
+- Runs entirely from memory, with only the disk tools it needs
+- Btrfs on one disk, or two copies on 2 disks
+- SMB shares through ksmbd
+- Web page: disk state, space, memory, adding shares, users, shutting down
+- Set the password on first use
+- Type the disk's name to confirm before every format
 
-## ไม่ทำในรุ่นแรก
-Docker, แอปเสริม, RAID 5/6, การเข้าถึงจากนอกบ้าน, Raspberry Pi
+## Not in the first version
+Docker, add-on apps, RAID 5/6, access from outside the home, Raspberry Pi
 
-## การตัดสินใจของผู้สร้าง
-- บูตแบบ UEFI ด้วย EFI stub ของเคอร์เนล ไม่มี bootloader แยก
-- การตั้งค่าต้องอยู่รอดหลังรีบูต แม้ระบบจะรันจากแรม
-- รหัสผ่านหน้าเว็บเก็บเป็นแฮชแบบใส่ salt
+## The builder's decisions
+- UEFI boot with the kernel's EFI stub, without a separate boot loader
+- Settings must survive a reboot even though the system runs from memory
+- The web password is stored as a salted hash

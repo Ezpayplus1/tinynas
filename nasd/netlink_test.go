@@ -9,11 +9,11 @@ import (
 	"github.com/google/nftables/expr"
 )
 
-// เคอร์เนลตอบกลับทุกกฎก่อนที่เราจะเริ่มอ่าน บัฟเฟอร์ปกติรับได้ราวสิบพอร์ต แล้วทั้งชุดล้ม
+// the kernel answers every rule before we start reading. A normal buffer takes about ten ports, then the whole set fails
 func TestManyFirewallPorts(t *testing.T) {
 	done := make(chan error)
 	go func() {
-		runtime.LockOSThread() // ไม่ปลดล็อก เธรดนี้จบไปพร้อมเครือข่ายแยกของมัน
+		runtime.LockOSThread() // not unlocked: this thread ends together with its own network
 		if err := syscall.Unshare(syscall.CLONE_NEWNET); err != nil {
 			done <- err
 			return

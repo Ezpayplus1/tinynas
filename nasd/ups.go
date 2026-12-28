@@ -17,22 +17,22 @@ import (
 	"unsafe"
 )
 
-// UPS ที่ต่อ USB: อ่านสถานะตรงจากอุปกรณ์ผ่าน usbfs แล้วปิดเครื่องเองก่อนแบตหมด
-// รู้จักสองแบบ: HID Power Device (APC, CyberPower, Eaton ฯลฯ) และ Megatec Q1 ผ่านชิป Cypress 0665:5161 ที่ UPS ราคาประหยัดใช้กัน
-// ใช้เฉพาะแบบ USB บน Linux ที่มีอยู่แล้ว เจ้าของเครื่องเป็นคนดูแลเรื่องไฟเอง
+// A UPS connected by USB: reads its state directly from the device through usbfs and shuts down before the battery is empty.
+// Knows two kinds: HID Power Device (APC, CyberPower, Eaton and others), and Megatec Q1 over the Cypress chip 0665:5161 used in low-cost ones.
+// Only for the USB version. On an existing Linux the machine's owner takes care of power
 
 const (
 	upsEvery       = 5 * time.Second
 	upsPercent     = 30
-	upsMinutes     = 5 // ใช้เมื่อ UPS บอกเปอร์เซ็นต์ไม่ได้
+	upsMinutes     = 5 // used when the UPS can't tell the percentage
 	upsRuntime     = 5 * time.Minute
-	upsLost        = time.Minute // ขาดการติดต่อระหว่างใช้แบต
+	upsLost        = time.Minute // lost contact while on battery
 	usbDevicesPath = "/sys/bus/usb/devices"
 )
 
 type UPSConfig struct {
-	Percent int `json:"percent,omitempty"` // ปิดเครื่องเมื่อแบตเหลือเท่านี้ 0 = ค่าปกติ
-	Minutes int `json:"minutes,omitempty"` // ปิดเครื่องเมื่อใช้แบตนานเท่านี้ 0 = ดูจากแบตอย่างเดียว
+	Percent int `json:"percent,omitempty"` // shut down when the battery reaches this, 0 = default
+	Minutes int `json:"minutes,omitempty"` // shut down after this long on battery, 0 = only look at the battery
 }
 
 func (c UPSConfig) percent() int {
@@ -42,7 +42,7 @@ func (c UPSConfig) percent() int {
 	return upsPercent
 }
 
-// upsState คือค่าที่อ่านได้หนึ่งครั้ง ค่าติดลบคือ UPS ไม่ได้บอก
+// upsState is one reading. Negative values weren't reported by the UPS
 type upsState struct {
 	OnBattery bool          `json:"on_battery"`
 	Low       bool          `json:"low"`
@@ -51,7 +51,7 @@ type upsState struct {
 	Seconds   int           `json:"seconds"`
 }
 
-// verdict คืนเหตุผลที่ต้องปิดเครื่องตอนนี้ ว่างคือยังอยู่ต่อได้
+// verdict returns the reason to shut down now, empty to stay on
 func (s upsState) verdict(c UPSConfig, onBattery time.Duration) string {
 	limit := time.Duration(c.Minutes) * time.Minute
 	if limit == 0 && s.Percent < 0 && s.Runtime < 0 {
@@ -61,13 +61,13 @@ func (s upsState) verdict(c UPSConfig, onBattery time.Duration) string {
 	case !s.OnBattery:
 		return ""
 	case s.Low:
-		return "UPS แจ้งว่าแบตใกล้หมด"
+		return "The UPS reports a low battery"
 	case s.Percent >= 0 && s.Percent <= c.percent():
-		return fmt.Sprintf("แบตของ UPS เหลือ %d%%", s.Percent)
+		return fmt.Sprintf("The UPS battery is at %d%%", s.Percent)
 	case s.Runtime >= 0 && s.Runtime <= upsRuntime:
-		return "UPS จ่ายไฟได้อีกไม่ถึง 5 นาที"
+		return "The UPS can run for less than 5 more minutes"
 	case limit > 0 && onBattery >= limit:
-		return fmt.Sprintf("ไฟดับนานเกิน %d นาที", int(limit/time.Minute))
+		return fmt.Sprintf("The power has been out for more than %d minute(s)", int(limit/time.Minute))
 	}
 	return ""
 }
@@ -79,10 +79,10 @@ type upsReader interface {
 
 type UPS struct {
 	mu      sync.Mutex
-	name    string // ว่าง = ไม่มี UPS
+	name    string // empty = no UPS
 	st      upsState
-	battery time.Time // ใช้แบตตั้งแต่เมื่อไร
-	why     string    // กำลังจะปิดเครื่องเพราะ
+	battery time.Time // on battery since
+	why     string    // about to shut down because
 }
 
 func (u *UPS) set(f func()) {
@@ -94,7 +94,7 @@ func (u *UPS) set(f func()) {
 func (u *UPS) run(a *App) {
 	var dev upsReader
 	var name string
-	var seen time.Time // อ่านได้ครั้งล่าสุด
+	var seen time.Time // last successful reading
 	bad := 0
 	for ; !a.closing.Load(); time.Sleep(upsEvery) {
 		if dev == nil {
@@ -121,7 +121,7 @@ func (u *UPS) run(a *App) {
 			if err != nil {
 				switch {
 				case !u.battery.IsZero() && now.Sub(seen) > upsLost:
-					why = "ติดต่อ UPS ไม่ได้ระหว่างไฟดับ"
+					why = "Lost contact with the UPS during the outage"
 				case u.battery.IsZero() && dev == nil:
 					u.name = ""
 				}
@@ -134,13 +134,13 @@ func (u *UPS) run(a *App) {
 			}
 			if st.OnBattery && u.battery.IsZero() {
 				u.battery = now
-				event = "ไฟดับ NAS ใช้แบตจาก UPS อยู่"
+				event = "The power is out. The NAS is running on the UPS battery"
 				if st.Percent >= 0 {
-					event += fmt.Sprintf(" แบตเหลือ %d%%", st.Percent)
+					event += fmt.Sprintf(", battery at %d%%", st.Percent)
 				}
 			} else if !st.OnBattery && !u.battery.IsZero() {
 				u.battery = time.Time{}
-				event = "ไฟกลับมาแล้ว NAS ทำงานตามปกติ"
+				event = "The power is back. The NAS is working normally"
 			}
 			if u.st = st; st.OnBattery {
 				why = st.verdict(a.config().UPS, now.Sub(u.battery))
@@ -148,23 +148,23 @@ func (u *UPS) run(a *App) {
 		})
 		if event != "" {
 			logf("UPS: on battery %v, %d%%", st.OnBattery, st.Percent)
-			a.notifier.event(Alert{Title: map[bool]string{true: "ไฟดับ", false: "ไฟกลับมาแล้ว"}[st.OnBattery], Text: event, Urgent: st.OnBattery})
+			a.notifier.event(Alert{Title: map[bool]string{true: "Power is out", false: "Power is back"}[st.OnBattery], Text: event, Urgent: st.OnBattery})
 			go a.checkAlerts()
 		}
 		if why != "" {
 			u.set(func() { u.why = why })
 			logf("UPS: shutting down: %s", why)
-			a.notifier.event(Alert{Title: "NAS กำลังปิดตัวเอง", Text: why + " จึงปิดเครื่องให้เรียบร้อยก่อนไฟหมด", Urgent: true})
+			a.notifier.event(Alert{Title: "The NAS is shutting itself down", Text: why + ", so the NAS is shutting down safely before the power runs out", Urgent: true})
 			sent := make(chan struct{})
 			go func() { a.checkAlerts(); close(sent) }()
 			select {
 			case <-sent:
-			case <-time.After(15 * time.Second): // เน็ตมักดับไปด้วย
+			case <-time.After(15 * time.Second): // the internet is often down too
 			}
 			if dev != nil {
 				dev.close()
 			}
-			time.AfterFunc(3*time.Minute, func() { // ขั้นตอนปิดค้าง แบตไม่รอ
+			time.AfterFunc(3*time.Minute, func() { // shutting down hangs, and the battery won't wait
 				syscall.Sync()
 				syscall.Reboot(syscall.LINUX_REBOOT_CMD_POWER_OFF)
 			})
@@ -180,7 +180,7 @@ func (u *UPS) alerts() []Alert {
 	if u.name == "" || u.battery.IsZero() {
 		return nil
 	}
-	return []Alert{{Key: "ups", Title: "ใช้แบตจาก UPS อยู่", Text: "ไฟดับ NAS จะปิดตัวเองก่อนแบตหมด", Urgent: true}}
+	return []Alert{{Key: "ups", Title: "Running on UPS battery", Text: "The power is out. The NAS will shut down before the battery runs out", Urgent: true}}
 }
 
 func (u *UPS) status(c UPSConfig) map[string]any {
@@ -196,7 +196,7 @@ func (u *UPS) status(c UPSConfig) map[string]any {
 func (a *App) upsRoutes(post func(string, bool, func(http.ResponseWriter, req) error), locked func(func(req) error) func(http.ResponseWriter, req) error) {
 	post("ups", false, locked(func(q req) error {
 		if q.Percent < 10 || q.Percent > 90 || q.Minutes < 0 || q.Minutes > 240 {
-			return errors.New("ค่าที่ตั้งไม่ถูกต้อง")
+			return errors.New("Invalid settings")
 		}
 		return a.saveOnly(func(c *Config) error { c.UPS = UPSConfig{q.Percent, q.Minutes}; return nil })
 	}))
@@ -237,7 +237,7 @@ func openUSB(bus, dev string, iface int) (*usbDev, error) {
 		iface, code int32
 		data        uintptr
 	}{int32(iface), usbDetach, 0}
-	usbCall(f, usbIoctl, unsafe.Pointer(&detach)) // ไม่มีไดรเวอร์จับอยู่ก็ตอบว่าผิดพลาด
+	usbCall(f, usbIoctl, unsafe.Pointer(&detach)) // having no driver attached also returns an error
 	if _, err := usbCall(f, usbClaim, unsafe.Pointer(&u.iface)); err != nil {
 		f.Close()
 		return nil, err
@@ -323,7 +323,7 @@ func findUPS() (upsReader, string) {
 	return nil, ""
 }
 
-// hidReportSize หาขนาดของ report descriptor จาก descriptor ของทั้งอุปกรณ์
+// hidReportSize finds the size of the report descriptor from the whole device descriptor
 func hidReportSize(b []byte, iface int) int {
 	at := -1
 	for len(b) >= 2 && b[0] >= 2 && int(b[0]) <= len(b) {
@@ -355,12 +355,12 @@ type hidField struct {
 	usage    uint32
 	kind     byte // 1 = input, 3 = feature
 	report   byte
-	bit      int // นับจากหลังเลขรายงาน
+	bit      int // counted after the report number
 	size     int
 	signed   bool
 	exponent int
-	numbered bool // รายงานมีเลขนำหน้า
-	length   int  // ความยาวทั้งรายงานเป็นไบต์
+	numbered bool // reports start with a number
+	length   int  // length of the whole report in bytes
 }
 
 func parseHID(b []byte) []hidField {
@@ -384,7 +384,7 @@ func parseHID(b []byte) []hidField {
 		if n == 3 {
 			n = 4
 		}
-		if h == 0xfe || len(b) < 1+n { // ไม่มีใครใช้รายการแบบยาว
+		if h == 0xfe || len(b) < 1+n { // nobody uses long items
 			break
 		}
 		var v uint32
@@ -449,7 +449,7 @@ func parseHID(b []byte) []hidField {
 			}
 			s := slot{kind, g.report}
 			for i := range int(g.count) {
-				if v&1 == 0 && len(usages) > 0 && kind != 2 { // บิต 0 = ช่องเติม
+				if v&1 == 0 && len(usages) > 0 && kind != 2 { // bit 0 = padding
 					out = append(out, hidField{usage: usages[min(i, len(usages)-1)], kind: kind, report: g.report, bit: bits[s], size: int(g.size), signed: g.min < 0, exponent: g.exp})
 				}
 				bits[s] += int(g.size)
@@ -511,7 +511,7 @@ func (h *hidUPS) read() (upsState, error) {
 	})
 }
 
-// readHID ค่าหนึ่งอาจอยู่ในหลายรายงาน ใช้อันแรกที่อ่านได้ โดยเอา feature ก่อน
+// readHID: a value can be in several reports. The first one that can be read is used, features first
 func readHID(fields []hidField, get func(kind, report byte, b []byte) (int, error)) (upsState, error) {
 	type key struct{ kind, report byte }
 	cache := map[key][]byte{}
@@ -548,13 +548,13 @@ func readHID(fields []hidField, get func(kind, report byte, b []byte) (int, erro
 	case okDis:
 		s.OnBattery = dis != 0
 	default:
-		return s, errors.New("UPS ไม่ตอบ")
+		return s, errors.New("The UPS doesn't answer")
 	}
 	below, _, _ := find(hidBelow)
 	imminent, _, _ := find(hidShutdown)
 	s.Low = below != 0 || imminent != 0
 	if v, _, ok := find(hidRemaining); ok && v >= 0 {
-		if v > 100 { // เป็นความจุ ไม่ใช่เปอร์เซ็นต์
+		if v > 100 { // a capacity, not a percentage
 			if full, _, ok := find(hidFull); ok && full >= v {
 				v = v * 100 / full
 			} else {
@@ -579,7 +579,7 @@ func (m *megatecUPS) close() { m.usb.close() }
 
 func (m *megatecUPS) read() (upsState, error) {
 	b := make([]byte, 8)
-	for range 32 { // ของค้างจากคำสั่งก่อน
+	for range 32 { // left over from the previous command
 		if n, err := m.usb.readInterrupt(0x81, b, 20*time.Millisecond); err != nil || n == 0 {
 			break
 		}
@@ -601,13 +601,13 @@ func (m *megatecUPS) read() (upsState, error) {
 	return parseQ1(string(line))
 }
 
-// parseQ1: (226.0 195.0 226.0 014 49.0 27.5 30.0 00001000 ช่องสุดท้ายคือสถานะ บิตแรก = ไฟดับ บิตที่สอง = แบตใกล้หมด
+// parseQ1: (226.0 195.0 226.0 014 49.0 27.5 30.0 00001000  The last field is the state, first bit = power out, second bit = battery low
 func parseQ1(s string) (upsState, error) {
 	s, _, _ = strings.Cut(s, "\r")
 	i := strings.LastIndexByte(s, '(')
 	f := strings.Fields(strings.ReplaceAll(s[i+1:], "\x00", ""))
 	if i < 0 || len(f) != 8 || len(f[7]) != 8 || strings.Trim(f[7], "01") != "" {
-		return upsState{}, errors.New("UPS ตอบกลับไม่ถูกแบบ")
+		return upsState{}, errors.New("Unexpected answer from the UPS")
 	}
 	return upsState{OnBattery: f[7][0] == '1', Low: f[7][0] == '1' && f[7][1] == '1', Percent: -1, Runtime: -1}, nil
 }

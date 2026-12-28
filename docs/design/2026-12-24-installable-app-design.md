@@ -1,19 +1,19 @@
-# แอปที่ติดตั้งได้และแจ้งเตือนในแอป (0.6.0)
+# An installable app with its own notifications (0.6.0)
 
-**ที่มา:** ผู้ใช้อยากได้แอปที่ติดตั้งจริง ไม่ใช่ทางลัด และอยากให้แจ้งเตือนมาที่แอปนี้เอง ไม่ต้องลง ntfy
+**Why:** the user wants an app that really installs, not a shortcut, and notifications in that app without installing ntfy.
 
-**เงื่อนไขของโทรศัพท์:** ติดตั้ง PWA และ Web Push ต้องเป็น HTTPS ที่ใบรับรองเชื่อถือได้ ใบที่ออกเองใช้ไม่ได้ถ้าไม่ลง CA ในทุกเครื่อง
+**What phones require:** installing a PWA and Web Push need HTTPS with a trusted certificate. Self-signed ones don't work unless a CA is installed on every device.
 
-**ทางเลือก:** (1) ใบจาก Let's Encrypt ผ่าน Tailscale — เลือกทางนี้ เพราะไม่ต้องมีโดเมน ไม่เปิดพอร์ต และมี Tailscale อยู่แล้ว (2) โดเมนของผู้ใช้เอง — ต้องซื้อและตั้ง DNS (3) แอป Android/iOS จริง — ต้องมีบัญชีนักพัฒนา ผ่านสโตร์ และดูแลสองระบบ
+**Options:** (1) Let's Encrypt certificates through Tailscale. Chosen, because it needs no domain and no open port, and Tailscale is already there. (2) The user's own domain, which has to be bought and needs DNS set up. (3) Real Android/iOS apps, which need developer accounts, store reviews and two systems to maintain.
 
-**ข้อตัดสินใจ**
-- ผู้ดูแลต้องเปิดเอง เพราะชื่อเครื่องจะขึ้นบันทึกสาธารณะ พอร์ต 443 เปิดเฉพาะขา VPN
-- ใบ กุญแจ และบัญชี ACME เก็บบน USB เพราะขอใบซ้ำได้จำกัด ล้มเหลวแล้วถอยห่าง 10 นาทีถึง 6 ชั่วโมง
-- พา HTTP ไป HTTPS เฉพาะชื่อ VPN และเฉพาะเมื่อมีใบใช้ได้ ไม่ใช้ HSTS จึงถอยกลับ HTTP ได้เสมอ
-- `webapp.json` บน USB แยกจาก `config.json`: คุกกี้เก็บเป็นแฮช เซสชันและเครื่องที่รับแจ้งเตือนผูกกับรหัสผ่าน
-- Web Push ด้วยไลบรารีมาตรฐานของ Go ส่งเฉพาะบริการของ Google, Apple, Mozilla, Microsoft เพื่อไม่ให้ใช้ NAS ยิงคำขอไปที่อื่น
-- ส่งแยกทีละเครื่อง: เครื่องที่ส่งไม่ได้ลองใหม่ทุกนาทีไม่เกิน 3 วัน เครื่องที่ถอนแอป (404/410) ลบออก
-- service worker ไม่เก็บไฟล์ไว้ในโทรศัพท์ มีแค่หน้าบอกให้เปิด Tailscale เมื่อติดต่อ NAS ไม่ได้
-- อิมเมจมีเฉพาะ CA ของ Mozilla (รุ่น 0.2.0-0.5.0 คัดลอกจากเครื่องที่บิลด์ จึงมี CA ภายในปนไป 3 ใบ)
+**Decisions**
+- The admin must turn it on, because the machine's name goes into a public log. Port 443 opens on the VPN side only
+- The certificate, its key and the ACME account are kept on the USB drive, because reissuing is limited. After a failure it waits from 10 minutes up to 6 hours
+- HTTP is sent to HTTPS only for the VPN name and only with a valid certificate. HSTS isn't used, so going back to HTTP always works
+- `webapp.json` on the USB drive is separate from `config.json`. Cookies are stored as hashes. Sessions and devices that get notifications are tied to the password
+- Web Push uses Go's standard library and only sends to Google, Apple, Mozilla and Microsoft, so the NAS can't be used to send requests elsewhere
+- Each device is sent to separately. Failures are retried every minute for up to 3 days, and devices that removed the app (404/410) are dropped
+- The service worker keeps no files on the phone, only a page that says to turn on Tailscale when the NAS can't be reached
+- The image only has Mozilla's CAs (0.2.0-0.5.0 copied them from the build machine and so included 3 internal CAs)
 
-**ทดสอบ:** ชุด `app` ใช้ CA ทดสอบของ Let's Encrypt (Pebble) และบริการ push จำลองที่ถอดรหัสด้วยไลบรารีคนละตัว tailscaled ของชุดนี้แก้สามจุดเพราะ Headscale ออกใบไม่ได้ ดู `test/testca.sh`
+**Tests:** the `app` suite uses Let's Encrypt's test CA (Pebble) and a simulated push service that decrypts with a different library. Its tailscaled is changed in three places because Headscale can't issue certificates. See `test/testca.sh`.

@@ -1,28 +1,28 @@
-# TinyNAS 0.4: ดูแลง่าย
+# TinyNAS 0.4: easy to maintain
 
-ขอบเขตที่ผู้ใช้ตกลง: อัปเดตจากหน้าเว็บพร้อมย้อนรุ่น, IP คงที่, เฟิร์มแวร์การ์ดแลน
-หลักร่วม: ทั้งสองอย่างแรกทำพลาดแล้วเข้าเครื่องไม่ได้ ทุกการเปลี่ยนจึงเป็นการ "ทดลอง" ที่กลับเองถ้าไม่มีหลักฐานว่าใช้ได้
+Scope agreed with the user: updates from the web page that can go back, static IP, network card firmware.
+Shared principle: a mistake in either of the first two can lock you out, so every change is a "trial" that undoes itself without proof that it works.
 
-## อัปเดต
-- USB เป็น FAT16 ขนาด 80 MiB: `/a` และ `/b` มี `info.json`, `kernel`, `tailscaled.gz` ส่วน `config.json` และ `tailscale.state` อยู่ที่ราก ใช้ร่วมกัน
-- GRUB 2.12 แทน syslinux/EFI stub ใช้ได้ทั้ง BIOS และ UEFI อ่าน `/grub/grubenv`: `slot` คือช่องที่ยืนยันแล้ว `trial` คือช่องที่ให้ลองครั้งเดียว
-  GRUB ลบ `trial` ให้ลง USB สำเร็จก่อนจึงบูตช่องนั้น ลบไม่ได้ = บูตช่องเดิม
-- ไฟล์ `tinynas-X.update` เป็น tar: `info.json` (ชื่อ, สถาปัตยกรรม, รุ่น, SHA-256) ตามด้วยสองไฟล์ รับเข้าแรมและตรวจครบก่อนแตะ USB เขียนแล้วอ่านกลับมาตรวจซ้ำ
-- รุ่นใหม่ผ่านเมื่อหน้าเว็บตอบ มี IP และสิ่งที่ทำงานอยู่ก่อนเปลี่ยน (พูล, SMB, VPN) กลับมาครบต่อเนื่อง 10 วินาที ภายใน 5 นาที ไม่ผ่าน = จดเหตุผลแล้วรีบูต
-- เคอร์เนล panic รีบูตเองใน 15 วินาที ถ้าค้างนิ่งต้องปิดเปิดเครื่องเอง ทั้งสองกรณีกลับรุ่นเดิม
-- ย้อนรุ่นด้วยมือใช้กลไกเดียวกัน คือทดลองบูตอีกช่อง
-- ไฟล์อัปเดตไม่มีลายเซ็น SHA-256 กันไฟล์เสีย ไม่ได้กันไฟล์ปลอม ผู้ดูแลต้องใช้ไฟล์จากแหล่งที่เชื่อถือ (ยังไม่มีที่เผยแพร่และที่เก็บกุญแจถาวร)
-- จาก 0.3 ต้องเขียน USB ใหม่อีกครั้งเดียว เพราะผัง USB เปลี่ยน
+## Updates
+- The USB drive is FAT16, 80 MiB. `/a` and `/b` each have `info.json`, `kernel` and `tailscaled.gz`. `config.json` and `tailscale.state` are at the top level and shared
+- GRUB 2.12 replaces syslinux and the EFI stub, for both BIOS and UEFI. It reads `/grub/grubenv`: `slot` is the confirmed slot and `trial` is the slot to try once.
+  GRUB boots the trial slot only after it has erased `trial` on the USB drive. If it can't, it boots the old slot
+- `tinynas-X.update` is a tar: `info.json` (name, architecture, version, SHA-256) and then the two files. It is received into memory and fully checked before the USB drive is touched, then written, read back and checked again
+- A new version passes when the web page answers, there is an IP, and everything that worked before (pool, SMB, VPN) is back for 10 seconds in a row, within 5 minutes. Otherwise the reason is noted and the NAS reboots
+- A kernel panic reboots by itself in 15 seconds. A silent hang needs the power button. Both go back to the old version
+- Going back by hand uses the same mechanism, a trial boot of the other slot
+- Update files aren't signed. SHA-256 catches damaged files, not fake ones, so the admin must use files from a trusted source (there is no place to publish or keep a key yet)
+- From 0.3 the USB drive must be written again once, because its layout changed
 
-## IP คงที่
-- ผูกกับ MAC ของพอร์ต ไม่ใช่ชื่อ ถ้าเปลี่ยนการ์ดแลน เครื่องกลับไปใช้ DHCP จึงยังเข้าได้
-- ก่อนใช้: ตรวจว่าเราเตอร์อยู่วงเดียวกัน และถาม ARP ว่ามีเครื่องอื่นใช้ IP นี้หรือไม่ ขากลับไป DHCP ขอข้อเสนอจากเราเตอร์ก่อน เพื่อบอกผู้ใช้ว่า IP ใหม่คืออะไร
-- ใช้ค่าใหม่ชั่วคราว เมื่อมีคำขอที่เข้าสู่ระบบแล้วเข้ามาหลังเปลี่ยน จึงบันทึก ครบ 2 นาทีไม่มี = คืนค่าเดิม ไฟดับระหว่างนั้น = ค่าเดิม
-- ทางออกสุดท้าย: วางไฟล์ชื่อขึ้นต้น `reset-network` ไว้ที่รากของ USB แล้วบูต เครื่องกลับไปใช้ DHCP
+## Static IP
+- Tied to the port's MAC, not its name. With a different network card the machine goes back to DHCP and stays reachable
+- Before using it: check that the router is on the same network, and ask by ARP whether another device uses the IP. Going back to DHCP asks the router for an offer first, to tell the user what the new IP is
+- The new settings are used temporarily and saved when a signed-in request arrives after the change. Without one in 2 minutes, the old settings return. A power cut in between also means the old settings
+- Last way out: put a file whose name starts with `reset-network` at the top of the USB drive and boot, and the machine goes back to DHCP
 
-## เฟิร์มแวร์
-- เอาเฉพาะไฟล์ที่ `modules.builtin.modinfo` ระบุ จาก linux-firmware รุ่น 20261124 (rtl_nic, tigon, bnx2) ขาดไฟล์ใด build ล้มเหลว
-- เพิ่มไดรเวอร์ Aquantia/Marvell AQtion ถ้าไม่พบการ์ดแลนที่รองรับ จอแสดงรหัส PCI ให้แจ้งได้
+## Firmware
+- Only the files named in `modules.builtin.modinfo`, from linux-firmware 20261124 (rtl_nic, tigon, bnx2). The build fails if one is missing
+- Adds the Aquantia/Marvell AQtion driver. If no supported network card is found, the screen shows its PCI code to report
 
-## ไม่ทำในรุ่นนี้
-ดาวน์โหลดรุ่นใหม่เอง (ไม่มีที่เผยแพร่), ลายเซ็น, IPv6, VLAN, รวมพอร์ต, watchdog ฮาร์ดแวร์
+## Not in this version
+Downloading new versions (nowhere to publish), signatures, IPv6, VLAN, port bonding, hardware watchdog

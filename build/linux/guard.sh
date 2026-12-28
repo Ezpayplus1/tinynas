@@ -1,8 +1,8 @@
 #!/bin/sh
-# systemd รันไฟล์นี้ก่อนเปิด TinyNAS ทุกครั้ง ทำหน้าที่เหมือน GRUB ของแบบ USB: ลองรุ่นใหม่ได้ครั้งเดียว
-# ถ้าบริการเริ่มอีกครั้งโดยรุ่นที่ลองยังไม่ยืนยันตัวเอง (เปิดไม่ขึ้น ค้าง หรือไฟดับ) จะกลับช่องเดิมก่อนเปิด
-#   trial   ช่องที่ขอให้ลอง หน้าเว็บเป็นคนเขียน
-#   trying  ช่องเดิมที่ต้องกลับ nasd ลบเมื่อยืนยันว่าใช้งานได้
+# systemd runs this before every start of TinyNAS. It does what GRUB does for the USB version: a new version gets one try.
+# If the service starts again before the version on trial confirmed itself (it didn't start, hung, or the power failed), the old slot comes back first
+#   trial   the slot to try, written by the web page
+#   trying  the old slot to go back to, deleted by nasd once it confirms that it works
 cd /opt/tinynas || exit 0
 
 use() {
@@ -26,7 +26,7 @@ if [ -f trial ]; then
     rm -f trial
     if command -v restorecon >/dev/null; then restorecon -R "/opt/tinynas/$new" || true; fi
     use "$new" || rm -f trying
-    # nasd รุ่นใหม่จับเวลาเอง 5 นาที ตัวนี้เผื่อกรณีที่มันค้างจนทำอะไรไม่ได้
+    # the new nasd has its own 5-minute limit, this one is for when it hangs completely
     systemctl stop tinynas-trial.timer 2>/dev/null || true
     systemd-run -q --collect --unit=tinynas-trial --on-active=7min /bin/sh -c '[ ! -f /opt/tinynas/trying ] || systemctl restart tinynas' || true
   fi

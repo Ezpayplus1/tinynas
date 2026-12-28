@@ -1,4 +1,4 @@
-// ปลั๊กอิน Docker: เปิดแอปจากอิมเมจ โดยใช้ dockerd ที่มากับปลั๊กอิน (TinyNAS OS) หรือ Docker ของเครื่อง (Linux)
+// The Docker plugin: runs apps from images, with the dockerd that comes with the plugin (TinyNAS OS) or the machine's Docker (Linux)
 package main
 
 import (
@@ -26,6 +26,9 @@ import (
 //go:embed ui.html
 var page []byte
 
+//go:embed plugin.json
+var manifest []byte
+
 func main() {
 	var tool func([]string) error
 	args := os.Args[1:]
@@ -42,9 +45,10 @@ func main() {
 		return
 	}
 	c := host.Load()
+	host.Translations(manifest)
 	if c.Docker == nil {
-		host.Status("warn", "ต้องใช้ TinyNAS 0.11 ขึ้นไป")
-		log.Fatal("ต้องใช้ TinyNAS 0.11 ขึ้นไป")
+		host.Status("warn", "Needs TinyNAS 0.11 or later")
+		log.Fatal("Needs TinyNAS 0.11 or later")
 	}
 	if c.Docker.Own && len(os.Args) == 1 {
 		engine(c)
@@ -55,7 +59,7 @@ func main() {
 	}
 }
 
-// helper ทำงานเป็น root ในคอนเทนเนอร์ เห็นแค่ /t
+// helper runs as root in a container and only sees /t
 func helper(args []string) error {
 	switch {
 	case len(args) == 2 && args[0] == "rm" && appIDRe.MatchString(args[1]):
@@ -75,14 +79,14 @@ func helper(args []string) error {
 	return errors.New("bad helper command")
 }
 
-// ---- สถานะ ----
+// ---- status ----
 
 type server struct {
 	apps
 	began time.Time
 
 	pmu     sync.Mutex
-	exposed map[string][]string // คอนเทนเนอร์แบบ network host ประกาศพอร์ตไว้ในอิมเมจ
+	exposed map[string][]string // containers with network host declare their ports in the image
 }
 
 type service struct {
@@ -139,7 +143,7 @@ func (s *server) hostPorts(ctx context.Context, c container) (out []string) {
 	return
 }
 
-// open คือพอร์ตที่คอนเทนเนอร์เปิดให้เครื่องอื่นเข้าอยู่ตอนนี้
+// open are the ports a container has open to other machines right now
 func (s *server) open(ctx context.Context, c container) (out []string) {
 	for _, p := range c.Ports {
 		if p.PublicPort != 0 && !strings.HasPrefix(p.IP, "127.") && p.IP != "::1" {
@@ -149,7 +153,7 @@ func (s *server) open(ctx context.Context, c container) (out []string) {
 	return append(out, s.hostPorts(ctx, c)...)
 }
 
-// extraPorts อ่านค่าของ portsLabel เช่น "8123 5353/udp"
+// extraPorts reads portsLabel, such as "8123 5353/udp"
 func extraPorts(v string) (out []string) {
 	for _, p := range strings.FieldsFunc(v, func(r rune) bool { return r == ' ' || r == ',' }) {
 		if !strings.Contains(p, "/") {
@@ -166,7 +170,7 @@ func trouble(c container) bool {
 
 func (s *server) state(ctx context.Context) state {
 	st := state{Own: s.conf.Docker.Own, Shares: s.shareNames(), Apps: []appView{}, Others: []service{}}
-	jobs := map[string]*job{} // อ่านก่อนถาม Docker งานที่เสร็จแล้วในนี้ ผลของมันจะอยู่ในรายชื่อคอนเทนเนอร์แน่นอน
+	jobs := map[string]*job{} // read before asking Docker. For jobs that are finished in here, their result is certainly in the container list
 	s.mu.Lock()
 	for id, j := range s.jobs {
 		jobs[id] = &job{Kind: j.Kind, Busy: j.Busy, Err: j.Err}
@@ -226,7 +230,7 @@ func (s *server) state(ctx context.Context) state {
 	return st
 }
 
-// watch รายงานพอร์ตให้ nasd เปิดไฟร์วอลล์ และสถานะให้หน้าผู้ดูแล
+// watch reports ports so nasd can open the firewall, and the status for the admin page
 func (s *server) watch() {
 	last := ""
 	for ; ; time.Sleep(3 * time.Second) {
@@ -244,12 +248,12 @@ func (s *server) report(ctx context.Context) (level, text string, ports []string
 	l, err := s.d.containers(ctx)
 	if err != nil && s.conf.Docker.Own {
 		if time.Since(s.began) < 2*time.Minute {
-			return "ok", "กำลังเริ่ม Docker", nil
+			return "ok", "Docker is starting", nil
 		}
-		return "warn", "Docker ไม่ตอบ ลองปิดแล้วเปิดปลั๊กอินใหม่", nil
+		return "warn", "Docker doesn't answer. Try turning the plugin off and on", nil
 	}
 	if err != nil {
-		return "warn", "ยังไม่มี Docker ใน Linux เครื่องนี้ เปิดหน้า Docker เพื่อดูวิธีติดตั้ง", nil
+		return "warn", "This Linux machine has no Docker yet. Open the Docker page to see how to install it", nil
 	}
 	up, bad := 0, []string{}
 	for _, c := range l {
@@ -264,19 +268,19 @@ func (s *server) report(ctx context.Context) (level, text string, ports []string
 	slices.Sort(ports)
 	ports = slices.Compact(ports)
 	if len(bad) > 0 {
-		return "warn", "มีปัญหา: " + strings.Join(bad, ", ") + " เปิดหน้า Docker แล้วดูบันทึก", ports
+		return "warn", "Problems with: " + strings.Join(bad, ", ") + ". Open the Docker page and look at the log", ports
 	}
-	return "ok", fmt.Sprintf("คอนเทนเนอร์ทำงานอยู่ %d ตัว", up), ports
+	return "ok", fmt.Sprintf("%d container(s) running", up), ports
 }
 
-// ---- หน้าเว็บ ----
+// ---- web page ----
 
 type req struct {
 	form
 	Compose string `json:"compose"`
 	EnvFile string `json:"env_file"`
 	Create  bool   `json:"create"`
-	Manual  bool   `json:"manual"` // วาง compose มาเอง ไม่ได้มาจากแบบฟอร์ม
+	Manual  bool   `json:"manual"` // a pasted compose file, not from the form
 	Do      string `json:"do"`
 	Cmd     string `json:"cmd"`
 	Share   string `json:"share"`
@@ -289,7 +293,7 @@ func (s *server) container(ctx context.Context, id string) (container, error) {
 	}
 	i := slices.IndexFunc(l, func(c container) bool { return c.ID == id })
 	if i < 0 {
-		return container{}, errors.New("ไม่พบคอนเทนเนอร์นี้ อาจถูกสร้างใหม่ไปแล้ว")
+		return container{}, errors.New("This container can't be found. It may have been created again")
 	}
 	return l[i], nil
 }
@@ -318,33 +322,25 @@ func (s *server) containerDo(ctx context.Context, q req) error {
 	case "remove":
 		return s.d.call(ctx, "DELETE", "/containers/"+c.ID+"?force=1", nil, nil)
 	}
-	return errors.New("ไม่รู้จักคำสั่ง")
+	return errors.New("Unknown command")
 }
 
 func (s *server) handler() http.Handler {
 	m := http.NewServeMux()
-	reply := func(w http.ResponseWriter, v any, err error) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			v = map[string]string{"error": err.Error()}
-		}
-		json.NewEncoder(w).Encode(v)
-	}
+	reply := func(w http.ResponseWriter, r *http.Request, v any, err error) { host.Reply(w, r, v, err) }
 	get := func(p string, f func(ctx context.Context, q url.Values) (any, error)) {
 		m.HandleFunc("GET /api/"+p, func(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 			defer cancel()
 			v, err := f(ctx, r.URL.Query())
-			reply(w, v, err)
+			reply(w, r, v, err)
 		})
 	}
 	post := func(p string, f func(ctx context.Context, q req) (any, error)) {
 		m.HandleFunc("POST /api/"+p, func(w http.ResponseWriter, r *http.Request) {
 			var q req
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&q); err != nil {
-				reply(w, nil, errors.New("คำขอไม่ถูกต้อง"))
+				reply(w, r, nil, errors.New("Invalid request"))
 				return
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
@@ -353,23 +349,24 @@ func (s *server) handler() http.Handler {
 			if v == nil {
 				v = map[string]bool{"ok": true}
 			}
-			reply(w, v, err)
+			reply(w, r, v, err)
 		})
 	}
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'")
-		w.Write(page)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(host.Page(r, page))
 	})
 	get("state", func(ctx context.Context, _ url.Values) (any, error) { return s.state(ctx), nil })
 	get("app", func(_ context.Context, q url.Values) (any, error) {
 		id := q.Get("id")
 		if !appIDRe.MatchString(id) {
-			return nil, errors.New("ไม่พบแอปนี้")
+			return nil, errors.New("This app can't be found")
 		}
 		c, err := os.ReadFile(filepath.Join(s.dir, id, "compose.yaml"))
 		if err != nil {
-			return nil, errors.New("ไม่พบแอปนี้")
+			return nil, errors.New("This app can't be found")
 		}
 		e, _ := os.ReadFile(filepath.Join(s.dir, id, ".env"))
 		return map[string]string{"compose": string(c), "env_file": string(e)}, nil
@@ -399,14 +396,14 @@ func (s *server) handler() http.Handler {
 			return nil, err
 		}
 		if strings.TrimSpace(q.Cmd) == "" {
-			return nil, errors.New("ยังไม่ได้พิมพ์คำสั่ง")
+			return nil, errors.New("No command was typed")
 		}
-		out, err := s.d.exec(ctx, c.ID, q.Cmd)
-		return map[string]string{"log": out}, err
+		out, late, err := s.d.exec(ctx, c.ID, q.Cmd)
+		return map[string]any{"log": out, "late": late}, err
 	})
 	post("prune", func(ctx context.Context, _ req) (any, error) {
 		if !s.conf.Docker.Own {
-			return nil, errors.New("อิมเมจเป็นของ Docker ในเครื่อง ลบด้วยคำสั่ง docker image prune")
+			return nil, errors.New("The images belong to this machine's Docker. Remove them with the command docker image prune")
 		}
 		var r struct{ SpaceReclaimed uint64 }
 		err := s.d.call(ctx, "POST", "/images/prune?"+filters("dangling", "false"), nil, &r)
@@ -415,13 +412,13 @@ func (s *server) handler() http.Handler {
 	post("own", func(ctx context.Context, q req) (any, error) {
 		i := slices.IndexFunc(s.conf.Shares, func(x host.Share) bool { return x.Name == q.Share })
 		if i < 0 {
-			return nil, errors.New("ไม่พบแชร์นี้")
+			return nil, errors.New("This share can't be found")
 		}
 		return nil, s.start(" "+q.Share, "own", func(ctx context.Context, _ *tail) error {
 			return s.d.helper(ctx, s.conf.Docker.Shares+"/"+q.Share, "chown", strconv.Itoa(s.conf.Docker.UID))
 		})
 	})
-	// หน้าอื่นที่เปิดบนพอร์ตอื่นของ NAS เครื่องเดียวกัน เช่นเว็บที่ผู้ใช้โฮสต์ไว้ ต้องสั่ง Docker ไม่ได้
+	// other pages on other ports of the same NAS, such as a hosted website, must not be able to control Docker
 	return http.NewCrossOriginProtection().Handler(m)
 }
 

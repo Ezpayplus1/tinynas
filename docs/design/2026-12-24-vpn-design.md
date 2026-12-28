@@ -1,26 +1,26 @@
-# TinyNAS 0.2: เข้าถึงผ่าน VPN (อนุมัติแล้ว)
+# TinyNAS 0.2: access over VPN (approved)
 
-## เป้าหมาย
-เข้าถึงไฟล์และหน้าเว็บจากนอกบ้านผ่าน Tailscale โดยไม่เปิดพอร์ตออกอินเทอร์เน็ต
+## Goal
+Reach files and the web page from outside the home through Tailscale, without opening ports to the internet
 
-## แนวทางที่พิจารณา
-1. **Tailscale (ผู้ใช้เลือก)**: ใช้ได้แม้เน็ตบ้านเป็น CGNAT แลกกับการพึ่งบัญชีภายนอกและขนาดที่เพิ่ม
-2. WireGuard ตรง: เบาสุด แต่ต้องมี IP สาธารณะ
-3. WireGuard ผ่าน VPS: มีค่าเช่าและเครื่องต้องดูแลเพิ่ม
+## Approaches considered
+1. **Tailscale (the user's choice)**: works even behind CGNAT, in exchange for depending on an outside account and a larger image
+2. Plain WireGuard: the lightest, but needs a public IP
+3. WireGuard through a VPS: costs rent and adds a machine to maintain
 
-## พฤติกรรม
-- เปิด VPN จากหน้าเว็บ แล้วสแกน QR หรือกดลิงก์เพื่อเข้าสู่ระบบ
-- ไฟร์วอลล์: พอร์ต 80/445 เข้าได้เฉพาะจากแลนและ VPN และขา VPN เปิดเฉพาะสองพอร์ตนี้กับ ping
-- เลือกรายคนว่าใครเข้าไฟล์ผ่าน VPN ได้ ค่าเริ่มต้นคือไม่ได้ บังคับที่เซิร์ฟเวอร์ SMB
-- หน้าเว็บเตือนวันหมดอายุของกุญแจ เพราะเมื่อหมดแล้ว NAS จะหลุดจาก VPN
+## Behavior
+- Turn on VPN on the web page, then scan a QR code or press a link to sign in
+- Firewall: ports 80/445 only accept the local network and VPN, and the VPN side only opens these two ports and ping
+- Choose per person who can open files over VPN. The default is no. The SMB server enforces it
+- The web page warns about the key's expiry date, because the NAS leaves the VPN when it expires
 
-## การตัดสินใจของผู้สร้าง
-- tailscaled ถูกบีบอัดไว้บน USB และแตกลงแรมเฉพาะเมื่อเปิด VPN: ปิดอยู่ไม่กินแรม
-- ตรวจ SHA-256 ของ tailscaled ก่อนรัน
-- ตัดระบบส่งล็อกไป Tailscale ออก
-- กุญแจประจำเครื่องเก็บบน USB บูต จึงไม่ต้องเข้าสู่ระบบใหม่หลังรีบูต
-- เพิ่ม DNS จาก DHCP และตั้งเวลาผ่าน NTP เพราะ TLS ต้องใช้ทั้งสองอย่าง
-- ใส่ที่อยู่เซิร์ฟเวอร์ควบคุมเองได้ (Headscale) ซึ่งใช้ทดสอบด้วย
+## The builder's decisions
+- tailscaled is kept compressed on the USB drive and unpacked into memory only when VPN is on, so it uses no memory when off
+- The SHA-256 of tailscaled is checked before running it
+- Sending logs to Tailscale is removed
+- The machine key is on the boot USB drive, so there is no new sign-in after a reboot
+- Adds DNS from DHCP and sets the clock by NTP, because TLS needs both
+- You can enter your own control server (Headscale), which the tests also use
 
-## ไม่ทำในรุ่นนี้
+## Not in this version
 Exit node, subnet router, Tailscale SSH, HTTPS certificate, snapshot, SMART

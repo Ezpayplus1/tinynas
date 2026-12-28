@@ -20,8 +20,8 @@ func TestInstallTargets(t *testing.T) {
 	if err := pick("sdb", ds[1]); err != nil {
 		t.Fatal(err)
 	}
-	for what, err := range map[string]error{"พิมพ์ผิด": pick("sda", ds[1]), "เล็กไป": pick("sdc", ds[2]), "ดิสก์ข้อมูล": pick("sdd", ds[3]),
-		"สองลูก": pick("sda sdb", ds[0], ds[1]), "สลับลูก": pick("sdb", Disk{Name: "sdb", Seq: "9"}), "ไม่เลือก": pick("")} {
+	for what, err := range map[string]error{"typo": pick("sda", ds[1]), "too small": pick("sdc", ds[2]), "data disk": pick("sdd", ds[3]),
+		"two disks": pick("sda sdb", ds[0], ds[1]), "disks swapped": pick("sdb", Disk{Name: "sdb", Seq: "9"}), "nothing chosen": pick("")} {
 		if err == nil {
 			t.Error(what)
 		}
@@ -51,11 +51,11 @@ func TestWriteImage(t *testing.T) {
 	bad := im
 	bad.SHA = fmt.Sprintf("%x", sha256.Sum256(nil))
 	for what, f := range map[string]func() ([]byte, error){
-		"แฮชไม่ตรง": func() ([]byte, error) { return write(z.Bytes(), bad) },
-		"ขาดท้าย":   func() ([]byte, error) { return write(z.Bytes()[:z.Len()/2], im) },
+		"wrong hash":  func() ([]byte, error) { return write(z.Bytes(), bad) },
+		"end missing": func() ([]byte, error) { return write(z.Bytes()[:z.Len()/2], im) },
 	} {
 		if b, err := f(); err == nil || !allZero(b[:512]) {
-			t.Error(what, "ต้องล้มเหลวและไดรฟ์ต้องไม่ดูเหมือนบูตได้")
+			t.Error(what, "must fail, and the drive must not look bootable")
 		}
 	}
 	if isInstaller("quiet tinynas.slot=a") || !isInstaller("quiet tinynas.install") {

@@ -9,16 +9,16 @@ import (
 	"time"
 )
 
-const ntpEpoch = 2208988800 // วินาทีจาก 1900 ถึง 1970
+const ntpEpoch = 2208988800 // seconds from 1900 to 1970
 
 func parseNTP(b, nonce []byte) (time.Time, error) {
 	if len(b) < 48 || b[0]&7 != 4 || b[0]>>6 == 3 || b[1] == 0 || b[1] > 15 || string(b[24:32]) != string(nonce) {
-		return time.Time{}, errors.New("คำตอบ NTP ไม่ถูกต้อง")
+		return time.Time{}, errors.New("Invalid NTP reply")
 	}
 	sec, frac := int64(binary.BigEndian.Uint32(b[40:])), int64(binary.BigEndian.Uint32(b[44:]))
 	t := time.Unix(sec-ntpEpoch, frac*1e9>>32)
 	if t.Year() < 2026 || t.Year() > 2035 {
-		return t, errors.New("เวลาจาก NTP ไม่สมเหตุผล")
+		return t, errors.New("The time from NTP makes no sense")
 	}
 	return t, nil
 }
@@ -31,7 +31,7 @@ func syncTime(server string) error {
 	defer c.Close()
 	q := make([]byte, 48)
 	q[0] = 4<<3 | 3
-	rand.Read(q[40:48]) // เลขสุ่มแทนเวลาของเรา เซิร์ฟเวอร์ต้องส่งกลับมาตรงกัน
+	rand.Read(q[40:48]) // a random number instead of our time. The server must send the same back
 	sent := time.Now()
 	c.SetDeadline(sent.Add(3 * time.Second))
 	if _, err := c.Write(q); err != nil {
@@ -54,7 +54,7 @@ func syncTime(server string) error {
 	return syscall.Settimeofday(&tv)
 }
 
-// keepTime ตั้งนาฬิกาให้ตรง เพราะ TLS ของ VPN จะล้มเหลวถ้าถ่านนาฬิกาของเครื่องหมด
+// keepTime sets the clock, because the VPN's TLS fails when the machine's clock battery is dead
 func keepTime() {
 	for {
 		wait := 20 * time.Second

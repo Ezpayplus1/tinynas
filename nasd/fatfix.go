@@ -7,17 +7,17 @@ import (
 	"syscall"
 )
 
-// USB บูตมีที่พอสำหรับสองรุ่นเท่านั้น ถ้าไฟดับหลังจองที่ให้รุ่นใหม่แต่ก่อนบันทึกชื่อไฟล์ ที่นั้นจะไม่มีเจ้าของตลอดไป
-// และอัปเดตครั้งต่อไปจะบอกว่าที่เต็ม จึงคืนให้ทุกครั้งที่เปิดเครื่อง ก่อนเปิดใช้ USB
+// The boot USB drive only has room for two versions. If the power fails after space was taken for a new version but before its file name was saved,
+// that space would belong to nobody forever, and the next update would say the drive is full. So it is given back at every boot, before the USB drive is mounted
 
-var errOddFAT = errors.New("ตาราง FAT ขัดกับรายชื่อไฟล์")
+var errOddFAT = errors.New("The FAT table doesn't match the file list")
 
 type fat16 struct {
 	f                         *os.File
 	fatAt, fatLen, root, data int64
 	copies, rootLen, cluster  int64
 	table                     []byte
-	used                      []bool // ดัชนีคือเลขคลัสเตอร์
+	used                      []bool // the index is the cluster number
 }
 
 func openFAT16(f *os.File) (*fat16, error) {
@@ -35,11 +35,11 @@ func openFAT16(f *os.File) (*fat16, error) {
 	v.root = v.fatAt + v.copies*v.fatLen
 	v.data = v.root + v.rootLen
 	if u16(510) != 0xaa55 || u16(11) != sector || v.cluster == 0 || v.fatLen == 0 || v.copies < 1 || v.copies > 2 {
-		return nil, errors.New("ไม่ใช่ FAT16")
+		return nil, errors.New("Not FAT16")
 	}
 	n := (total*sector - v.data) / v.cluster
 	if n < 4085 || n >= 65525 || (n+2)*2 > v.fatLen {
-		return nil, errors.New("ไม่ใช่ FAT16")
+		return nil, errors.New("Not FAT16")
 	}
 	v.used, v.table = make([]bool, n+2), make([]byte, v.fatLen)
 	_, err := f.ReadAt(v.table, v.fatAt)
@@ -48,7 +48,7 @@ func openFAT16(f *os.File) (*fat16, error) {
 
 func (v *fat16) next(c int) int { return int(binary.LittleEndian.Uint16(v.table[2*c:])) }
 
-// chain ทำเครื่องหมายคลัสเตอร์ของไฟล์หนึ่ง เจออะไรผิดปกติให้เลิกทั้งหมด ห้ามเดา
+// chain marks the clusters of one file. If anything looks odd, give up on everything. Never guess
 func (v *fat16) chain(c int) (out []int, err error) {
 	for ; c < 0xfff8; c = v.next(c) {
 		if c < 2 || c >= len(v.used) || v.used[c] {
@@ -63,7 +63,7 @@ func (v *fat16) chain(c int) (out []int, err error) {
 func (v *fat16) walk(dir []byte, depth int) error {
 	for ; len(dir) >= 32 && dir[0] != 0; dir = dir[32:] {
 		attr, start, size := dir[11], int(binary.LittleEndian.Uint16(dir[26:])), int64(binary.LittleEndian.Uint32(dir[28:]))
-		if dir[0] == 0xe5 || dir[0] == '.' || attr&8 != 0 { // ลบแล้ว, . กับ .., ป้ายชื่อและชื่อยาว
+		if dir[0] == 0xe5 || dir[0] == '.' || attr&8 != 0 { // deleted, . and .., labels and long names
 			continue
 		}
 		var list []int
@@ -97,7 +97,7 @@ func (v *fat16) walk(dir []byte, depth int) error {
 	return nil
 }
 
-// freeLostClusters คืนที่ที่ไม่มีไฟล์ไหนใช้ คืนจำนวนไบต์ที่ได้กลับมา ทำได้เฉพาะตอนที่ยังไม่ได้เปิดใช้พาร์ทิชัน
+// freeLostClusters gives back space no file uses and returns the number of bytes. Only while the partition isn't mounted
 func freeLostClusters(dev string) (int64, error) {
 	r, err := os.Open(dev)
 	if err != nil {
@@ -118,7 +118,7 @@ func freeLostClusters(dev string) (int64, error) {
 	var freed int64
 	changed := map[int64]bool{}
 	for c := 2; c < len(v.used); c++ {
-		if n := v.next(c); n != 0 && n != 0xfff7 && !v.used[c] { // fff7 คือจุดที่สื่อเสีย
+		if n := v.next(c); n != 0 && n != 0xfff7 && !v.used[c] { // fff7 marks bad media
 			binary.LittleEndian.PutUint16(v.table[2*c:], 0)
 			changed[int64(2*c)/512*512] = true
 			freed += v.cluster
@@ -132,7 +132,7 @@ func freeLostClusters(dev string) (int64, error) {
 		return 0, err
 	}
 	defer w.Close()
-	for at := range changed { // แต่ละเซกเตอร์แค่คืนที่ว่าง ไฟดับตรงไหนก็ไม่เสียหาย
+	for at := range changed { // each sector only frees space, so a power cut anywhere does no harm
 		for i := v.copies - 1; i >= 0; i-- {
 			if _, err := w.WriteAt(v.table[at:at+512], v.fatAt+i*v.fatLen+at); err != nil {
 				return 0, err

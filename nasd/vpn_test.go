@@ -22,10 +22,10 @@ func TestUnpackRejectsWrongHash(t *testing.T) {
 	src, dst := filepath.Join(d, "a.gz"), filepath.Join(d, "bin")
 	os.WriteFile(src, z.Bytes(), 0600)
 	if unpack(src, dst, strings.Repeat("0", 64)) == nil || unpack(src, dst, "") == nil {
-		t.Fatal("แฮชผิดต้องไม่รับ")
+		t.Fatal("a wrong hash must be refused")
 	}
 	if ents, _ := os.ReadDir(d); len(ents) != 1 {
-		t.Fatal("ต้องไม่เหลือไฟล์ค้าง", ents)
+		t.Fatal("no file may be left behind", ents)
 	}
 	h := sha256.Sum256([]byte("binary"))
 	if err := unpack(src, dst, hex.EncodeToString(h[:])); err != nil {
@@ -33,7 +33,7 @@ func TestUnpackRejectsWrongHash(t *testing.T) {
 	}
 	os.WriteFile(src, z.Bytes()[:z.Len()-6], 0600)
 	if unpack(src, dst, hex.EncodeToString(h[:])) == nil {
-		t.Fatal("ไฟล์ขาดต้องไม่รับ")
+		t.Fatal("an incomplete file must be refused")
 	}
 }
 
@@ -43,7 +43,7 @@ func TestVPNView(t *testing.T) {
 		t.Fatal(s)
 	}
 	if s, _ := (tsState{BackendState: "NeedsLogin", AuthURL: "javascript:alert(1)"}).view(); s.URL != "" || s.QR != "" {
-		t.Fatal("รับเฉพาะ http(s)")
+		t.Fatal("only http(s) is accepted")
 	}
 	if s, _ := (tsState{BackendState: "Running", TailscaleIPs: []string{"fd7a::1", "100.64.0.3"}}).view(); s.State != "on" || s.IP != "100.64.0.3" {
 		t.Fatal(s)
@@ -69,10 +69,10 @@ func TestNTP(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	if _, err := parseNTP(b, []byte("87654321")); err == nil {
-		t.Fatal("คำตอบที่ไม่ตรงคำถามต้องไม่รับ")
+		t.Fatal("an answer to another question must be refused")
 	}
 	binary.BigEndian.PutUint32(b[40:], 1)
 	if _, err := parseNTP(b, nonce); err == nil {
-		t.Fatal("เวลาเพี้ยนต้องไม่รับ")
+		t.Fatal("a wrong time must be refused")
 	}
 }

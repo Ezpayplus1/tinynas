@@ -26,7 +26,7 @@ import (
 	"rsc.io/qr"
 )
 
-// tailscaledSHA ถูกใส่ตอนบิลด์ (แฮชของไฟล์หลังแตก)
+// tailscaledSHA is set at build time (hash of the unpacked file)
 var tailscaledSHA string
 
 const (
@@ -35,19 +35,19 @@ const (
 	vpnDir      = "/run/tailscale"
 	vpnState    = vpnDir + "/tailscaled.state"
 	vpnOwnSock  = vpnDir + "/tailscaled.sock"
-	vpnSaved    = "tailscale.state" // บน USB
+	vpnSaved    = "tailscale.state" // on the USB drive
 	defaultCtrl = "https://controlplane.tailscale.com"
 )
 
-// VPN คุมโปรเซส tailscaled ซึ่งมีอยู่ในแรมเฉพาะตอนเปิดใช้
+// VPN runs tailscaled, which is only in memory while turned on
 type VPN struct {
-	op     sync.Mutex // start/stop ทีละอย่าง
+	op     sync.Mutex // one start or stop at a time
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	done   chan struct{}
 	st     VPNStatus
 	save   func(name string, b []byte) error
-	// tailscaled ของแต่ละรุ่นอยู่ในช่องของรุ่นนั้น
+	// each version's tailscaled is in that version's slot
 	archive string
 }
 
@@ -59,9 +59,9 @@ type VPNStatus struct {
 	IP      string     `json:"ip,omitempty"`
 	Name    string     `json:"name,omitempty"`
 	Expires *time.Time `json:"expires,omitempty"`
-	Host    bool       `json:"host,omitempty"` // ใช้ Tailscale ของ Linux ที่เราอาศัยอยู่
-	certs   bool       // บัญชีเปิด HTTPS Certificates แล้ว
-	funnel  bool       // บัญชีอนุญาตให้เครื่องนี้ใช้ Funnel แล้ว
+	Host    bool       `json:"host,omitempty"` // uses the Tailscale of the Linux we live in
+	certs   bool       // HTTPS Certificates is on in the account
+	funnel  bool       // the account allows Funnel on this machine
 }
 
 func (v *VPN) status() VPNStatus {
@@ -79,19 +79,19 @@ func (v *VPN) setStatus(s VPNStatus) {
 	v.mu.Unlock()
 }
 
-// checkServer รับค่าว่าง (Tailscale) หรือที่อยู่ Headscale
+// checkServer accepts nothing (Tailscale) or a Headscale address
 func checkServer(s string) error {
 	if s == "" {
 		return nil
 	}
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || len(s) > 200 {
-		return errors.New("ที่อยู่เซิร์ฟเวอร์ต้องขึ้นต้นด้วย https://")
+		return errors.New("The server address must start with https://")
 	}
 	return nil
 }
 
-// unpack แตกไฟล์จาก USB ลงแรม และไม่ยอมใช้ถ้าแฮชไม่ตรง
+// unpack unpacks from the USB drive into memory, and refuses it if the hash is wrong
 func unpack(archive, dst, wantSHA string) error {
 	f, err := os.Open(archive)
 	if err != nil {
@@ -102,7 +102,7 @@ func unpack(archive, dst, wantSHA string) error {
 	if err != nil {
 		return err
 	}
-	z.Multistream(false) // ของเสริมต่อท้ายอยู่ (extras.go)
+	z.Multistream(false) // extras follow it (extras.go)
 	out, err := os.OpenFile(dst+".tmp", os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0700)
 	if err != nil {
 		return err
@@ -117,7 +117,7 @@ func unpack(archive, dst, wantSHA string) error {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != wantSHA {
-		return errors.New("ไฟล์ VPN บน USB เสียหรือไม่ตรงรุ่น เขียน USB ใหม่")
+		return errors.New("The VPN file on the USB drive is damaged or from another version. Write the USB drive again")
 	}
 	return os.Rename(dst+".tmp", dst)
 }
@@ -175,7 +175,7 @@ func (v *VPN) stop() {
 	v.cancel = nil
 	os.RemoveAll(vpnDir)
 	if hosted == nil {
-		os.Remove(vpnBin) // คืนแรม
+		os.Remove(vpnBin) // give the memory back
 	}
 	v.setStatus(VPNStatus{})
 }
@@ -198,9 +198,9 @@ func (v *VPN) supervise(ctx context.Context, done chan struct{}, server string, 
 		select {
 		case <-exited:
 			logf("tailscaled exited: %s", tail.String())
-			v.setStatus(VPNStatus{State: "error", Detail: "VPN หยุดทำงาน กำลังเปิดใหม่: " + tail.lastLine()})
+			v.setStatus(VPNStatus{State: "error", Detail: "VPN stopped and is starting again: " + tail.lastLine()})
 			sleepCtx(ctx, 5*time.Second)
-		default: // ถูกสั่งหยุด
+		default: // told to stop
 			cmd.Process.Signal(syscall.SIGTERM)
 			select {
 			case <-exited:
@@ -214,7 +214,7 @@ func (v *VPN) supervise(ctx context.Context, done chan struct{}, server string, 
 	exec.Command(vpnBin, "-cleanup", "-tun", vpnIface).Run()
 }
 
-// follow เฝ้าสถานะจนกว่าจะถูกสั่งหยุดหรือโปรเซสตาย
+// follow watches the state until told to stop or the process dies
 func (v *VPN) follow(ctx context.Context, exited chan struct{}, server string, saved []byte) []byte {
 	configured, lastLogin := false, time.Time{}
 	for {
@@ -241,7 +241,7 @@ func (v *VPN) follow(ctx context.Context, exited chan struct{}, server string, s
 	}
 }
 
-// keepState คัดลอกกุญแจของเครื่องลง USB เมื่อเปลี่ยน เพื่อไม่ต้องเข้าสู่ระบบใหม่หลังรีบูต
+// keepState copies the machine's key to the USB drive when it changes, so nobody has to sign in again after a reboot
 func (v *VPN) keepState(saved []byte) []byte {
 	b, err := os.ReadFile(vpnState)
 	if err != nil || !json.Valid(b) || bytes.Equal(b, saved) {
@@ -263,14 +263,14 @@ func (v *VPN) configure(ctx context.Context, server string) error {
 			"ControlURL": server, "ControlURLSet": true,
 			"WantRunning": true, "WantRunningSet": true,
 			"Hostname": "tinynas", "HostnameSet": true,
-			"NetfilterMode": 0, "NetfilterModeSet": true, // ใช้ไฟร์วอลล์ของเราเอง
+			"NetfilterMode": 0, "NetfilterModeSet": true, // we have our own firewall
 			"CorpDNS": false, "CorpDNSSet": true,
 			"RouteAll": false, "RouteAllSet": true,
 		}, nil),
 		tsCall(ctx, "POST", "start", map[string]any{}, nil))
 }
 
-// vpnSock คือช่องคุยกับ tailscaled ตัวที่ใช้อยู่
+// vpnSock is the way to talk to the tailscaled in use
 func vpnSock() string {
 	if usesHostVPN() {
 		return hostTSSock
@@ -278,24 +278,24 @@ func vpnSock() string {
 	return vpnOwnSock
 }
 
-// watchHost อ่านสถานะ Tailscale ของเครื่องอย่างเดียว ไม่เปลี่ยนอะไร
+// watchHost only reads the state of the machine's Tailscale and changes nothing
 func (v *VPN) watchHost(ctx context.Context, done chan struct{}) {
 	defer close(done)
 	for ; ctx.Err() == nil; sleepCtx(ctx, 2*time.Second) {
 		st, err := tsStatus(ctx)
 		if err != nil {
-			v.setStatus(VPNStatus{State: "error", Host: true, Detail: "ติดต่อ Tailscale ของ Linux เครื่องนี้ไม่ได้ ลองสั่ง sudo systemctl start tailscaled"})
+			v.setStatus(VPNStatus{State: "error", Host: true, Detail: "Can't reach Tailscale on this Linux machine. Try sudo systemctl start tailscaled"})
 			continue
 		}
 		s, needLogin := st.view()
 		if s.Host = true; needLogin || st.BackendState == "Stopped" {
-			s = VPNStatus{State: "error", Host: true, Detail: "Tailscale ของ Linux เครื่องนี้ยังไม่ได้เชื่อมต่อ ลองสั่ง sudo tailscale up"}
+			s = VPNStatus{State: "error", Host: true, Detail: "Tailscale on this Linux machine isn't connected. Try sudo tailscale up"}
 		}
 		v.setStatus(s)
 	}
 }
 
-// logout ลบเครื่องนี้ออกจากบัญชี
+// logout removes this machine from the account
 func (v *VPN) logout() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -353,7 +353,7 @@ func tsStatus(ctx context.Context) (s tsState, err error) {
 	return s, tsCall(ctx, "GET", "status?peers=false", nil, &s)
 }
 
-// view แปลสถานะเป็นสิ่งที่หน้าเว็บแสดง
+// view turns the state into what the page shows
 func (t tsState) view() (s VPNStatus, needLogin bool) {
 	switch t.BackendState {
 	case "Running":
@@ -374,7 +374,7 @@ func (t tsState) view() (s VPNStatus, needLogin bool) {
 		s.Detail = strings.Join(t.Health, " · ")
 	case "NeedsLogin":
 		s.State = "login"
-		// ลิงก์มาจากเซิร์ฟเวอร์ภายนอก รับเฉพาะ http(s)
+		// the link comes from an outside server, only http(s) is accepted
 		if u, err := url.Parse(t.AuthURL); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
 			s.URL = t.AuthURL
 			s.QR = qrPNG(s.URL)
@@ -397,7 +397,7 @@ func qrPNG(text string) string {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(c.PNG())
 }
 
-// tailBuffer เก็บเฉพาะท้ายข้อความ ไม่ให้ล็อกกินแรม
+// tailBuffer keeps only the end of the text, so logs don't eat memory
 type tailBuffer struct {
 	mu  sync.Mutex
 	b   []byte

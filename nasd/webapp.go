@@ -17,13 +17,13 @@ import (
 	"time"
 )
 
-// สิ่งที่แอปบนมือถือต้องจำข้ามการรีบูต: การเข้าสู่ระบบ เครื่องที่รับแจ้งเตือน และประวัติแจ้งเตือน
-// เก็บบน USB แยกจาก config.json เพราะต้องเตือนได้แม้ดิสก์ข้อมูลพัง และรุ่นเก่าที่ย้อนกลับไปจะไม่ลบทิ้ง
+// What the phone app needs to survive a reboot: sign-ins, devices that get notifications, and the notification history.
+// Kept on the USB drive apart from config.json, because warnings must go out even when the data disks are dead, and an older version won't delete it
 
 const (
 	webAppSaved  = "webapp.json"
-	userLife     = 90 * 24 * time.Hour // ต่ออายุเองเมื่อยังใช้อยู่
-	maxSessions  = 20                  // ต่อผู้ใช้
+	userLife     = 90 * 24 * time.Hour // renews itself while in use
+	maxSessions  = 20                  // per user
 	maxDevices   = 30
 	historyKeep  = 50
 	pushKeep     = 3 * 24 * time.Hour
@@ -32,7 +32,7 @@ const (
 
 type userSession struct {
 	Name string    `json:"name"`
-	Bind string    `json:"bind"` // ผูกกับรหัสผ่าน: เปลี่ยนรหัส = ใช้ไม่ได้ทันที
+	Bind string    `json:"bind"` // tied to the password: a new password ends it at once
 	Exp  time.Time `json:"exp"`
 }
 
@@ -48,6 +48,11 @@ type PushDevice struct {
 	Since    int64  `json:"since"`
 }
 
+func (p pastAlert) in(lang string) pastAlert {
+	p.Title, p.Text = tr(lang, p.Title), tr(lang, p.Text)
+	return p
+}
+
 type pastAlert struct {
 	Title  string `json:"title"`
 	Text   string `json:"text"`
@@ -56,24 +61,24 @@ type pastAlert struct {
 }
 
 type webAppState struct {
-	Key      []byte                 `json:"key,omitempty"` // กุญแจ VAPID ของเครื่องนี้
-	Sessions map[string]userSession `json:"sessions"`      // กุญแจคือ SHA-256 ของคุกกี้ ไฟล์หลุดก็ใช้เข้าสู่ระบบไม่ได้
+	Key      []byte                 `json:"key,omitempty"` // this machine's VAPID key
+	Sessions map[string]userSession `json:"sessions"`      // the key is the SHA-256 of the cookie, so a leaked file can't be used to sign in
 	Devices  []PushDevice           `json:"devices"`
 	History  []pastAlert            `json:"history"`
 }
 
 type pushItem struct {
 	alert pastAlert
-	to    map[string]bool // เครื่องที่ยังส่งไม่ถึง
+	to    map[string]bool // devices not reached yet
 }
 
 type WebApp struct {
-	wr    sync.Mutex // เขียน USB ทีละครั้งตามลำดับ
+	wr    sync.Mutex // one write to the USB drive at a time, in order
 	mu    sync.Mutex
 	st    webAppState
 	queue []pushItem
 	errs  map[string]string
-	send  sync.Mutex // ส่งทีละรอบ
+	send  sync.Mutex // one round of sending at a time
 	save  func([]byte) error
 }
 
@@ -88,14 +93,14 @@ func (w *WebApp) load(dir string) {
 	b, err := os.ReadFile(filepath.Join(dir, webAppSaved))
 	var st webAppState
 	if err != nil || json.Unmarshal(b, &st) != nil {
-		return // หายหรือเสีย: แค่ต้องเข้าสู่ระบบใหม่ แอปจะลงทะเบียนรับแจ้งเตือนใหม่เอง
+		return // missing or damaged: people only need to sign in again, and the app registers for notifications by itself
 	}
 	w.mu.Lock()
 	w.st = st
 	w.mu.Unlock()
 }
 
-// change แก้ค่าแล้วบันทึก ถ้าเขียน USB ไม่ได้ ค่าในแรมยังใช้งานได้จนกว่าจะรีบูต
+// change edits and saves. If the USB drive can't be written, the values in memory still work until a reboot
 func (w *WebApp) change(edit func(*webAppState) bool) {
 	w.wr.Lock()
 	defer w.wr.Unlock()
@@ -117,7 +122,7 @@ func (w *WebApp) change(edit func(*webAppState) bool) {
 	}
 }
 
-// ---- เซสชันผู้ใช้ ----
+// ---- user sessions ----
 
 func (w *WebApp) session(token string) (userSession, bool) {
 	w.mu.Lock()
@@ -148,7 +153,7 @@ func (w *WebApp) newSession(u User) string {
 	return tok
 }
 
-// extend ต่ออายุเมื่อเหลือไม่ถึงสองในสาม จึงเขียน USB อย่างมากเดือนละครั้งต่อเครื่อง
+// extend renews when less than two thirds is left, so it writes to the USB drive at most once a month per device
 func (w *WebApp) extend(token string) (extended bool) {
 	if s, ok := w.session(token); !ok || time.Until(s.Exp) > userLife*2/3 {
 		return false
@@ -172,9 +177,9 @@ func (w *WebApp) dropSession(token string) {
 	})
 }
 
-// ---- เครื่องที่รับแจ้งเตือน ----
+// ---- devices that get notifications ----
 
-// key คืนกุญแจ VAPID สร้างครั้งแรกเมื่อมีคนเปิดหน้าแจ้งเตือน
+// key returns the VAPID key, made the first time someone opens the notifications page
 func (w *WebApp) key() (*ecdsa.PrivateKey, error) {
 	w.mu.Lock()
 	b := w.st.Key
@@ -184,7 +189,7 @@ func (w *WebApp) key() (*ecdsa.PrivateKey, error) {
 	}
 	w.change(func(st *webAppState) bool {
 		if _, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), st.Key); err == nil {
-			b = st.Key // อีกคำขอสร้างไปก่อนแล้ว
+			b = st.Key // another request made it first
 			return false
 		}
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -194,7 +199,7 @@ func (w *WebApp) key() (*ecdsa.PrivateKey, error) {
 		if b, err = k.Bytes(); err != nil {
 			return false
 		}
-		st.Key, st.Devices = b, nil // เครื่องเดิมผูกกับกุญแจเก่า
+		st.Key, st.Devices = b, nil // old devices are tied to the old key
 		return true
 	})
 	return ecdsa.ParseRawPrivateKey(elliptic.P256(), b)
@@ -206,7 +211,7 @@ func (w *WebApp) devices() []PushDevice {
 	return slices.Clone(w.st.Devices)
 }
 
-// addDevice คืน true เมื่อเป็นเครื่องใหม่
+// addDevice returns true for a new device
 func (w *WebApp) addDevice(d PushDevice) (added bool, err error) {
 	w.change(func(st *webAppState) bool {
 		i := slices.IndexFunc(st.Devices, func(x PushDevice) bool { return x.Endpoint == d.Endpoint })
@@ -221,7 +226,7 @@ func (w *WebApp) addDevice(d PushDevice) (added bool, err error) {
 			return true
 		}
 		if len(st.Devices) >= maxDevices {
-			err = errors.New("มีเครื่องรับแจ้งเตือนครบจำนวนแล้ว ให้ผู้ดูแลลบเครื่องเก่าออกก่อน")
+			err = errors.New("No more devices can get notifications. Ask the admin to remove an old one")
 			return false
 		}
 		added = true
@@ -241,7 +246,7 @@ func (w *WebApp) removeDevice(match func(PushDevice) bool) (n int) {
 	return
 }
 
-// announce เก็บเข้าประวัติ และเข้าคิวส่งไปทุกเครื่องที่ลงทะเบียนไว้
+// announce adds to the history and queues it for every registered device
 func (w *WebApp) announce(alerts []Alert, now time.Time) {
 	if len(alerts) == 0 {
 		return
@@ -264,8 +269,8 @@ func (w *WebApp) announce(alerts []Alert, now time.Time) {
 	})
 }
 
-// flush ส่งที่ค้างอยู่ เครื่องที่ส่งไม่ได้รอบนี้ไม่ทำให้เครื่องอื่นต้องรอ
-func (w *WebApp) flush(now time.Time) {
+// flush sends what is waiting. A device that fails this round doesn't hold up the others
+func (w *WebApp) flush(now time.Time, lang string) {
 	w.send.Lock()
 	defer w.send.Unlock()
 	w.mu.Lock()
@@ -290,7 +295,7 @@ func (w *WebApp) flush(now time.Time) {
 			if !want || failed[d.ID] || failed[pushHost(d)] {
 				continue
 			}
-			err := sendPush(key, d, it.alert)
+			err := sendPush(key, d, it.alert.in(lang))
 			w.setError(d.ID, err)
 			if errors.Is(err, errPushGone) {
 				w.removeDevice(func(x PushDevice) bool { return x.ID == d.ID })
@@ -299,7 +304,7 @@ func (w *WebApp) flush(now time.Time) {
 			}
 			if errors.Is(err, errPushRetry) {
 				failed[d.ID] = true
-				failed[pushHost(d)] = errors.Is(err, errPushNet) // เน็ตล่ม: ไม่ต้องรอหมดเวลาทีละเครื่อง
+				failed[pushHost(d)] = errors.Is(err, errPushNet) // the internet is down: don't wait for a timeout on every device
 				continue
 			}
 			w.mu.Lock()
@@ -329,7 +334,7 @@ func (w *WebApp) setError(id string, err error) {
 	}
 }
 
-// pruneDevices เลิกส่งให้ผู้ใช้ที่ถูกลบหรือเปลี่ยนรหัส กรณีหลังบอกให้รู้ตัวก่อน จะได้ไม่เงียบหายไปเฉย ๆ
+// pruneDevices stops sending to deleted users or after a password change. The latter get a last message, so it doesn't just go silent
 func (a *App) pruneDevices() {
 	c := a.config()
 	var bye []PushDevice
@@ -348,13 +353,13 @@ func (a *App) pruneDevices() {
 		return
 	}
 	for _, d := range bye {
-		sendPush(key, d, pastAlert{Title: "ต้องเข้าสู่ระบบใหม่", Text: "รหัสผ่านถูกเปลี่ยน เปิดแอปแล้วเข้าสู่ระบบอีกครั้งเพื่อรับแจ้งเตือนต่อ", At: time.Now().Unix()})
+		sendPush(key, d, pastAlert{Title: "Please sign in again", Text: "The password was changed. Open the app and sign in again to keep getting notifications", At: time.Now().Unix()}.in(a.lang(nil)))
 	}
 }
 
 // ---- API ----
 
-// cookieName แยกคุกกี้ของ HTTPS ออก ไม่เช่นนั้นคุกกี้แบบ Secure จะกันไม่ให้ HTTP ชื่อเดียวกันเข้าสู่ระบบได้
+// cookieName keeps HTTPS cookies apart, or a Secure cookie would stop sign-in over HTTP on the same name
 func cookieName(r *http.Request, base string) string {
 	if r.TLS != nil {
 		return "__Host-" + base
@@ -386,7 +391,7 @@ func (a *App) webAppRoutes(m *http.ServeMux) {
 		return func(w http.ResponseWriter, r *http.Request) {
 			u, ok := a.fileUser(r)
 			if !ok {
-				http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+				deny(w)
 				return
 			}
 			h(w, r, u)
@@ -420,7 +425,7 @@ func (a *App) webAppRoutes(m *http.ServeMux) {
 		if err := d.setKeys(q.Sub.Keys.P256dh, q.Sub.Keys.Auth); err != nil {
 			return err
 		}
-		key, err := a.app.key() // ก่อนเพิ่มเครื่อง: การสร้างกุญแจใหม่ล้างเครื่องเดิมทั้งหมด
+		key, err := a.app.key() // before adding the device: making a new key removes all old devices
 		if err != nil {
 			return err
 		}
@@ -428,11 +433,11 @@ func (a *App) webAppRoutes(m *http.ServeMux) {
 		if err != nil || !added {
 			return err
 		}
-		text := "จะเตือนที่นี่เมื่อดิสก์มีปัญหา ข้อมูลเสีย หรือพื้นที่ใกล้เต็ม"
+		text := "You will be told here when a disk has a problem, data is damaged, or space is running out"
 		if n := len(a.notifier.current()); n > 0 {
-			text = "ตอนนี้มีเรื่องที่ต้องดูอยู่แล้ว เปิดแอปเพื่ออ่าน"
+			text = "Something needs attention right now. Open the app to read it"
 		}
-		return sendPush(key, d, pastAlert{Title: "เปิดแจ้งเตือนแล้ว", Text: text, At: time.Now().Unix()})
+		return sendPush(key, d, pastAlert{Title: "Notifications are on", Text: text, At: time.Now().Unix()}.in(a.lang(nil)))
 	})
 	post("unsubscribe", func(_ *http.Request, u User, q pushReq) error {
 		a.app.removeDevice(mine(u, q.Sub.Endpoint))
@@ -442,13 +447,13 @@ func (a *App) webAppRoutes(m *http.ServeMux) {
 		devs := a.app.devices()
 		i := slices.IndexFunc(devs, mine(u, q.Sub.Endpoint))
 		if i < 0 {
-			return errors.New("เครื่องนี้ยังไม่ได้เปิดแจ้งเตือน")
+			return errors.New("Notifications are not turned on for this device")
 		}
 		key, err := a.app.key()
 		if err != nil {
 			return err
 		}
-		err = sendPush(key, devs[i], pastAlert{Title: "TinyNAS", Text: "แจ้งเตือนใช้งานได้แล้ว", At: time.Now().Unix()})
+		err = sendPush(key, devs[i], pastAlert{Title: "TinyNAS", Text: "Notifications work", At: time.Now().Unix()}.in(a.lang(nil)))
 		a.app.setError(devs[i].ID, err)
 		return err
 	})

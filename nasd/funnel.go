@@ -21,25 +21,25 @@ import (
 	"time"
 )
 
-// เว็บสาธารณะ: ให้คนนอกเปิดหน้าเว็บของปลั๊กอินหนึ่งตัวได้ผ่าน Tailscale Funnel โดยไม่ต้องตั้งเราเตอร์
-// tailscaled ส่ง TLS ดิบมาที่ gateAddr พร้อมหัว PROXY ที่บอกต้นทาง หลังประตูนี้มีแค่ปลั๊กอินตัวนั้น
-// ไม่มีหน้าผู้ดูแล ไฟล์ หรือ API ของ NAS อยู่เลย จึงไม่ต้องแยกว่าใครมาจากในบ้านหรือข้างนอก
+// Public website: lets outsiders open one plugin's web page through Tailscale Funnel, without setting up the router.
+// tailscaled sends raw TLS to gateAddr with a PROXY header that names the sender. Only that plugin is behind this gate,
+// no admin page, files or API of the NAS, so there is no need to tell home and outside visitors apart
 
 const (
 	gateAddr  = "127.0.0.1:41643"
-	gateConns = 128 // สายพร้อมกันทั้งหมด
-	gatePerIP = 32  // เน็ตมือถือหลายคนใช้ที่อยู่เดียวกัน
+	gateConns = 128 // connections at the same time, all together
+	gatePerIP = 32  // many phones share one address on mobile networks
 	gateStall = 30 * time.Second
 )
 
-// funnelPorts: Funnel มีแค่ 443, 8443 และ 10000 ห้ามใช้ 443 เพราะ tailscaled จะรับแทนเราทั้งพอร์ต
-// การส่งไฟล์ผ่าน VPN ที่พอร์ตนั้นจะช้าลงมาก
+// funnelPorts: Funnel only has 443, 8443 and 10000. Never use 443, because tailscaled would take over the whole port
+// and sending files over VPN on that port would be much slower
 var funnelPorts = []uint16{8443, 10000}
 
-// funnelTest ใส่ได้เฉพาะตอนบิลด์ชุดทดสอบ: ที่อยู่ของรีเลย์จำลองแทนที่จะถาม DNS
+// funnelTest can only be set when building the test version: the address of a fake relay instead of asking DNS
 var funnelTest string
 
-// ---- ประตู ----
+// ---- the gate ----
 
 type gate struct {
 	net.Listener
@@ -87,7 +87,7 @@ type gateConn struct {
 	closed  bool
 }
 
-// RemoteAddr ถูกเรียกครั้งแรกในงานของสายนั้นเอง การอ่านหัวจึงไม่ขวางสายอื่น
+// RemoteAddr is first called in the connection's own goroutine, so reading the header doesn't hold up others
 func (c *gateConn) RemoteAddr() net.Addr {
 	if c.once.Do(c.hello); !c.src.IsValid() {
 		return c.Conn.RemoteAddr()
@@ -102,7 +102,7 @@ func (c *gateConn) Read(b []byte) (int, error) {
 	return c.Conn.Read(b)
 }
 
-// Write ตัดคนที่ต่อค้างไว้แต่ไม่รับข้อมูล ไม่อย่างนั้นไม่กี่คนก็กันคนอื่นได้หมด
+// Write cuts off people who stay connected without reading. Otherwise a few of them could keep everyone else out
 func (c *gateConn) Write(b []byte) (int, error) {
 	c.Conn.SetWriteDeadline(time.Now().Add(gateStall))
 	return c.Conn.Write(b)
@@ -136,12 +136,12 @@ func (c *gateConn) hello() {
 	c.counted = true
 }
 
-// readProxy อ่านหัว PROXY รุ่น 1 ทีละไบต์ ไม่ให้กินข้อมูล TLS ที่ตามมา
+// readProxy reads a PROXY version 1 header byte by byte, so it doesn't eat the TLS data after it
 func readProxy(r io.Reader) (src netip.AddrPort, err error) {
 	bad := errors.New("bad PROXY header")
 	var line []byte
 	for b := make([]byte, 1); !bytes.HasSuffix(line, []byte("\r\n")); line = append(line, b[0]) {
-		if len(line) >= 107 { // ยาวที่สุดตามข้อกำหนด
+		if len(line) >= 107 { // longest allowed by the specification
 			return src, bad
 		}
 		if _, err := io.ReadFull(r, b); err != nil {
@@ -160,7 +160,7 @@ func readProxy(r io.Reader) (src netip.AddrPort, err error) {
 	return netip.AddrPortFrom(ip.Unmap(), uint16(port)), nil
 }
 
-// netKey คือหน่วยที่นับเป็นหนึ่งคน: IPv6 หนึ่งบ้านได้ทั้ง /64
+// netKey is what counts as one person: with IPv6 a home gets a whole /64
 func netKey(ip netip.Addr) netip.Prefix {
 	n := 32
 	if ip.Is6() {
@@ -170,16 +170,16 @@ func netKey(ip netip.Addr) netip.Prefix {
 	return p
 }
 
-// ---- หลังประตู ----
+// ---- behind the gate ----
 
-// publicSite คือปลั๊กอินที่ผู้ดูแลให้คนนอกเห็น เปลี่ยนได้เฉพาะใน syncPlugins
+// publicSite is the plugin the admin shows to outsiders. Only syncPlugins changes it
 type publicSite struct {
-	known bool   // อ่านพูลได้แล้ว ก่อนหน้านั้นยังไม่รู้ว่าผู้ดูแลเลือกอะไรไว้
-	id    string // ว่าง = ไม่ได้เปิด
+	known bool   // the pool has been read. Before that nobody knows what the admin chose
+	id    string // empty = not open
 	h     http.Handler
 }
 
-// openToPublic รวมทุกเหตุผลที่ต้องเปิดประตู: เว็บของปลั๊กอิน และลิงก์แชร์
+// openToPublic covers every reason to open the gate: a plugin's website and share links
 func (a *App) openToPublic() publicSite {
 	s := a.plugins.publicSite()
 	if a.config().Links.Public {
@@ -198,10 +198,10 @@ func (m Manifest) canPublic() bool { return m.Web != nil && m.Web.Public && m.We
 
 func (a *App) publicHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength != 0 { // ไม่มีอะไรรับข้อมูลเข้า ห้ามให้ใครค้างสายไว้ด้วยการส่งช้า ๆ
+		if r.ContentLength != 0 { // nothing here accepts data. Don't let anyone hold a connection by sending slowly
 			http.NewResponseController(w).SetReadDeadline(time.Now().Add(time.Second))
 			w.Header().Set("Connection", "close")
-			http.Error(w, "อ่านได้อย่างเดียว", http.StatusRequestEntityTooLarge)
+			failIn(w, a.lang(nil), "Read-only", http.StatusRequestEntityTooLarge)
 			return
 		}
 		host := r.Host
@@ -212,7 +212,7 @@ func (a *App) publicHandler() http.Handler {
 		links := a.config().Links.Public
 		switch {
 		case name == "" || !strings.EqualFold(host, name):
-			http.Error(w, "host ไม่ถูกต้อง", http.StatusMisdirectedRequest)
+			failIn(w, a.lang(nil), "Invalid host", http.StatusMisdirectedRequest)
 		case links && strings.HasPrefix(r.URL.Path, linkPath) && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 			r.Header.Del("Cookie")
 			a.serveLink(w, r)
@@ -220,13 +220,14 @@ func (a *App) publicHandler() http.Handler {
 			http.NotFound(w, r)
 		case s.h == nil:
 			w.Header().Set("Retry-After", "60")
-			http.Error(w, "เว็บนี้ปิดอยู่ชั่วคราว", http.StatusServiceUnavailable)
+			failIn(w, a.lang(nil), "This website is closed for now", http.StatusServiceUnavailable)
 		case r.Method != http.MethodGet && r.Method != http.MethodHead:
 			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "อ่านได้อย่างเดียว", http.StatusMethodNotAllowed)
+			failIn(w, a.lang(nil), "Read-only", http.StatusMethodNotAllowed)
 		default:
-			// เบราว์เซอร์ของเจ้าของส่งคุกกี้ของ NAS มาด้วยเพราะเป็นชื่อเครื่องเดียวกัน
+			// the owner's browser sends NAS cookies too, because the machine name is the same
 			r.Header.Del("Cookie")
+			r.Header.Set(langHeader, a.lang(nil))
 			r.Header.Del("Authorization")
 			s.h.ServeHTTP(w, r)
 		}
@@ -234,27 +235,27 @@ func (a *App) publicHandler() http.Handler {
 }
 
 func (a *App) publicServer() *http.Server {
-	// ห้ามตั้ง ReadTimeout: Go จะตัดการดาวน์โหลดที่นานกว่านั้นด้วย
+	// don't set ReadTimeout: Go would also cut downloads that take longer
 	return &http.Server{Handler: a.publicHandler(), ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: 20 * time.Second, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(quietTLS{}, "", 0),
 		HTTP2:     &http.HTTP2Config{MaxConcurrentStreams: 32},
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: a.https.get}}
 }
 
-// ---- เปิดปิด Funnel ----
+// ---- turning Funnel on and off ----
 
 type Funnel struct {
-	op sync.Mutex // แก้ค่าใน tailscaled ทีละครั้ง
+	op sync.Mutex // one change to tailscaled's settings at a time
 	mu sync.Mutex
 	st funnelState
 }
 
 type funnelState struct {
 	port  uint16
-	name  string // ชื่อที่ลองเปิดจากอินเทอร์เน็ตแล้วได้
+	name  string // the name that was opened successfully from the internet
 	err   string
-	fault string // ตั้งค่าไม่ได้ ต้องให้คนแก้
-	link  string // หน้าอนุญาตของ Tailscale
+	fault string // can't be set up, a person has to fix it
+	link  string // Tailscale's permission page
 }
 
 type PublicStatus struct {
@@ -306,15 +307,15 @@ func (a *App) publicStatus() PublicStatus {
 	return p
 }
 
-// wantCert: ใบรับรองใบเดียวใช้ทั้งแอปบนมือถือและเว็บสาธารณะ
+// wantCert: one certificate serves both the phone app and the public website
 func (a *App) wantCert() bool { return a.config().VPN.HTTPS || a.openToPublic().id != "" }
 
-// keepPublic ให้ tailscaled เปิดรับจากอินเทอร์เน็ตตรงกับที่ผู้ดูแลตั้งไว้เสมอ และลองเข้าจากอินเทอร์เน็ตเองเพื่อให้รู้ว่าใช้ได้จริง
+// keepPublic keeps tailscaled open to the internet exactly as the admin chose, and tries the address from the internet to know that it really works
 func (a *App) keepPublic() {
 	var srv *http.Server
 	var check, ask, apply time.Time
 	misses, clean, was := 0, false, ""
-	fail := func(msg string) { // ลองใหม่เรื่อย ๆ แต่ไม่ท่วมบันทึก
+	fail := func(msg string) { // keep trying, but don't flood the log
 		if apply = time.Now().Add(15 * time.Second); a.funnel.get().fault != msg {
 			logf("public site: %s", msg)
 			a.funnel.edit(func(s *funnelState) { s.fault = msg })
@@ -332,7 +333,7 @@ func (a *App) keepPublic() {
 		if !s.known {
 			continue
 		}
-		if now := v.Name + " " + s.id; now != was { // เพิ่งเปลี่ยน ไม่ต้องรอรอบ
+		if now := v.Name + " " + s.id; now != was { // just changed, don't wait for the next round
 			was, apply = now, time.Time{}
 		}
 		if s.id == "" {
@@ -344,7 +345,7 @@ func (a *App) keepPublic() {
 				continue
 			}
 			if _, err := a.applyFunnel(false, v.Name); err != nil {
-				fail("ปิด Funnel ไม่สำเร็จ: " + cutRunes(err.Error(), 200))
+				fail("Couldn't turn off Funnel: " + cutRunes(err.Error(), 200))
 				continue
 			}
 			clean = true
@@ -361,10 +362,10 @@ func (a *App) keepPublic() {
 			}
 			continue
 		}
-		if srv == nil { // เปิดประตูก่อนให้ใครเดินมา
+		if srv == nil { // open the gate before sending anyone to it
 			l, err := net.Listen("tcp4", gateAddr)
 			if err != nil {
-				fail("พอร์ตภายใน " + gateAddr + " มีโปรแกรมอื่นใช้อยู่")
+				fail("Another program is using the internal port " + gateAddr)
 				continue
 			}
 			srv = a.publicServer()
@@ -376,7 +377,7 @@ func (a *App) keepPublic() {
 		if time.Now().After(apply) {
 			port, err := a.applyFunnel(true, v.Name)
 			if err != nil {
-				fail("ตั้งค่า Funnel ไม่สำเร็จ: " + cutRunes(err.Error(), 200))
+				fail("Couldn't set up Funnel: " + cutRunes(err.Error(), 200))
 				continue
 			}
 			apply = time.Now().Add(time.Minute)
@@ -397,14 +398,14 @@ func (a *App) keepPublic() {
 				return
 			}
 			check = time.Now().Add(20 * time.Second)
-			if misses++; s.name != v.Name || misses >= 3 { // พลาดครั้งเดียวอาจแค่เน็ตสะดุด
+			if misses++; s.name != v.Name || misses >= 3 { // one miss may only be a network hiccup
 				s.err = cutRunes(err.Error(), 200)
 			}
 		})
 	}
 }
 
-// dropPublic ถอนชื่อออกจาก Tailscale ของเครื่องก่อนโปรแกรมนี้หยุด ไม่ให้เหลือพอร์ตที่ไม่มีคนรับ
+// dropPublic takes the name out of the machine's Tailscale before this program stops, so no port is left without anyone behind it
 func (a *App) dropPublic() {
 	if usesHostVPN() && a.vpn.status().State == "on" {
 		if _, err := a.applyFunnel(false, ""); err != nil {
@@ -413,7 +414,7 @@ func (a *App) dropPublic() {
 	}
 }
 
-// planFunnel แก้เฉพาะพอร์ตของเรา ค่าอื่นเป็นของเจ้าของเครื่อง คืนพอร์ตที่ใช้
+// planFunnel changes only our port, other settings belong to the machine's owner. It returns the port used
 func planFunnel(conf map[string]any, on bool, name string, busy func(uint16) bool) (uint16, error) {
 	section := func(k string) map[string]any {
 		m, _ := conf[k].(map[string]any)
@@ -437,7 +438,7 @@ func planFunnel(conf map[string]any, on bool, name string, busy func(uint16) boo
 	}
 	var port uint16
 	if on {
-		for _, p := range funnelPorts { // ลิงก์ที่แจกไปแล้วต้องไม่เปลี่ยน
+		for _, p := range funnelPorts { // a link already given out must not change
 			if port == 0 && ours(strconv.Itoa(int(p))) {
 				port = p
 			}
@@ -448,7 +449,7 @@ func planFunnel(conf map[string]any, on bool, name string, busy func(uint16) boo
 			}
 		}
 		if port == 0 {
-			return 0, errors.New("พอร์ต 8443 และ 10000 ถูกใช้อยู่แล้วทั้งคู่")
+			return 0, errors.New("Ports 8443 and 10000 are both in use")
 		}
 	}
 	for n := range tcp {
@@ -478,11 +479,11 @@ func (a *App) applyFunnel(on bool, name string) (uint16, error) {
 	a.funnel.op.Lock()
 	defer a.funnel.op.Unlock()
 	if on && a.closing.Load() {
-		return 0, errors.New("กำลังปิด")
+		return 0, errors.New("Closing")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	load := func() (now, edit map[string]any, err error) { // สองชุดที่ไม่ใช้หน่วยความจำร่วมกัน
+	load := func() (now, edit map[string]any, err error) { // two copies that share no memory
 		var raw json.RawMessage
 		if err = tsCall(ctx, "GET", "serve-config", nil, &raw); err != nil {
 			return
@@ -494,7 +495,7 @@ func (a *App) applyFunnel(on bool, name string) (uint16, error) {
 			if *m == nil {
 				*m = map[string]any{}
 			}
-			for _, k := range []string{"TCP", "AllowFunnel"} { // ส่วนที่ว่างกับไม่มีคือเรื่องเดียวกัน
+			for _, k := range []string{"TCP", "AllowFunnel"} { // an empty part and a missing one are the same thing
 				if l, ok := (*m)[k].(map[string]any); (*m)[k] == nil || ok && len(l) == 0 {
 					delete(*m, k)
 				}
@@ -515,15 +516,15 @@ func (a *App) applyFunnel(on bool, name string) (uint16, error) {
 	}
 	if now, undo, err := load(); err != nil {
 		return port, err
-	} else if !reflect.DeepEqual(now["TCP"], conf["TCP"]) { // รุ่นเก่าไม่รู้จัก ProxyProtocol และทิ้งไปเงียบ ๆ
+	} else if !reflect.DeepEqual(now["TCP"], conf["TCP"]) { // old versions don't know ProxyProtocol and drop it silently
 		planFunnel(undo, false, "", nil)
 		tsCall(ctx, "POST", "serve-config", undo, nil)
-		return 0, errors.New("Tailscale ของเครื่องนี้เก่าเกินไป อัปเดต Tailscale ก่อน")
+		return 0, errors.New("Tailscale on this machine is too old. Update Tailscale first")
 	}
 	return port, nil
 }
 
-// portBusy: พอร์ตที่ NAS หรือปลั๊กอินใช้อยู่ tailscaled จะแย่งรับแทนเมื่อเข้าผ่าน VPN
+// portBusy: a port used by the NAS or a plugin. tailscaled would take its connections over VPN
 func (a *App) portBusy(port uint16) bool {
 	pl := &a.plugins
 	pl.mu.Lock()
@@ -533,7 +534,7 @@ func (a *App) portBusy(port uint16) bool {
 		slices.ContainsFunc(pl.opened.Plugins, is) || slices.ContainsFunc(pl.opened.Containers, is)
 }
 
-// funnelLink ขอลิงก์เปิด Funnel ของบัญชีนี้จาก Tailscale ไม่ได้ก็คืนค่าว่าง หน้าเว็บจะบอกวิธีเปิดเอง
+// funnelLink asks Tailscale for the link that allows Funnel in this account. If that fails it returns nothing and the page explains how to do it by hand
 func funnelLink() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -549,7 +550,7 @@ func funnelLink() string {
 
 var tailnetNets = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix(vpnNet6)}
 
-// publicAddr หาที่อยู่ที่คนข้างนอกเห็น DNS ของบ้านหรือของ Tailscale อาจตอบที่อยู่ภายใน จึงถาม DNS สาธารณะต่อ
+// publicAddr finds the address outsiders see. The home's or Tailscale's DNS may give an internal one, so public DNS servers are asked too
 func publicAddr(ctx context.Context, name string) (netip.Addr, error) {
 	via := func(server string) *net.Resolver {
 		return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -557,7 +558,7 @@ func publicAddr(ctx context.Context, name string) (netip.Addr, error) {
 		}}
 	}
 	for _, r := range []*net.Resolver{net.DefaultResolver, via("1.1.1.1:53"), via("8.8.8.8:53")} {
-		one, cancel := context.WithTimeout(ctx, 6*time.Second) // เซิร์ฟเวอร์แรกที่ค้างต้องไม่กินเวลาของตัวถัดไป
+		one, cancel := context.WithTimeout(ctx, 6*time.Second) // a first server that hangs must not use up the next one's time
 		ips, _ := r.LookupNetIP(one, "ip4", name+".")
 		cancel()
 		for _, ip := range ips {
@@ -566,10 +567,10 @@ func publicAddr(ctx context.Context, name string) (netip.Addr, error) {
 			}
 		}
 	}
-	return netip.Addr{}, errors.New("ชื่อนี้ยังไม่ขึ้นใน DNS ปกติใช้เวลาไม่เกิน 10 นาที")
+	return netip.Addr{}, errors.New("This name isn't in DNS yet. It usually takes up to 10 minutes")
 }
 
-// reachable ต่อจากอินเทอร์เน็ตแบบเดียวกับคนข้างนอก และดูว่าปลายทางถือใบรับรองใบเดียวกับเรา
+// reachable connects from the internet the way outsiders do, and checks that the other end holds the same certificate as ours
 func (a *App) reachable(name string, port uint16) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
@@ -585,20 +586,20 @@ func (a *App) reachable(name string, port uint16) error {
 	if err != nil {
 		return err
 	}
-	c, err := (&tls.Dialer{Config: &tls.Config{ServerName: name, InsecureSkipVerify: true, // เทียบกับใบของเราเองทั้งใบ เข้มกว่าการตรวจชื่อ
+	c, err := (&tls.Dialer{Config: &tls.Config{ServerName: name, InsecureSkipVerify: true, // compared with our own certificate as a whole, stricter than checking the name
 		VerifyConnection: func(s tls.ConnectionState) error {
 			if len(s.PeerCertificates) == 0 || !bytes.Equal(s.PeerCertificates[0].Raw, mine.Certificate[0]) {
-				return errors.New("ปลายทางไม่ใช่ NAS เครื่องนี้")
+				return errors.New("The address doesn't lead to this NAS")
 			}
 			return nil
 		}}}).DialContext(ctx, "tcp4", addr)
 	if err != nil {
-		return fmt.Errorf("เข้าจากอินเทอร์เน็ตไม่ได้: %w", err)
+		return fmt.Errorf("Can't connect from the internet: %w", err)
 	}
 	return c.Close()
 }
 
-// canFunnel ตรวจสิทธิ์ที่ Tailscale ให้เครื่องนี้: ต้องมี HTTPS, Funnel และพอร์ตที่เราใช้
+// canFunnel checks what Tailscale allows this machine: it needs HTTPS, Funnel and our port
 func canFunnel(caps map[string]json.RawMessage) bool {
 	_, h := caps["https"]
 	_, f := caps["funnel"]

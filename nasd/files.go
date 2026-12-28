@@ -22,7 +22,7 @@ import (
 	"unicode/utf8"
 )
 
-// เว็บแอปไฟล์สำหรับผู้ใช้: รหัสและสิทธิ์ชุดเดียวกับ SMB แยกจากสิทธิ์ผู้ดูแลทั้งคุกกี้และเซสชัน
+// The files web app for users: same passwords and rights as SMB, with cookies and sessions separate from the admin
 
 //go:embed web/files.html
 var filesHTML []byte
@@ -49,7 +49,7 @@ const (
 	userCookie   = "u"
 	uploadPrefix = ".tinynas-upload-"
 	listMax      = 5000
-	stallLimit   = time.Minute // ไม่มีข้อมูลเข้ามานานเท่านี้ถือว่าหลุด
+	stallLimit   = time.Minute // no data for this long counts as a lost connection
 )
 
 func fromVPN(r *http.Request) bool {
@@ -74,7 +74,7 @@ func (c Config) share(name string) (Share, bool) {
 	return c.Shares[i], true
 }
 
-// fileUser ตรวจกับค่าปัจจุบันทุกคำขอ การลบผู้ใช้ เปลี่ยนรหัส หรือถอน VPN จึงมีผลทันที
+// fileUser checks against the current settings on every request, so deleting a user, changing a password or taking away VPN works at once
 func (a *App) fileUser(r *http.Request) (User, bool) {
 	c, err := r.Cookie(cookieName(r, userCookie))
 	if err != nil {
@@ -91,22 +91,22 @@ func (a *App) fileUser(r *http.Request) (User, bool) {
 	return u, true
 }
 
-var errNoVPN = errors.New("ผู้ใช้นี้ยังไม่ได้เปิดสิทธิ์ใช้ผ่าน VPN ให้ผู้ดูแลเปิดในหน้าผู้ดูแล")
+var errNoVPN = errors.New("This user isn't allowed to use VPN yet. The admin can turn it on in the admin page")
 
-// checkUser ตรวจรหัสทีละครั้ง เพื่อจำกัดความเร็วการเดา
+// checkUser checks one password at a time to slow down guessing
 func (a *App) checkUser(name, pw string) (User, error) {
 	a.login.Lock()
 	defer a.login.Unlock()
 	u, ok := a.config().user(name)
 	if subtle.ConstantTimeCompare([]byte(ntHash(pw)), []byte(u.NTHash)) != 1 || !ok {
 		time.Sleep(500 * time.Millisecond)
-		return User{}, errors.New("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง")
+		return User{}, errors.New("Wrong user name or password")
 	}
 	return u, nil
 }
 
 func (a *App) userLogin(w http.ResponseWriter, r *http.Request, name, pw string) error {
-	name = strings.ToLower(strings.TrimSpace(name)) // คีย์บอร์ดมือถือชอบเติมตัวใหญ่และเว้นวรรค
+	name = strings.ToLower(strings.TrimSpace(name)) // phone keyboards like to add capitals and spaces
 	u, err := a.checkUser(name, pw)
 	if err != nil {
 		return err
@@ -118,22 +118,22 @@ func (a *App) userLogin(w http.ResponseWriter, r *http.Request, name, pw string)
 	return nil
 }
 
-// openFor เปิดแชร์ที่ผู้ใช้มีสิทธิ์ ข้อความเหมือนกันทั้งกรณีไม่มีแชร์และไม่มีสิทธิ์
+// openFor opens a share the user may use. The message is the same for a missing share and for no access
 func (a *App) openFor(u User, share string, write bool) (*os.Root, error) {
 	s, ok := a.config().share(share)
 	if !ok || !s.canRead(u.Name) {
-		return nil, errors.New("ไม่พบแชร์นี้ หรือคุณไม่มีสิทธิ์")
+		return nil, errors.New("This share doesn't exist, or you don't have access")
 	}
 	if write && !s.canWrite(u.Name) {
-		return nil, fmt.Errorf("คุณดูแชร์ “%s” ได้อย่างเดียว ถ้าต้องการแก้ไข ให้ผู้ดูแลเปิดสิทธิ์", share)
+		return nil, fmt.Errorf("You can only view the share “%s”. To make changes, ask the admin for access", share)
 	}
-	if _, _, mounted := a.pool.get(); !mounted { // ไม่เช่นนั้นไฟล์จะลงแรมแล้วหาย
-		return nil, errors.New("ที่เก็บข้อมูลยังไม่พร้อม")
+	if _, _, mounted := a.pool.get(); !mounted { // otherwise files would go to memory and be lost
+		return nil, errors.New("Storage isn't ready yet")
 	}
 	return openLive(share)
 }
 
-// ---- งานที่เปิดไฟล์ค้างไว้ ต้องจบก่อนถอดดิสก์ ----
+// ---- jobs with open files must end before the disks are unmounted ----
 
 type transfers struct {
 	mu      sync.Mutex
@@ -146,7 +146,7 @@ func (t *transfers) begin(w http.ResponseWriter) (*http.ResponseController, func
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closing {
-		return nil, nil, errors.New("NAS กำลังปิด")
+		return nil, nil, errors.New("The NAS is shutting down")
 	}
 	c := http.NewResponseController(w)
 	if t.active == nil {
@@ -162,7 +162,7 @@ func (t *transfers) begin(w http.ResponseWriter) (*http.ResponseController, func
 	}, nil
 }
 
-// extend ต่อเวลารับข้อมูล ถือล็อกไว้เพื่อไม่ให้ไปทับคำสั่งตัดสายของ stop
+// extend gives more time to receive. It holds the lock so it can't undo a cut made by stop
 func (t *transfers) extend(c *http.ResponseController) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -171,7 +171,7 @@ func (t *transfers) extend(c *http.ResponseController) {
 	}
 }
 
-// kick ตัดงานที่กำลังส่งไฟล์อยู่ ไม่ห้ามงานใหม่
+// kick cuts jobs that are sending files now. New ones are allowed
 func (t *transfers) kick() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -197,7 +197,7 @@ func (t *transfers) stop() {
 	}
 }
 
-// drain รับส่วนที่เหลือของไฟล์ที่ถูกปฏิเสธทิ้ง ถ้าตอบแล้วตัดสายทันที เบราว์เซอร์มักเห็นแค่ "สายหลุด" แทนเหตุผล
+// drain reads and drops the rest of a refused file. If the connection is cut right after answering, browsers often show only "connection lost" instead of the reason
 func drain(w http.ResponseWriter, r *http.Request) {
 	http.NewResponseController(w).SetReadDeadline(time.Now().Add(20 * time.Second))
 	io.CopyN(io.Discard, r.Body, 128<<20)
@@ -213,22 +213,22 @@ func (s steadyReader) Read(b []byte) (int, error) {
 	return s.Reader.Read(b)
 }
 
-// ---- ชื่อไฟล์ ----
+// ---- file names ----
 
 const badNameChars = `<>:"/\|?*`
 
-// checkFileName กันชื่อที่ Windows เปิดไม่ได้ผ่าน SMB และชื่อที่ระบบสงวนไว้
+// checkFileName refuses names Windows can't open over SMB and names the system uses
 func checkFileName(s string) error {
 	if s == "" || len(s) > 255 || !utf8.ValidString(s) || strings.ContainsAny(s, badNameChars) || strings.ContainsFunc(s, func(r rune) bool { return r < 32 || r == 127 }) {
-		return errors.New(`ชื่อต้องไม่ว่าง ไม่ยาวเกินไป และไม่มี ` + badNameChars)
+		return errors.New("The name can't be empty, too long, or contain " + badNameChars)
 	}
 	if s[0] == '.' || strings.HasSuffix(s, ".") || strings.TrimSpace(s) != s {
-		return errors.New("ชื่อต้องไม่ขึ้นต้นหรือลงท้ายด้วยจุดหรือเว้นวรรค")
+		return errors.New("The name can't start or end with a dot or a space")
 	}
 	return nil
 }
 
-// tidyName แก้ชื่อจากมือถือให้ใช้ได้ แทนที่จะปฏิเสธการอัปโหลด
+// tidyName fixes names from phones instead of refusing the upload
 func tidyName(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if r < 32 || r == 127 || r == utf8.RuneError || strings.ContainsRune(badNameChars, r) {
@@ -238,12 +238,12 @@ func tidyName(s string) string {
 	}, strings.ToValidUTF8(s, "_"))
 	s = strings.TrimRight(strings.TrimLeft(s, ". "), ". ")
 	if s == "" {
-		s = "ไฟล์"
+		s = "file"
 	}
 	return numbered(s, 1)
 }
 
-// numbered เติมเลขก่อนนามสกุล และตัดชื่อไม่ให้เกิน 255 ไบต์โดยไม่ตัดกลางตัวอักษร
+// numbered adds a number before the extension and keeps the name within 255 bytes without cutting a character in half
 func numbered(name string, n int) string {
 	ext := path.Ext(name)
 	if len(ext) > 16 || ext == name {
@@ -260,7 +260,7 @@ func numbered(name string, n int) string {
 	return base + suffix + ext
 }
 
-// linkNew ตั้งชื่อจริงให้ไฟล์ที่เขียนครบแล้ว Link ล้มเหลวเมื่อมีชื่อนั้นอยู่ จึงไม่มีทางเขียนทับ
+// linkNew gives a fully written file its real name. Link fails if the name exists, so nothing can be overwritten
 func linkNew(root *os.Root, tmp, dir, name string) (string, error) {
 	for n := 1; n < 10000; n++ {
 		try := numbered(name, n)
@@ -272,7 +272,7 @@ func linkNew(root *os.Root, tmp, dir, name string) (string, error) {
 			return "", err
 		}
 	}
-	return "", errors.New("มีไฟล์ชื่อนี้มากเกินไป")
+	return "", errors.New("Too many files have this name")
 }
 
 func friendly(err error) error {
@@ -280,20 +280,20 @@ func friendly(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, syscall.EDQUOT):
-		return errors.New("แชร์นี้เต็มตามขนาดที่ผู้ดูแลตั้งไว้ ลบไฟล์ในแชร์หรือให้ผู้ดูแลเพิ่มขนาด")
+		return errors.New("This share has reached the size set by the admin. Delete files in it or ask the admin to raise the limit")
 	case errors.Is(err, syscall.ENOSPC):
-		return errors.New("พื้นที่ใน NAS เต็ม")
+		return errors.New("The NAS is full")
 	case errors.Is(err, syscall.EROFS):
-		return errors.New("ตอนนี้ NAS อ่านได้อย่างเดียว เพราะดิสก์หายไปหนึ่งลูก แจ้งผู้ดูแล")
+		return errors.New("The NAS is read-only right now because one disk is missing. Tell the admin")
 	case errors.Is(err, fs.ErrNotExist):
-		return errors.New("ไม่พบไฟล์หรือโฟลเดอร์นี้ อาจถูกย้ายหรือลบไปแล้ว")
+		return errors.New("This file or folder can't be found. It may have been moved or deleted")
 	case errors.Is(err, fs.ErrExist):
-		return errors.New("มีชื่อนี้อยู่แล้ว")
+		return errors.New("This name already exists")
 	}
 	return err
 }
 
-// ---- รายการและคำสั่ง ----
+// ---- listing and commands ----
 
 type fileEntry struct {
 	Name  string `json:"name"`
@@ -317,7 +317,7 @@ func listDir(root *os.Root, rel string, onlyDirs bool) (out []fileEntry, more bo
 				continue
 			}
 			if strings.HasPrefix(e.Name(), uploadPrefix) && time.Since(fi.ModTime()).Abs() > 48*time.Hour {
-				root.Remove(path.Join(rel, e.Name())) // ค้างจากไฟดับระหว่างอัปโหลด
+				root.Remove(path.Join(rel, e.Name())) // left by a power cut during an upload
 			}
 			if e.Name()[0] == '.' || !(fi.IsDir() || fi.Mode().IsRegular() && !onlyDirs) {
 				continue
@@ -350,7 +350,7 @@ func makeDir(root *os.Root, dir, name string) error {
 	return root.Lchown(p, nasID, nasID)
 }
 
-// renameTo ไม่เขียนทับของเดิม: ไฟล์ใช้ Link ซึ่งล้มเหลวเองเมื่อชื่อซ้ำ
+// renameTo never overwrites: files use Link, which fails by itself when the name exists
 func renameTo(root *os.Root, rel, name string) error {
 	if err := checkFileName(name); err != nil {
 		return err
@@ -375,7 +375,7 @@ func renameTo(root *os.Root, rel, name string) error {
 	return root.Rename(rel, to)
 }
 
-// ชนิดที่เปิดในหน้าได้ อย่างอื่นรวมถึง HTML และ SVG ให้ดาวน์โหลดเท่านั้น เพราะรันสคริปต์ในนามผู้ใช้ได้
+// types that may open in the page. Anything else, HTML and SVG included, is download only, because it could run scripts as the user
 var inlineTypes = map[string]string{
 	".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif",
 	".heic": "image/heic", ".heif": "image/heif", ".bmp": "image/bmp",
@@ -397,7 +397,7 @@ func fileHeaders(h http.Header, name string, download bool) {
 	h.Set("Content-Disposition", mime.FormatMediaType(how, map[string]string{"filename": name}))
 	h.Set("Cache-Control", "private, no-cache")
 	csp := "default-src 'none'; frame-ancestors 'none'"
-	if typ != "application/pdf" { // โปรแกรมอ่าน PDF ของเบราว์เซอร์ไม่ทำงานใน sandbox
+	if typ != "application/pdf" { // the browser's PDF reader doesn't work in a sandbox
 		csp += "; sandbox"
 	}
 	h.Set("Content-Security-Policy", csp)
@@ -413,8 +413,8 @@ func (a *App) getFile(w http.ResponseWriter, r *http.Request, root *os.Root, rel
 	if err != nil {
 		return err
 	}
-	if !fi.Mode().IsRegular() { // ตรวจก่อนเปิด: เปิดไฟล์พิเศษอาจค้าง
-		return errors.New("เปิดได้เฉพาะไฟล์")
+	if !fi.Mode().IsRegular() { // check before opening: opening a special file may hang
+		return errors.New("Only files can be opened")
 	}
 	f, err := root.Open(rel)
 	if err != nil {
@@ -434,7 +434,7 @@ func (a *App) putFile(w http.ResponseWriter, r *http.Request, root *os.Root, dir
 	defer done()
 	size := r.ContentLength
 	if size < 0 {
-		return "", errors.New("ไม่ทราบขนาดไฟล์")
+		return "", errors.New("Unknown file size")
 	}
 	if p := a.pool.status(); p.Total > 0 && uint64(size)+64<<20 > p.Free {
 		return "", syscall.ENOSPC
@@ -446,7 +446,7 @@ func (a *App) putFile(w http.ResponseWriter, r *http.Request, root *os.Root, dir
 	return receiveFile(root, dir, r.URL.Query().Get("name"), body, size, r.URL.Query().Get("mtime"))
 }
 
-// receiveFile เขียนชื่อชั่วคราวให้ครบและลงดิสก์ก่อน จึงตั้งชื่อจริง
+// receiveFile writes everything under a temporary name and onto the disk first, then gives it the real name
 func receiveFile(root *os.Root, dir, name string, body io.Reader, size int64, mtime string) (string, error) {
 	tmp := path.Join(dir, uploadPrefix+rand.Text())
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0660)
@@ -465,10 +465,10 @@ func receiveFile(root *os.Root, dir, name string, body io.Reader, size int64, mt
 		if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 			return "", err
 		}
-		return "", errors.New("การเชื่อมต่อขาดระหว่างส่งไฟล์")
+		return "", errors.New("The connection dropped while sending the file")
 	}
 	if n != size {
-		return "", errors.New("ไฟล์มาไม่ครบ")
+		return "", errors.New("The file didn't arrive in full")
 	}
 	if err := errors.Join(f.Chmod(0660), f.Chown(nasID, nasID)); err != nil {
 		return "", err
@@ -490,7 +490,7 @@ type fileReq struct {
 	Share    string   `json:"share"`
 	Path     string   `json:"path"`
 	Paths    []string `json:"paths"`
-	To       string   `json:"to"` // แชร์ปลายทางของการย้าย
+	To       string   `json:"to"` // destination share of a move
 	user     User
 }
 
@@ -502,7 +502,11 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 			w.Write(b)
 		})
 	}
-	page("/app.webmanifest", "application/manifest+json", manifestJSON)
+	m.HandleFunc("GET /app.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(webPage("manifest", manifestJSON, pageLang(w)))
+	})
 	page("/icon-180.png", "image/png", icon180)
 	page("/icon-192.png", "image/png", icon192)
 	page("/icon-512.png", "image/png", icon512)
@@ -510,24 +514,24 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Write(workerJS)
+		w.Write(webPage("sw", workerJS, pageLang(w)))
 	})
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if !a.toHTTPS(w, r) {
-			servePage(w, filesHTML, "; img-src 'self' data:; media-src 'self'; manifest-src 'self'; worker-src 'self'")
+			servePage(w, "files", filesHTML, "; img-src 'self' data:; media-src 'self'; manifest-src 'self'; worker-src 'self'")
 		}
 	})
 
-	// ทุกคำขอที่แตะไฟล์ผ่านตรงนี้: ต้องเข้าสู่ระบบ มีสิทธิ์ในแชร์ และเส้นทางต้องปกติ ทุก POST ต้องมีสิทธิ์แก้ไข
+	// Every request that touches files comes through here: signed in, access to the share, and a clean path. Every POST needs edit rights
 	on := func(pattern, contentType string, h func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, q fileReq) (any, error)) {
 		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if contentType != "" && !strings.HasPrefix(r.Header.Get("Content-Type"), contentType) {
-				http.Error(w, "ชนิดข้อมูลไม่ถูกต้อง", http.StatusUnsupportedMediaType)
+				fail(w, "Wrong content type", http.StatusUnsupportedMediaType)
 				return
 			}
 			u, ok := a.fileUser(r)
 			if !ok {
-				http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+				deny(w)
 				return
 			}
 			q := fileReq{Share: r.URL.Query().Get("share"), Path: r.URL.Query().Get("path")}
@@ -548,7 +552,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 			root, err := a.openFor(u, q.Share, r.Method == http.MethodPost)
 			if err == nil {
 				v, err = h(w, r, root, rel, q)
-				root.Close() // ปิดก่อนรับส่วนที่เหลือทิ้ง จะได้ไม่ขวางการถอดดิสก์
+				root.Close() // close before dropping the rest, so it doesn't block unmounting
 			}
 			if err != nil && contentType == "application/octet-stream" {
 				drain(w, r)
@@ -578,7 +582,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/files/me", func(w http.ResponseWriter, r *http.Request) {
 		u, ok := a.fileUser(r)
 		if !ok {
-			http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+			deny(w)
 			return
 		}
 		if c, err := r.Cookie(cookieName(r, userCookie)); err == nil && a.app.extend(c.Value) {
@@ -607,7 +611,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 			return nil, err
 		}
 		defer done()
-		a.transfers.extend(c) // ไม่เช่นนั้นครบ 30 วินาทีแล้ว Go จะถือว่าผู้ใช้ปิดหน้าไปแล้ว
+		a.transfers.extend(c) // otherwise after 30 seconds Go thinks the user has left the page
 		return describe(r.Context(), root, rel, a.transfers.stopping)
 	})
 	on("GET /api/files/get", "", func(w http.ResponseWriter, r *http.Request, root *os.Root, rel string, _ fileReq) (any, error) {
@@ -625,7 +629,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 	})
 	on("POST /api/files/rename", "application/json", func(_ http.ResponseWriter, _ *http.Request, root *os.Root, rel string, q fileReq) (any, error) {
 		if rel == "." {
-			return nil, errors.New("เปลี่ยนชื่อแชร์จากหน้านี้ไม่ได้")
+			return nil, errors.New("Shares can't be renamed on this page")
 		}
 		return okay, renameTo(root, rel, q.Name)
 	})
@@ -649,14 +653,14 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 			return nil, err
 		}
 		defer done()
-		for _, p := range q.Paths { // ตรวจทุกเส้นทางก่อนลบตัวแรก
+		for _, p := range q.Paths { // check every path before deleting the first
 			if rel, err := cleanRel(p); err != nil || rel == "." {
-				return nil, errors.New("เส้นทางไม่ถูกต้อง")
+				return nil, errors.New("Invalid path")
 			}
 		}
 		for i, p := range q.Paths {
 			if err := root.RemoveAll(p); err != nil {
-				return nil, fmt.Errorf("ลบได้ %d จาก %d รายการ: %w", i, len(q.Paths), err)
+				return nil, fmt.Errorf("Deleted %d of %d items: %w", i, len(q.Paths), err)
 			}
 		}
 		return okay, nil

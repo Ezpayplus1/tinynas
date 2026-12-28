@@ -14,7 +14,7 @@ import (
 func TestWifiConfig(t *testing.T) {
 	for _, c := range []WifiConfig{{}, {SSID: strings.Repeat("x", 33)}, {"home", "short"}, {"home", "with\nnewline"}, {"home", "ภาษาไทยไทย"}, {"home", strings.Repeat("a", 64)}} {
 		if c.check() == nil {
-			t.Errorf("%q ควรใช้ไม่ได้", c)
+			t.Errorf("%q should not work", c)
 		}
 	}
 	c := WifiConfig{"บ้าน\" }", `pa"ss word\`}
@@ -29,7 +29,7 @@ func TestWifiConfig(t *testing.T) {
 		t.Error(s)
 	}
 	if strings.Contains(WifiConfig{}.wpa(), "network") {
-		t.Error("ไม่ได้ตั้งแต่มีเครือข่าย")
+		t.Error("not set since there is a network")
 	}
 }
 
@@ -51,8 +51,8 @@ func TestParseScan(t *testing.T) {
 
 func TestWifiFailure(t *testing.T) {
 	for ev, want := range map[string]string{
-		`<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="x" auth_failures=1 duration=10 reason=WRONG_KEY`: "รหัส Wi-Fi ไม่ถูกต้อง",
-		"<3>CTRL-EVENT-NETWORK-NOT-FOUND ":                                    "ไม่พบเครือข่ายชื่อนี้ในระยะ",
+		`<3>CTRL-EVENT-SSID-TEMP-DISABLED id=0 ssid="x" auth_failures=1 duration=10 reason=WRONG_KEY`: "Wrong Wi-Fi password",
+		"<3>CTRL-EVENT-NETWORK-NOT-FOUND ":                                    "This network can't be found nearby",
 		"<3>CTRL-EVENT-CONNECTED - Connection to 02:00:00:00:00:01 completed": "",
 	} {
 		if got, ok := wifiFailure(ev); !ok || got != want {
@@ -60,7 +60,7 @@ func TestWifiFailure(t *testing.T) {
 		}
 	}
 	if _, ok := wifiFailure("<3>CTRL-EVENT-SCAN-RESULTS "); ok {
-		t.Error("ผลสแกนไม่ใช่ความล้มเหลว")
+		t.Error("a scan result is not a failure")
 	}
 }
 
@@ -74,7 +74,7 @@ func TestWifiFile(t *testing.T) {
 		}
 	}
 	if _, err := parseWifiFile([]byte("home\n1234\n")); err == nil {
-		t.Error("รหัสสั้นไปแต่ผ่าน")
+		t.Error("a short password passed")
 	}
 }
 
@@ -123,10 +123,10 @@ func TestOpenExtras(t *testing.T) {
 	if got, _ := io.ReadAll(r); !bytes.Equal(got, []byte("xz-data")) {
 		t.Errorf("%q", got)
 	}
-	for _, s := range []string{"", "short", "GZIPxz-data\xff\xff\xff\xff\xff\xff\xff\x7f" + extrasMagic, "ไฟล์ของรุ่นก่อนไม่มีอะไรต่อท้าย"} {
+	for _, s := range []string{"", "short", "GZIPxz-data\xff\xff\xff\xff\xff\xff\xff\x7f" + extrasMagic, "a file from the previous version has nothing appended"} {
 		os.WriteFile(f, []byte(s), 0600)
 		if _, _, err := openExtras(f); err == nil {
-			t.Errorf("%q ควรเปิดไม่ได้", s)
+			t.Errorf("%q should not open", s)
 		}
 	}
 }

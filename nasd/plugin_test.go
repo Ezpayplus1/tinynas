@@ -17,8 +17,7 @@ import (
 	"time"
 )
 
-const goodManifest = `{"api":1,"id":"demo","name":"ตัวอย่าง","version":"1.0","arch":"amd64","exec":["bin/demo"],"memory_mb":64,"shares":"ro",
-"web":{"port":8080,"auth":"user"},"settings":[{"key":"pw","label":"รหัส","type":"password"},{"key":"site","label":"เว็บ","type":"share","mode":"ro"}]}`
+const goodManifest = "{\"api\":1,\"id\":\"demo\",\"name\":\"Demo\",\"version\":\"1.0\",\"arch\":\"amd64\",\"exec\":[\"bin/demo\"],\"memory_mb\":64,\"shares\":\"ro\",\n\"web\":{\"port\":8080,\"auth\":\"user\"},\"settings\":[{\"key\":\"pw\",\"label\":\"Password\",\"type\":\"password\"},{\"key\":\"site\",\"label\":\"Website\",\"type\":\"share\",\"mode\":\"ro\"}]}"
 
 type tarFile struct {
 	name, body string
@@ -54,25 +53,25 @@ func TestUnpackPlugin(t *testing.T) {
 		t.Fatal(m.ID, err)
 	}
 	flipped := bytes.Clone(good)
-	flipped[len(flipped)-6] ^= 1 // checksum ของ gzip
+	flipped[len(flipped)-6] ^= 1 // gzip checksum
 	for name, b := range map[string][]byte{
-		"ไม่ใช่ gzip":    []byte("hello"),
-		"ขาดท้าย":        good[:len(good)-20],
-		"checksum":       flipped,
-		"ไม่มี manifest": pack(bin, man),
-		"หนีออกนอก":      pack(man, tarFile{name: "../evil"}, bin),
-		"absolute":       pack(man, tarFile{name: "/etc/x"}, bin),
-		"symlink":        pack(man, tarFile{name: "bin/demo", typ: tar.TypeSymlink}),
-		"ไฟล์ซ้ำ":        pack(man, bin, bin),
-		"ไม่มีไฟล์ที่รัน": pack(man),
-		"api อื่น": pack(tarFile{name: "plugin.json", body: strings.Replace(goodManifest, `"api":1`, `"api":2`, 1)}, bin),
+		"not gzip":                      []byte("hello"),
+		"end missing":                   good[:len(good)-20],
+		"checksum":                      flipped,
+		"no manifest":                   pack(bin, man),
+		"escapes the folder":            pack(man, tarFile{name: "../evil"}, bin),
+		"absolute":                      pack(man, tarFile{name: "/etc/x"}, bin),
+		"symlink":                       pack(man, tarFile{name: "bin/demo", typ: tar.TypeSymlink}),
+		"same file twice":               pack(man, bin, bin),
+		"the program to run is missing": pack(man),
+		"another api":                   pack(tarFile{name: "plugin.json", body: strings.Replace(goodManifest, `"api":1`, `"api":2`, 1)}, bin),
 	} {
 		dir := t.TempDir()
 		if _, err := unpackPlugin(bytes.NewReader(b), filepath.Join(dir)); err == nil {
-			t.Error("ยอมรับ", name)
+			t.Error("accepted", name)
 		}
 		if _, err := os.Lstat(filepath.Join(filepath.Dir(dir), "evil")); err == nil {
-			t.Error("เขียนนอกโฟลเดอร์")
+			t.Error("wrote out of the folder")
 		}
 	}
 }
@@ -97,7 +96,7 @@ func TestManifestLimits(t *testing.T) {
 	} {
 		b := pack(tarFile{name: "plugin.json", body: strings.Replace(goodManifest, r[0], r[1], 1)}, tarFile{name: "bin/demo", body: "x"})
 		if _, err := unpackPlugin(bytes.NewReader(b), t.TempDir()); err == nil {
-			t.Error("ยอมรับ", r[1])
+			t.Error("accepted", r[1])
 		}
 	}
 }
@@ -110,57 +109,57 @@ func TestPluginPlan(t *testing.T) {
 	if problem != "" || len(s.Binds) != 2 || s.Binds[0] != (sandboxBind{"/data/รูป", "/shares/รูป", false}) || s.Binds[1].Dst != "/share/site" {
 		t.Fatal(problem, s.Binds)
 	}
-	// แชร์หายต้องหยุด ห้ามเปิดโดยเห็นแชร์ไม่ครบ
+	// a missing share must stop it, never run with only some of the shares
 	for _, shares := range [][]Share{{{Name: "web"}}, {{Name: "รูป"}}, nil} {
 		if _, problem := p.plan(Config{Shares: shares}); problem == "" {
-			t.Error("เปิดทั้งที่แชร์หาย", shares)
+			t.Error("started although the share is gone", shares)
 		}
 	}
 	p.st.Shares = nil
 	if _, problem := p.plan(c); problem == "" {
-		t.Error("เปิดทั้งที่ไม่ได้เลือกแชร์")
+		t.Error("started although no share was chosen")
 	}
 }
 
 func TestPluginPermissionsGrow(t *testing.T) {
 	p := demo(t)
 	if newPerms(p) {
-		t.Fatal("ติดตั้งครั้งแรกไม่นับว่าขอเพิ่ม")
+		t.Fatal("the first install does not count as asking for more")
 	}
 	p.st.Approved = p.permissions()
 	if newPerms(p) {
-		t.Fatal("สิทธิ์เท่าเดิม")
+		t.Fatal("same rights")
 	}
 	p.Shares = "rw"
 	if !newPerms(p) {
-		t.Fatal("จาก ro เป็น rw ต้องถามใหม่")
+		t.Fatal("from ro to rw must ask again")
 	}
 }
 
 func TestPluginClash(t *testing.T) {
 	p := demo(t)
 	other := p
-	other.ID, other.Name = "other", "อีกตัว"
+	other.ID, other.Name = "other", "another one"
 	if err := p.clash([]installed{other}); err == nil {
-		t.Error("พอร์ตซ้ำ")
+		t.Error("port clash")
 	}
 	if err := p.clash([]installed{p}); err != nil {
-		t.Error("อัปเดตตัวเองต้องไม่ชน:", err)
+		t.Error("updating itself must not clash:", err)
 	}
 	p.Ports = []PluginPort{{Port: 41641, Proto: "udp"}}
 	if err := p.clash(nil); err == nil {
-		t.Error("พอร์ตของ Tailscale")
+		t.Error("Tailscale's port")
 	}
 }
 
-// ปลั๊กอินปลอมที่ฟังอยู่บน socket และตอบสิ่งที่ได้รับกลับมา
+// a fake plugin that listens on the socket and answers with what it received
 func fakePlugin(t *testing.T, auth string) (*App, http.Handler) {
 	a := &App{sessions: map[string]time.Time{"admintoken": time.Now().Add(time.Hour)}}
 	a.cfg = Config{Users: []User{{Name: "ann", NTHash: ntHash("ann-password"), VPN: true}, {Name: "bob", NTHash: ntHash("bob-password")}},
-		Shares: []Share{{Name: "รูป"}, {Name: "ลับ", Users: []string{"bob"}}, {Name: "อื่น"}, {Name: "look", Users: []string{"bob"}, Readers: []string{"ann"}}}}
+		Shares: []Share{{Name: "รูป"}, {Name: "secret", Users: []string{"bob"}}, {Name: "other"}, {Name: "look", Users: []string{"bob"}, Readers: []string{"ann"}}}}
 	p := demo(t)
 	p.Web.Auth = auth
-	p.st.Shares = []string{"look", "รูป", "ลับ"}
+	p.st.Shares = []string{"look", "รูป", "secret"}
 	sock := filepath.Join(t.TempDir(), "s")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
@@ -194,39 +193,39 @@ func TestPluginProxy(t *testing.T) {
 	}
 	a, h := fakePlugin(t, "user")
 	if w := do(h, "PUT", "192.168.1.9"); w.Code != 401 || w.Header().Get("WWW-Authenticate") == "" {
-		t.Error("ไม่มีรหัส", w.Code)
+		t.Error("no password", w.Code)
 	}
 	if w := do(h, "PUT", "192.168.1.9", "Authorization", basic("ann", "wrong-password")); w.Code != 401 {
-		t.Error("รหัสผิด", w.Code)
+		t.Error("wrong password", w.Code)
 	}
 	w := do(h, "PUT", "192.168.1.9", "Authorization", basic("ann", "ann-password"), "Cookie", "s=admintoken; theme=x; u=abc",
 		"X-Tinynas-User", "bob", "X-Tinynas-Shares", "all", "X-Tinynas-Readonly", "all")
-	// ann ไม่มีสิทธิ์ใน "ลับ" ดู "look" ได้อย่างเดียว และปลั๊กอินไม่ได้รับ "อื่น" คุกกี้และรหัสของระบบต้องไม่ถึงปลั๊กอิน
+	// ann has no access to "secret" and can only view "look", and the plugin was not given "other". System cookies and passwords must not reach the plugin
 	if got, want := w.Header().Get("X-Seen"), "theme=x||ann|%5B%22%E0%B8%A3%E0%B8%B9%E0%B8%9B%22%5D|%5B%22look%22%5D"; w.Code != 200 || got != want || w.Body.String() != "body" {
 		t.Errorf("%d %q %q", w.Code, got, w.Body)
 	}
 	if c := w.Header().Values("Set-Cookie"); len(c) != 1 || c[0] != "theme=dark" {
-		t.Error("ปลั๊กอินตั้งคุกกี้ของระบบได้", c)
+		t.Error("a plugin could set a system cookie", c)
 	}
 	if w := do(h, "PUT", "100.64.0.9", "Authorization", basic("bob", "bob-password")); w.Code != 401 {
-		t.Error("bob ไม่มีสิทธิ์ VPN", w.Code)
+		t.Error("bob has no VPN right", w.Code)
 	}
 	if w := do(h, "PUT", "192.168.1.9", "Authorization", basic("ann", "ann-password"), "Origin", "http://192.168.1.5:9999"); w.Code != 403 {
-		t.Error("หน้าอื่นสั่งงานข้ามพอร์ตได้", w.Code)
+		t.Error("another page could send commands across ports", w.Code)
 	}
 	a.mu.Lock()
 	a.cfg.Users[0].NTHash = ntHash("new-password")
 	a.mu.Unlock()
 	if w := do(h, "PUT", "192.168.1.9", "Authorization", basic("ann", "ann-password")); w.Code != 401 {
-		t.Error("รหัสเก่ายังใช้ได้หลังเปลี่ยน", w.Code)
+		t.Error("the old password still works after a change", w.Code)
 	}
 
 	_, h = fakePlugin(t, "admin")
 	if w := do(h, "GET", "192.168.1.9"); w.Code != 401 || !strings.Contains(w.Body.String(), "http://192.168.1.5/admin") {
-		t.Error("ไม่ใช่ผู้ดูแล", w.Code, w.Body)
+		t.Error("not the admin", w.Code, w.Body)
 	}
 	if w := do(h, "GET", "192.168.1.9", "Cookie", "s=admintoken"); w.Code != 200 || w.Header().Get("X-Seen") != "||||" {
-		t.Error("ผู้ดูแล", w.Code, w.Header().Get("X-Seen"))
+		t.Error("admin", w.Code, w.Header().Get("X-Seen"))
 	}
 }
 
@@ -246,7 +245,7 @@ func TestDialPluginRefusesLinks(t *testing.T) {
 	}
 	for _, n := range []string{"/link", "/file", "/none"} {
 		if _, err := dialPlugin(context.Background(), dir+n); err == nil {
-			t.Error("ยอมต่อ", n)
+			t.Error("connected", n)
 		}
 	}
 }
@@ -274,11 +273,11 @@ func TestEitherListener(t *testing.T) {
 			io.WriteString(w, "plain")
 		}
 	}))
-	ref := httptest.NewTLSServer(nil) // ยืมใบรับรองทดสอบ
+	ref := httptest.NewTLSServer(nil) // borrow the test certificate
 	defer ref.Close()
 	e := newEitherListener(ts.Listener, ref.TLS)
 	go ts.Config.Serve(e)
-	silent, _ := net.Dial("tcp", ts.Listener.Addr().String()) // การต่อที่ไม่ส่งอะไรต้องไม่ขวางคนอื่น
+	silent, _ := net.Dial("tcp", ts.Listener.Addr().String()) // a connection that sends nothing must not hold up others
 	defer silent.Close()
 	for scheme, want := range map[string]string{"http": "plain", "https": "tls"} {
 		r, err := ref.Client().Get(scheme + "://" + ts.Listener.Addr().String())
@@ -293,6 +292,6 @@ func TestEitherListener(t *testing.T) {
 	}
 	e.Close()
 	if _, err := e.Accept(); err == nil {
-		t.Error("ปิดแล้วยังรับ")
+		t.Error("still accepting after closing")
 	}
 }

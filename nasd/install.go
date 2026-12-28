@@ -18,8 +18,8 @@ import (
 	"time"
 )
 
-// โหมดตัวติดตั้ง: ISO โหลดเคอร์เนลและอิมเมจเต็มเข้าแรม จึงไม่ต้องอ่านสื่อติดตั้งอีก
-// และเขียนทับ USB ที่ใช้บูตอยู่ได้ โหมดนี้ไม่เปิดพูล ไม่เปิด SMB และไม่มี API อื่นของ NAS
+// Installer mode: the ISO loads the kernel and the full image into memory, so the installation media isn't needed again
+// and the USB drive it booted from can be overwritten. This mode opens no pool, no SMB and none of the NAS's other API
 
 const installImage = "/install/tinynas.img.gz"
 
@@ -50,15 +50,15 @@ type installDisk struct {
 	Blocked string `json:"blocked,omitempty"`
 }
 
-// installDisks เรียงลูกเล็กก่อน เพราะไดรฟ์ระบบใช้เก็บข้อมูลไม่ได้อีก
+// installDisks puts smaller ones first, because the system drive can't hold files afterwards
 func installDisks(ds []Disk, need uint64) []installDisk {
 	out := []installDisk{}
 	for _, d := range ds {
 		x := installDisk{Disk: d}
 		if d.super != nil && d.super.Label == poolLabel {
-			x.Blocked = "ดิสก์ข้อมูลของ TinyNAS ตัวติดตั้งจะไม่แตะ"
+			x.Blocked = "TinyNAS data disk. The installer won't touch it"
 		} else if d.Size < need {
-			x.Blocked = fmt.Sprintf("เล็กเกินไป ต้องมีอย่างน้อย %d MB", need/1e6+1)
+			x.Blocked = fmt.Sprintf("Too small. At least %d MB is needed", need/1e6+1)
 		}
 		out = append(out, x)
 	}
@@ -85,17 +85,17 @@ func pickInstallTarget(ds []Disk, need uint64, want []Disk, confirm string) (str
 		return "", err
 	}
 	if len(names) != 1 {
-		return "", errors.New("เลือกไดรฟ์เดียว")
+		return "", errors.New("Choose just one drive")
 	}
 	for _, d := range installDisks(ds, need) {
 		if d.Name == names[0] && d.Blocked != "" {
-			return "", errors.New(d.Name + ": " + d.Blocked)
+			return "", errors.New("Drive " + d.Name + ": " + d.Blocked)
 		}
 	}
 	return names[0], nil
 }
 
-// writeImage เขียนเซกเตอร์แรกเป็นลำดับสุดท้าย ไดรฟ์ที่เขียนไม่จบจึงไม่ถูกมองว่าบูตได้
+// writeImage writes the first sector last, so a drive that wasn't finished doesn't look bootable
 func writeImage(src io.Reader, dst *os.File, im imageInfo, progress func(state string, pct int)) error {
 	if _, err := dst.WriteAt(make([]byte, 512), 0); err != nil {
 		return err
@@ -111,7 +111,7 @@ func writeImage(src io.Reader, dst *os.File, im imageInfo, progress func(state s
 		n, err := io.ReadFull(z, buf)
 		if n > 0 {
 			if off+int64(n) > im.Size {
-				return errors.New("อิมเมจในตัวติดตั้งเสีย")
+				return errors.New("The image in the installer is damaged")
 			}
 			sum.Write(buf[:n])
 			b, at := buf[:n], off
@@ -127,7 +127,7 @@ func writeImage(src io.Reader, dst *os.File, im imageInfo, progress func(state s
 		}
 		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			if off != im.Size {
-				return errors.New("อิมเมจในตัวติดตั้งเสีย")
+				return errors.New("The image in the installer is damaged")
 			}
 			break
 		}
@@ -136,12 +136,12 @@ func writeImage(src io.Reader, dst *os.File, im imageInfo, progress func(state s
 		}
 	}
 	if hex.EncodeToString(sum.Sum(nil)) != im.SHA {
-		return errors.New("อิมเมจในตัวติดตั้งเสีย ดาวน์โหลด ISO ใหม่")
+		return errors.New("The image in the installer is damaged. Download the ISO again")
 	}
 	if err := dst.Sync(); err != nil {
 		return err
 	}
-	// อ่านกลับจากไดรฟ์จริง ไม่ใช่จากแคช แล้วจึงเขียนเซกเตอร์แรก
+	// read back from the real drive, not the cache, then write the first sector
 	syscall.Syscall6(syscall.SYS_FADVISE64, dst.Fd(), 0, 0, 4, 0, 0)
 	sum.Reset()
 	sum.Write(first)
@@ -156,7 +156,7 @@ func writeImage(src io.Reader, dst *os.File, im imageInfo, progress func(state s
 		progress("checking", int(100*done/im.Size))
 	}
 	if hex.EncodeToString(sum.Sum(nil)) != im.SHA {
-		return errors.New("อ่านกลับไม่ตรงกับที่เขียน ไดรฟ์นี้อาจเสื่อม ลองลูกอื่น")
+		return errors.New("What was read back doesn't match what was written. This drive may be worn out. Try another one")
 	}
 	if _, err := dst.WriteAt(first, 0); err != nil {
 		return err
@@ -192,10 +192,10 @@ func (a *App) installHandler() http.Handler {
 	var im imageInfo
 	b, err := os.ReadFile("/install/info.json")
 	if err != nil || json.Unmarshal(b, &im) != nil || im.Size < 1<<20 {
-		in.State, in.Error = "error", "ตัวติดตั้งไม่สมบูรณ์ ดาวน์โหลด ISO ใหม่"
+		in.State, in.Error = "error", "The installer is incomplete. Download the ISO again"
 	}
 	m := http.NewServeMux()
-	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { servePage(w, installHTML, "; img-src data:") })
+	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { servePage(w, "install", installHTML, "; img-src data:") })
 	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		in.mu.Lock()
 		s := map[string]any{"fatal": "", "installer": version, "state": in.State, "pct": in.Pct, "target": in.Target, "error": in.Error}
@@ -217,7 +217,7 @@ func (a *App) installHandler() http.Handler {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		if in.State == "writing" || in.State == "checking" {
-			return errors.New("กำลังติดตั้งอยู่แล้ว")
+			return errors.New("An installation is already running")
 		}
 		if im.Size == 0 {
 			return errors.New(in.Error)
@@ -234,13 +234,13 @@ func (a *App) installHandler() http.Handler {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		if in.State == "writing" || in.State == "checking" {
-			return errors.New("กำลังติดตั้ง รอให้เสร็จก่อน")
+			return errors.New("Installing. Wait for it to finish first")
 		}
 		how := syscall.LINUX_REBOOT_CMD_POWER_OFF
 		if q.Action == "reboot" {
 			how = syscall.LINUX_REBOOT_CMD_RESTART
 		}
-		in.State = "writing" // ไม่รับคำสั่งติดตั้งระหว่างกำลังปิดเครื่อง
+		in.State = "writing" // no installing while shutting down
 		time.AfterFunc(500*time.Millisecond, func() { a.shutdown(how) })
 		return nil
 	})

@@ -32,12 +32,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ภาพตัวอย่างในหน้าไฟล์: ถอดภาพในโปรเซสแยกที่ไม่มีสิทธิ์อะไรเลย มีเพดานแรม และทำทีละภาพ
-// ผลเก็บใน sysDir ครั้งต่อไปจึงไม่ต้องถอดอีก ภาพที่ถอดไม่ได้เก็บเป็นไฟล์ว่าง
+// Previews on the files page: pictures are decoded in a separate process without any rights, with a memory limit, one at a time.
+// Results are kept in sysDir so they aren't decoded again. Pictures that can't be decoded are kept as an empty file
 
 const (
 	thumbArg0   = "tinynas-thumb"
-	thumbSize   = 160 // เท่ากับภาพย่อที่กล้องฝังมาในไฟล์
+	thumbSize   = 160 // the same size as the thumbnail cameras put in the file
 	thumbDir    = sysDir + "/thumbs"
 	thumbMemory = 256 << 20
 	thumbPixels = 64 << 20
@@ -62,7 +62,7 @@ func thumbPath(share, rel string, fi fs.FileInfo) string {
 	return filepath.Join(thumbDir, s[:2], s[2:]+".jpg")
 }
 
-var errNoThumb = errors.New("ไม่มีภาพตัวอย่าง")
+var errNoThumb = errors.New("No preview")
 
 func (a *App) thumb(w http.ResponseWriter, r *http.Request, root *os.Root, share, rel string) error {
 	if !slices.Contains(thumbTypes, strings.ToLower(path.Ext(rel))) {
@@ -83,7 +83,7 @@ func (a *App) thumb(w http.ResponseWriter, r *http.Request, root *os.Root, share
 		return errNoThumb
 	}
 	w.Header().Set("Content-Type", "image/jpeg")
-	w.Header().Set("Cache-Control", "private, max-age=2592000") // ที่อยู่มีเวลาแก้ไขอยู่แล้ว ไฟล์เปลี่ยนที่อยู่ก็เปลี่ยน
+	w.Header().Set("Cache-Control", "private, max-age=2592000") // the address already has the change time, so a changed file gets a new address
 	w.Write(b)
 	return nil
 }
@@ -106,7 +106,7 @@ func (a *App) makeThumb(w http.ResponseWriter, r *http.Request, root *os.Root, r
 	http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * time.Minute))
 	t.one.Lock()
 	defer t.one.Unlock()
-	if r.Context().Err() != nil || a.closing.Load() { // เลื่อนผ่านไปแล้ว
+	if r.Context().Err() != nil || a.closing.Load() { // scrolled past it already
 		return nil, context.Canceled
 	}
 	if b, err := os.ReadFile(to); err == nil {
@@ -131,7 +131,7 @@ func (a *App) makeThumb(w http.ResponseWriter, r *http.Request, root *os.Root, r
 	return b, nil
 }
 
-// decodeThumb คืนภาพว่างเมื่อไฟล์นี้ทำภาพตัวอย่างไม่ได้ error คือปัญหาของระบบ ลองใหม่ได้
+// decodeThumb returns an empty picture when this file can't have a preview. An error is a problem of the system and may be tried again
 func decodeThumb(f *os.File) ([]byte, error) {
 	limit := uint64(thumbMemory)
 	if _, total := memory(); total > 0 {
@@ -182,7 +182,7 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 	return l.b.Write(p)
 }
 
-// care ลบภาพเก่าเมื่อสะสมมากเกินไป ภาพที่ยังใช้อยู่จะถูกสร้างใหม่เอง
+// care deletes old pictures when too many pile up. Those still in use are made again
 func (t *Thumbs) care() {
 	if time.Since(t.tidy) < 24*time.Hour {
 		return
@@ -210,7 +210,7 @@ func (t *Thumbs) care() {
 	}
 }
 
-// ---- ในโปรเซสลูก ----
+// ---- in the child process ----
 
 func thumbMain() {
 	fail := func(err error) {
@@ -233,7 +233,7 @@ func thumbMain() {
 	os.Exit(0)
 }
 
-// shrink คืน JPEG เล็กจากไฟล์ภาพ
+// shrink returns a small JPEG from a picture file
 func shrink(f io.ReadSeeker) ([]byte, error) {
 	head := make([]byte, 256<<10)
 	n, _ := io.ReadFull(f, head)
@@ -267,7 +267,7 @@ func shrink(f io.ReadSeeker) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// scaleDown เฉลี่ยสีของทุกจุดที่ยุบรวมกัน พื้นที่โปร่งใสเป็นสีขาว ไม่สุ่มทุกจุดในภาพใหญ่มาก
+// scaleDown averages the color of all points that merge into one. Transparent areas become white. Very large pictures aren't sampled at every point
 func scaleDown(m image.Image, size int) *image.RGBA {
 	b := m.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -300,7 +300,7 @@ func scaleDown(m image.Image, size int) *image.RGBA {
 	return out
 }
 
-// rotate หมุนตามค่า Orientation ของ EXIF (1-8)
+// rotate turns by the EXIF Orientation value (1-8)
 func rotate(m *image.RGBA, turn int) *image.RGBA {
 	if turn < 2 || turn > 8 {
 		return m
@@ -336,7 +336,7 @@ func rotate(m *image.RGBA, turn int) *image.RGBA {
 	return out
 }
 
-// readEXIF หาภาพย่อและทิศของภาพในส่วนหัวของ JPEG ข้อมูลเสียถือว่าไม่มี
+// readEXIF finds the thumbnail and orientation in the JPEG header. Damaged data counts as none
 func readEXIF(b []byte) (thumb []byte, turn int) {
 	if len(b) < 4 || b[0] != 0xff || b[1] != 0xd8 {
 		return

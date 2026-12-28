@@ -49,33 +49,33 @@ func TestFormCompose(t *testing.T) {
         read_only: true
 `
 	if got != want {
-		t.Errorf("ได้\n%s", got)
+		t.Errorf("got\n%s", got)
 	}
 	f.Host, f.Owner = true, true
 	got, _ = f.compose([]string{"หนัง ใหม่"})
 	if !strings.Contains(got, "network_mode: host") || strings.Contains(got, "    ports:") || !strings.Contains(got, `tinynas.ports: "8096/tcp"`) || !strings.Contains(got, `user: "${PUID}:${PGID}"`) {
-		t.Errorf("แบบ network host ได้\n%s", got)
+		t.Errorf("network host gave\n%s", got)
 	}
 	for what, bad := range map[string]string{
-		"ชื่อแอป":              `{"id":"../x","image":"a"}`,
-		"อิมเมจ":               `{"id":"x","image":"a\nprivileged: true"}`,
-		"พอร์ต":                `{"id":"x","image":"a","ports":[{"out":0,"in":80,"proto":"tcp"}]}`,
-		"ชนิดพอร์ต":            `{"id":"x","image":"a","ports":[{"out":1,"in":80,"proto":"tcp\""}]}`,
-		"ออกนอกโฟลเดอร์แอป":    `{"id":"x","image":"a","folders":[{"path":"../../etc","in":"/x"}]}`,
-		"ออกนอกแชร์":           `{"id":"x","image":"a","folders":[{"share":"docs","path":"../photos","in":"/x"}]}`,
-		"แชร์ที่ไม่ได้รับ":     `{"id":"x","image":"a","folders":[{"share":"photos","in":"/x"}]}`,
-		"โฟลเดอร์แอปไม่มีชื่อ": `{"id":"x","image":"a","folders":[{"path":"","in":"/x"}]}`,
-		"ปลายทางไม่เต็ม":       `{"id":"x","image":"a","folders":[{"path":"c","in":"x"}]}`,
-		"ทับราก":               `{"id":"x","image":"a","folders":[{"path":"c","in":"/x/.."}]}`,
-		"ชื่อตัวแปร":           `{"id":"x","image":"a","env":[{"key":"A: b","value":""}]}`,
-		"ตัวแปรที่ใส่ให้แล้ว":  `{"id":"x","image":"a","env":[{"key":"TZ","value":""}]}`,
+		"app name":                       `{"id":"../x","image":"a"}`,
+		"image":                          `{"id":"x","image":"a\nprivileged: true"}`,
+		"port":                           `{"id":"x","image":"a","ports":[{"out":0,"in":80,"proto":"tcp"}]}`,
+		"port type":                      `{"id":"x","image":"a","ports":[{"out":1,"in":80,"proto":"tcp\""}]}`,
+		"out of the app folder":          `{"id":"x","image":"a","folders":[{"path":"../../etc","in":"/x"}]}`,
+		"out of the share":               `{"id":"x","image":"a","folders":[{"share":"docs","path":"../photos","in":"/x"}]}`,
+		"a share it wasn't given":        `{"id":"x","image":"a","folders":[{"share":"photos","in":"/x"}]}`,
+		"app folder without a name":      `{"id":"x","image":"a","folders":[{"path":"","in":"/x"}]}`,
+		"destination not absolute":       `{"id":"x","image":"a","folders":[{"path":"c","in":"x"}]}`,
+		"over the root":                  `{"id":"x","image":"a","folders":[{"path":"c","in":"/x/.."}]}`,
+		"variable name":                  `{"id":"x","image":"a","env":[{"key":"A: b","value":""}]}`,
+		"a variable that is already set": `{"id":"x","image":"a","env":[{"key":"TZ","value":""}]}`,
 	} {
 		var f form
 		if err := json.Unmarshal([]byte(bad), &f); err != nil {
 			t.Fatal(what, err)
 		}
 		if got, err := f.compose([]string{"docs"}); err == nil {
-			t.Errorf("%s: ต้องไม่ยอม ได้\n%s", what, got)
+			t.Errorf("%s: must be refused, got\n%s", what, got)
 		}
 	}
 }
@@ -94,7 +94,7 @@ func TestCheckFolders(t *testing.T) {
 	}
 	for _, bad := range []string{"/opt/a", "/data/apps/ab", "/data/apps/b", "/data/docker", "/shares", "/shares/photos", "/shares/docs/../photos", "/etc", "/", "/deva"} {
 		if try(bad) == nil {
-			t.Errorf("%s: ต้องไม่ยอม", bad)
+			t.Errorf("%s: must be refused", bad)
 		}
 	}
 }
@@ -104,17 +104,17 @@ func TestDemux(t *testing.T) {
 		return string([]byte{kind, 0, 0, 0, 0, 0, byte(len(s) >> 8), byte(len(s))}) + s
 	}
 	for in, want := range map[string]string{
-		frame(1, "หนึ่ง\n") + frame(2, "สอง\n"): "หนึ่ง\nสอง\n",
-		"มี tty ไม่มีหัว\n":                     "มี tty ไม่มีหัว\n",
-		"":                                      "",
-		frame(1, "ขาด")[:10]:                    "?",
+		frame(1, "one\n") + frame(2, "two\n"): "one\ntwo\n",
+		"tty without headers\n":               "tty without headers\n",
+		"":                                    "",
+		frame(1, "ข")[:10]:                    "?",
 	} {
 		if got := demux(strings.NewReader(in), 1000); got != want {
-			t.Errorf("%q: ได้ %q", in, got)
+			t.Errorf("%q: got %q", in, got)
 		}
 	}
-	if got := demux(strings.NewReader(frame(1, strings.Repeat("ก", 100)+"ท้าย")), 24); !strings.HasSuffix(got, "ท้าย") {
-		t.Errorf("ต้องเก็บท้าย ได้ %q", got)
+	if got := demux(strings.NewReader(frame(1, strings.Repeat("ก", 100)+"end")), 24); !strings.HasSuffix(got, "end") {
+		t.Errorf("must keep the end, got %q", got)
 	}
 }
 
@@ -128,14 +128,14 @@ func TestZoneFile(t *testing.T) {
 		}
 		_, a := now.In(l).Zone()
 		if _, b := now.In(got).Zone(); a != b {
-			t.Errorf("%s: ต่างจาก UTC %d ได้ %d", z, a, b)
+			t.Errorf("%s: differs from UTC by %d, got %d", z, a, b)
 		}
 	}
 }
 
 func TestHelperImage(t *testing.T) {
-	tag, r := helperImage([]byte("โปรแกรม"))
-	again, _ := helperImage([]byte("โปรแกรม"))
+	tag, r := helperImage([]byte("The program"))
+	again, _ := helperImage([]byte("The program"))
 	if tag != again || !strings.HasPrefix(tag, "tinynas-helper:") {
 		t.Error(tag, again)
 	}
@@ -152,7 +152,7 @@ func TestHelperImage(t *testing.T) {
 	}
 }
 
-// fake คือ dockerd ปลอมกับ compose ปลอม
+// fake is a fake dockerd and a fake compose
 func fake(t *testing.T, own bool, list string) *server {
 	dir := t.TempDir()
 	l, err := net.Listen("unix", dir+"/d.sock")
@@ -185,21 +185,21 @@ func TestSaveKeepsWorkingFile(t *testing.T) {
 	}
 	for _, bad := range []string{"bad", "outside", "", strings.Repeat("x", 300<<10)} {
 		if err := s.save(ctx, "web", bad, "A=2", false); err == nil {
-			t.Errorf("ต้องไม่ยอม %.10q", bad)
+			t.Errorf("must refuse %.10q", bad)
 		}
 		if read("web", "compose.yaml") != "good\n" || read("web", ".env") != "A=1" {
-			t.Fatalf("ไฟล์เดิมต้องอยู่ครบหลังบันทึก %.10q", bad)
+			t.Fatalf("the old files must all be there after saving %.10q", bad)
 		}
 		if s.save(ctx, "new", bad, "", true) == nil || exists(s.dir+"/new") {
-			t.Errorf("แอปใหม่ที่ใช้ไม่ได้ต้องไม่เหลือโฟลเดอร์ %.10q", bad)
+			t.Errorf("a new app that can't be used must not leave a folder %.10q", bad)
 		}
 	}
 	if s.save(ctx, "web", "good", "", true) == nil || s.save(ctx, "taken", "good", "", true) == nil || s.save(ctx, "none", "good", "", false) == nil || s.save(ctx, "../x", "good", "", true) == nil {
-		t.Error("ชื่อซ้ำ ชื่อที่ Docker มีอยู่แล้ว และแอปที่ไม่มี ต้องไม่ยอม")
+		t.Error("a name in use, a name Docker already has, and a missing app must be refused")
 	}
 	s.conf.Docker.Own = false
 	if err := s.save(ctx, "web", "outside", "", false); err != nil {
-		t.Errorf("บน Linux โฟลเดอร์ของเครื่องใช้ได้: %v", err)
+		t.Errorf("on Linux folders of the machine may be used: %v", err)
 	}
 }
 
@@ -212,11 +212,11 @@ func TestStateAndPorts(t *testing.T) {
 	os.Mkdir(s.dir+"/idle", 0755)
 	st := s.state(ctx)
 	if !st.Ready || len(st.Apps) != 2 || st.Apps[0].State != "new" || st.Apps[1].State != "running" || !slices.Equal(st.Apps[1].Links, []int{8096}) || len(st.Others) != 2 {
-		t.Errorf("ได้ %+v", st)
+		t.Errorf("got %+v", st)
 	}
 	level, text, ports := s.report(ctx)
 	if want := []string{"53/udp", "5353/udp", "8096/tcp", "8123/tcp", "9999/tcp"}; !slices.Equal(ports, want) {
-		t.Errorf("ได้ %v", ports)
+		t.Errorf("got %v", ports)
 	}
 	if level != "warn" || !strings.Contains(text, "web-x-1") {
 		t.Error(level, text)
@@ -225,14 +225,14 @@ func TestStateAndPorts(t *testing.T) {
 
 func TestOtherSitesCannotCommand(t *testing.T) {
 	h := fake(t, true, `[]`).handler()
-	for origin, want := range map[string]int{"": 400, "http://nas:8200": 400, "http://nas:8081": 403, "http://evil.example": 403} { // 400 = ผ่านมาถึงตัวคำสั่งแล้ว
+	for origin, want := range map[string]int{"": 400, "http://nas:8200": 400, "http://nas:8081": 403, "http://evil.example": 403} { // 400 = it got through to the command itself
 		r := httptest.NewRequest("POST", "http://nas:8200/api/act", strings.NewReader(`{"id":"x","do":"start"}`))
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
 		w := httptest.NewRecorder()
 		if h.ServeHTTP(w, r); w.Code != want {
-			t.Errorf("%q: ได้ %d", origin, w.Code)
+			t.Errorf("%q: got %d", origin, w.Code)
 		}
 	}
 }

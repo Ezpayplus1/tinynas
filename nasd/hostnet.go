@@ -13,10 +13,10 @@ import (
 	"github.com/google/nftables/expr"
 )
 
-// ไฟร์วอลล์บน Linux ที่มีอยู่แล้ว: คุมเฉพาะพอร์ตของ NAS พอร์ตอื่นของเครื่องไม่ถูกแตะ
-// ตารางนี้อยู่คู่กับไฟร์วอลล์เดิม (ufw, firewalld, nftables) ถ้าฝั่งไหนไม่ให้ผ่าน แพ็กเก็ตนั้นก็ไม่ผ่าน
+// The firewall on an existing Linux: it only covers the NAS ports, other ports are left alone.
+// This table lives next to the existing firewall (ufw, firewalld, nftables). If either side says no, the packet is dropped
 
-// hostRules: ownVPN = tailscale0 เป็นของเรา ไม่ใช่ของเครื่อง
+// hostRules: ownVPN = tailscale0 is ours, not the machine's
 func hostRules(f ipFamily, httpPort, httpsPort int, smbVPN, ownVPN bool, set fwSet) (rules [][]expr.Any) {
 	add := func(verdict expr.VerdictKind, parts ...[]expr.Any) {
 		rules = append(rules, append(slices.Concat(parts...), &expr.Verdict{Kind: verdict}))
@@ -30,19 +30,19 @@ func hostRules(f ipFamily, httpPort, httpsPort int, smbVPN, ownVPN bool, set fwS
 			add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port))
 		}
 	}
-	for _, p := range set.Containers { // พอร์ตของคอนเทนเนอร์เป็นเรื่องของเครื่อง เปิดเพิ่มแค่ทาง VPN ของ NAS
+	for _, p := range set.Containers { // container ports belong to the machine. Only the way over the NAS's VPN is added
 		if p.VPN && ownVPN {
 			add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port))
 		}
 	}
-	if ownVPN { // VPN ของ NAS ต้องไม่พาคนนอกไปถึงบริการอื่นของเครื่อง เช่น SSH
+	if ownVPN { // the NAS's VPN must not lead people to other services of the machine, such as SSH
 		add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchProto(f.icmp))
 		add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchTCPFlags(expr.CmpOpNeq))
 		add(expr.VerdictDrop, matchIface(vpnIface))
 	}
 	add(expr.VerdictDrop, matchPort(https.Proto, expr.CmpOpEq, https.Port))
 	for _, p := range open {
-		add(expr.VerdictDrop, matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port)) // ช่วงของ VPN ใน IPv6 ซ้อนอยู่ในที่อยู่ภายใน
+		add(expr.VerdictDrop, matchSrc(f.vpn), matchPort(p.Proto, expr.CmpOpEq, p.Port)) // the IPv6 VPN range is inside the private range
 		for _, n := range f.lan {
 			add(expr.VerdictAccept, matchSrc(n), matchPort(p.Proto, expr.CmpOpEq, p.Port))
 		}
@@ -51,7 +51,7 @@ func hostRules(f ipFamily, httpPort, httpsPort int, smbVPN, ownVPN bool, set fwS
 	return
 }
 
-// hostForward กันไม่ให้ VPN ของ NAS พาไปถึงคอนเทนเนอร์ของเครื่อง ซึ่ง Docker เปิดพอร์ตด้วยการส่งต่อ จึงไม่ผ่านกฎของ input
+// hostForward keeps the NAS's VPN away from the machine's containers. Docker opens their ports by forwarding, which skips the input rules
 func hostForward(ownVPN, docker bool) (rules [][]expr.Any) {
 	if ownVPN && !docker {
 		drop := &expr.Verdict{Kind: expr.VerdictDrop}
@@ -85,7 +85,7 @@ func (h *Host) setPluginPorts(p fwSet) error {
 	return err
 }
 
-// smbOverVPN: ถ้าเคอร์เนลบอกไม่ได้ว่าใครต่อมาจาก VPN ก็แยกสิทธิ์รายคนไม่ได้ จึงเปิดเมื่อทุกคนมีสิทธิ์ VPN เท่านั้น
+// smbOverVPN: if the kernel can't tell who came over VPN, rights per person are impossible, so it is only open when everyone has the VPN right
 func (h *Host) smbOverVPN(c Config) bool {
 	return h.peers || len(c.Users) > 0 && !slices.ContainsFunc(c.Users, func(u User) bool { return !u.VPN })
 }
@@ -105,7 +105,7 @@ func (h *Host) setUsers(c Config) error {
 	return err
 }
 
-// keepFirewall ใส่กฎกลับเมื่อโปรแกรมอื่นล้างทั้งหมด เช่น nft flush ruleset และปรับตามช่วง IPv6 ของบ้าน
+// keepFirewall puts the rules back when another program clears everything, such as nft flush ruleset, and follows the home IPv6 range
 func (h *Host) keepFirewall() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -123,7 +123,7 @@ func (h *Host) keepFirewall() error {
 			return h.installLocked()
 		}
 	}
-	if !slices.Equal(h.lan6, lanPrefixes6()) { // ผู้ให้บริการเปลี่ยนช่วง IPv6 ของบ้าน
+	if !slices.Equal(h.lan6, lanPrefixes6()) { // the provider changed the home IPv6 range
 		return h.installLocked()
 	}
 	return nil
@@ -135,18 +135,18 @@ func removeHostFirewall() {
 		return
 	}
 	for _, f := range []nftables.TableFamily{nftables.TableFamilyIPv4, nftables.TableFamilyIPv6} {
-		c.AddTable(&nftables.Table{Family: f, Name: fwTable}) // ลบตารางที่ไม่มีอยู่ถือว่าผิด จึงสร้างก่อนเสมอ
+		c.AddTable(&nftables.Table{Family: f, Name: fwTable}) // deleting a table that doesn't exist is an error, so create it first
 		c.DelTable(&nftables.Table{Family: f, Name: fwTable})
 	}
 	c.Flush()
 }
 
-// ---- Tailscale ที่ลงไว้ในเครื่องอยู่แล้ว ----
+// ---- Tailscale already on the machine ----
 
 const hostTSSock = hostRoot + "/run/tailscale/tailscaled.sock"
 
-// hostHasTailscale ดูจากโปรแกรม ไม่ใช่จากสถานะ เพราะตอนบูตบริการนั้นอาจยังไม่ขึ้น
-// tailscaled สองตัวในเครื่องเดียวแย่งเส้นทางกันเอง จึงใช้ของเครื่องถ้ามี
+// hostHasTailscale looks for the program, not its state, because at boot that service may not be up yet.
+// Two tailscaled on one machine fight over routes, so the machine's own is used if there is one
 func hostHasTailscale() bool {
 	for _, p := range []string{"/usr/sbin/tailscaled", "/usr/bin/tailscaled", "/usr/local/sbin/tailscaled", "/usr/local/bin/tailscaled", "/run/tailscale/tailscaled.sock"} {
 		if _, err := os.Stat(hostRoot + p); err == nil {
@@ -158,13 +158,13 @@ func hostHasTailscale() bool {
 
 func usesHostVPN() bool { return hosted != nil && hosted.hostVPN }
 
-// ---- พอร์ต ----
+// ---- ports ----
 
 func listenWeb(port int) (net.Listener, error) {
-	return net.Listen("tcp", ":"+strconv.Itoa(port)) // ทั้ง IPv4 และ IPv6
+	return net.Listen("tcp", ":"+strconv.Itoa(port)) // both IPv4 and IPv6
 }
 
-// portTaken บอกว่าโปรแกรมอื่นถือพอร์ตอยู่
+// portTaken tells whether another program holds the port
 func portTaken(proto byte, port uint16) bool {
 	addr := fmt.Sprintf(":%d", port)
 	var err error
@@ -182,7 +182,7 @@ func portTaken(proto byte, port uint16) bool {
 	return errors.Is(err, syscall.EADDRINUSE)
 }
 
-// hostIPs คือที่อยู่ที่คนในบ้านใช้เปิด NAS ได้ ไม่รวมเครือข่ายภายในของ Docker หรือเครื่องเสมือน
+// hostIPs are the addresses people at home can open the NAS with, without the inner networks of Docker or virtual machines
 func hostIPs() []string {
 	var first, rest []string
 	gws := gateways(sysStr("/proc/net/route"))

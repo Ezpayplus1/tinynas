@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ---- ดิสก์ที่ Linux ในเครื่องใช้อยู่ ----
+// ---- disks used by the machine's Linux ----
 
 type mountLine struct{ dev, root, point, opts, fs, source string }
 
@@ -34,7 +34,7 @@ func hostMounts() []mountLine {
 	return parseMounts(string(b))
 }
 
-// diskOf คืนชื่อดิสก์ทั้งลูกของพาร์ทิชันหรือดิสก์
+// diskOf returns the whole disk of a partition or disk
 func diskOf(name string) string {
 	p, err := filepath.EvalSymlinks("/sys/class/block/" + name)
 	if err != nil {
@@ -46,7 +46,7 @@ func diskOf(name string) string {
 	return filepath.Base(p)
 }
 
-// hostUses คืน ดิสก์ -> สิ่งที่เครื่องใช้ดิสก์นั้นทำ ดิสก์ในนี้ห้ามฟอร์แมตและไม่มีให้เลือก
+// hostUses returns disk -> what the machine uses it for. These disks can't be formatted or chosen
 func hostUses(poolUUID string) map[string][]string {
 	uses := map[string][]string{}
 	add := func(dev, why string) {
@@ -62,7 +62,7 @@ func hostUses(poolUUID string) map[string][]string {
 			if p, err := os.Readlink("/sys/dev/block/" + m.dev); err == nil {
 				add(filepath.Base(p), m.point)
 			}
-		} else if strings.HasPrefix(m.source, "/dev/") { // Btrfs ใช้เลขอุปกรณ์สมมุติ
+		} else if strings.HasPrefix(m.source, "/dev/") { // Btrfs uses made-up device numbers
 			if p, err := filepath.EvalSymlinks(m.source); err == nil {
 				add(filepath.Base(p), m.point)
 			}
@@ -75,7 +75,7 @@ func hostUses(poolUUID string) map[string][]string {
 			}
 		}
 	}
-	for _, g := range []string{"/sys/block/*/holders/*", "/sys/block/*/*/holders/*"} { // LVM, RAID, ดิสก์เข้ารหัส
+	for _, g := range []string{"/sys/block/*/holders/*", "/sys/block/*/*/holders/*"} { // LVM, RAID, encrypted disks
 		held, _ := filepath.Glob(g)
 		for _, p := range held {
 			by := filepath.Base(p)
@@ -85,7 +85,7 @@ func hostUses(poolUUID string) map[string][]string {
 			add(filepath.Base(filepath.Dir(filepath.Dir(p))), by)
 		}
 	}
-	parts, _ := filepath.Glob("/sys/fs/btrfs/*/devices/*") // Btrfs หลายลูก: จุดเปิดบอกชื่อแค่ลูกเดียว
+	parts, _ := filepath.Glob("/sys/fs/btrfs/*/devices/*") // Btrfs on several disks: the mount names only one
 	for _, p := range parts {
 		if fs := filepath.Base(filepath.Dir(filepath.Dir(p))); fs != poolUUID {
 			add(filepath.Base(p), "Btrfs")
@@ -94,20 +94,20 @@ func hostUses(poolUUID string) map[string][]string {
 	return uses
 }
 
-// idle ยืนยันกับเคอร์เนลเป็นครั้งสุดท้ายก่อนล้างดิสก์ จับกรณีที่รายการข้างบนไม่รู้จัก เช่น ZFS
+// idle asks the kernel one last time before erasing a disk. It catches uses the list above doesn't know, such as ZFS
 func idle(name string) error {
 	f, err := os.OpenFile("/dev/"+name, os.O_RDONLY|unix.O_EXCL, 0)
 	if errors.Is(err, syscall.EBUSY) {
-		return fmt.Errorf("ดิสก์ %s มีโปรแกรมอื่นในเครื่องใช้อยู่", name)
+		return fmt.Errorf("Another program on this machine is using disk %s", name)
 	} else if err != nil {
 		return err
 	}
 	return f.Close()
 }
 
-// ---- พูลในไฟล์ สำหรับเครื่องที่ไม่มีดิสก์ว่างทั้งลูก ----
+// ---- a pool in a file, for machines without a whole free disk ----
 
-// hostPlace คือที่ว่างในเครื่องที่วางไฟล์พูลได้
+// hostPlace is free space on the machine where a pool file can go
 type hostPlace struct {
 	Path string `json:"path"`
 	Max  uint64 `json:"max"` // GB
@@ -118,7 +118,7 @@ const (
 	noCOW    = 0x00800000 // FS_NOCOW_FL
 )
 
-// keepFree คือที่ว่างที่ต้องเหลือให้เครื่องเอง
+// keepFree is the space that must stay for the machine itself
 func keepFree(total uint64) uint64 { return max(5e9, total/20) }
 
 func hostPlaces() []hostPlace {
@@ -154,12 +154,12 @@ func hostPlaces() []hostPlace {
 	return out
 }
 
-// useFile สร้างหรือขยายพูลในไฟล์ จองเนื้อที่จริงทันที เพื่อไม่ให้ NAS เจอดิสก์เต็มกลางทางเพราะเครื่องใช้ไปก่อน
+// useFile makes or grows a pool in a file. The space is reserved at once, so the NAS doesn't find a full disk halfway because the machine used it first
 func (a *App) useFile(path string, gb uint64) error {
 	c, size := a.config(), int64(gb)*1e9/4096*4096
 	_, state, up := a.pool.get()
 	if up && (c.File == "" || state != "ok") {
-		return errors.New("มีพูลใช้งานอยู่แล้ว")
+		return errors.New("A pool is already in use")
 	}
 	places := hostPlaces()
 	if up {
@@ -167,10 +167,10 @@ func (a *App) useFile(path string, gb uint64) error {
 	}
 	i := slices.IndexFunc(places, func(p hostPlace) bool { return p.Path == path })
 	if i < 0 {
-		return errors.New("เลือกที่วางไฟล์")
+		return errors.New("Choose where to put the file")
 	}
 	if gb < 1 || gb > places[i].Max {
-		return fmt.Errorf("เลือกขนาดได้ตั้งแต่ 1 ถึง %d GB", places[i].Max)
+		return fmt.Errorf("Choose a size from 1 to %d GB", places[i].Max)
 	}
 	full := hostRoot + path
 	if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
@@ -178,17 +178,17 @@ func (a *App) useFile(path string, gb uint64) error {
 	}
 	f, err := os.OpenFile(full, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("มีไฟล์ %s อยู่แล้ว ถ้าไม่ใช้แล้วให้ลบก่อน", path)
+		return fmt.Errorf("The file %s already exists. Delete it first if you no longer need it", path)
 	} else if err != nil {
 		return err
 	}
 	undo := func(err error) error { os.Remove(full); return err }
-	if flags, e := unix.IoctlGetInt(int(f.Fd()), unix.FS_IOC_GETFLAGS); e == nil { // บน Btrfs ซ้อนกัน ไม่ต้องทำสำเนาทุกครั้งที่เขียน
+	if flags, e := unix.IoctlGetInt(int(f.Fd()), unix.FS_IOC_GETFLAGS); e == nil { // on nested Btrfs, no new copy for every write
 		unix.IoctlSetPointerInt(int(f.Fd()), unix.FS_IOC_SETFLAGS, flags|noCOW)
 	}
 	err = errors.Join(syscall.Fallocate(int(f.Fd()), 0, 0, size), f.Sync(), f.Close())
 	if err != nil {
-		return undo(fmt.Errorf("จองพื้นที่ไม่ได้: %w", friendly(err)))
+		return undo(fmt.Errorf("Can't reserve space: %w", friendly(err)))
 	}
 	dev, err := a.pool.attach(path)
 	if err != nil {
@@ -212,16 +212,16 @@ func (a *App) growFile(path string, size int64, places []hostPlace) error {
 		return err
 	}
 	if size <= fi.Size() {
-		return errors.New("ขนาดใหม่ต้องใหญ่กว่าเดิม ย่อขนาดไม่ได้")
+		return errors.New("The new size must be larger. It can't be made smaller")
 	}
 	var room uint64
 	for _, p := range places {
 		if p.Path == path {
-			room = p.Max*1e9 + 4096 // ขนาดไฟล์ปัดลงเป็นเท่าของ 4096
+			room = p.Max*1e9 + 4096 // the file size is rounded down to a multiple of 4096
 		}
 	}
 	if uint64(size-fi.Size()) > room {
-		return fmt.Errorf("ขยายได้ถึง %d GB", (uint64(fi.Size())+room)/1e9)
+		return fmt.Errorf("It can grow up to %d GB", (uint64(fi.Size())+room)/1e9)
 	}
 	f, err := os.OpenFile(hostRoot+path, os.O_RDWR, 0)
 	if err != nil {
@@ -229,7 +229,7 @@ func (a *App) growFile(path string, size int64, places []hostPlace) error {
 	}
 	defer f.Close()
 	if err := errors.Join(syscall.Fallocate(int(f.Fd()), 0, 0, size), f.Sync()); err != nil {
-		return fmt.Errorf("จองพื้นที่ไม่ได้: %w", friendly(err))
+		return fmt.Errorf("Can't reserve space: %w", friendly(err))
 	}
 	if err := unix.IoctlSetInt(int(a.pool.loop.Fd()), unix.LOOP_SET_CAPACITY, 0); err != nil {
 		return err
@@ -237,7 +237,7 @@ func (a *App) growFile(path string, size int64, places []hostPlace) error {
 	return run(time.Minute, "/bin/btrfs", "filesystem", "resize", "max", dataDir)
 }
 
-// attach ทำให้ไฟล์กลายเป็นดิสก์ คืนชื่อ เช่น loop3 เคอร์เนลถอดให้เองเมื่อไม่มีใครใช้แล้ว
+// attach turns the file into a disk and returns its name, such as loop3. The kernel detaches it when nobody uses it any more
 func (p *Pool) attach(path string) (string, error) {
 	if p.loop != nil {
 		return filepath.Base(p.loop.Name()), nil
@@ -257,7 +257,7 @@ func (p *Pool) attach(path string) (string, error) {
 		loopPool.Store(&n)
 		return n, nil
 	}
-	// ยังค้างจากครั้งก่อน เช่นมีคนเปิดโฟลเดอร์ไว้ ใช้ตัวเดิม ห้ามต่อไฟล์เดียวกันสองครั้ง
+	// left over from last time, such as when someone has the folder open. Use the same one, never attach a file twice
 	old, _ := filepath.Glob("/sys/block/loop*/loop")
 	for _, d := range old {
 		l, err := os.OpenFile("/dev/"+filepath.Base(filepath.Dir(d)), os.O_RDWR|unix.O_CLOEXEC, 0)
@@ -280,7 +280,7 @@ func (p *Pool) attach(path string) (string, error) {
 			return "", err
 		}
 		var l *os.File
-		for range 20 { // รอ udev สร้างไฟล์อุปกรณ์
+		for range 20 { // wait for udev to make the device file
 			if l, err = os.OpenFile(fmt.Sprintf("/dev/loop%d", n), os.O_RDWR|unix.O_CLOEXEC, 0); err == nil {
 				break
 			}
@@ -296,11 +296,11 @@ func (p *Pool) attach(path string) (string, error) {
 			return set(l)
 		}
 		l.Close()
-		if !errors.Is(err, syscall.EBUSY) { // EBUSY: โปรแกรมอื่นได้ตัวนี้ไปก่อน
+		if !errors.Is(err, syscall.EBUSY) { // EBUSY: another program got this one first
 			return "", err
 		}
 	}
-	return "", errors.New("ไม่มี loop device ว่าง")
+	return "", errors.New("No free loop device")
 }
 
 func (p *Pool) detach() {

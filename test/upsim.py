@@ -1,4 +1,4 @@
-"""UPS แบบ USB จำลอง: พูดโปรโตคอล usbredir กับอุปกรณ์ usb-redir ของ QEMU  ปรับค่าได้ระหว่างทดสอบ"""
+"""Fake USB UPS: speaks the usbredir protocol to QEMU's usb-redir device. Values can change during a test"""
 import socket, struct, threading
 
 HID = bytes([0x05, 0x84, 0x09, 0x04, 0xa1, 0x01, 0x09, 0x24, 0xa1, 0x02, 0x05, 0x85, 0x15, 0x00,
@@ -7,7 +7,7 @@ HID = bytes([0x05, 0x84, 0x09, 0x04, 0xa1, 0x01, 0x09, 0x24, 0xa1, 0x02, 0x05, 0
     0x05, 0x84, 0x95, 0x01, 0x09, 0x69, 0xb1, 0x02, 0x95, 0x03, 0xb1, 0x03, 0xc0, 0xc0])
 
 class UPS:
-    """megatec=False: HID Power Device  True: ชิป 0665:5161 ที่รับคำสั่ง Q1"""
+    """megatec=False: HID Power Device  True: a 0665:5161 chip that takes the Q1 command"""
     def __init__(self, megatec=False):
         self.megatec, self.vid, self.pid = megatec, *((0x0665, 0x5161) if megatec else (0x051d, 0x0002))
         self.percent, self.seconds, self.ac, self.low, self.dead, self.asked = 100, 3600, True, False, False, 0
@@ -37,10 +37,10 @@ class UPS:
                 if not d: raise EOFError
                 b += d
             return b
-        send(0, b"upsim".ljust(64, b"\0") + struct.pack("<I", 1 << 4 | 1 << 5 | 1 << 6))  # xHCI ต้องการขนาดแพ็กเก็ต และเลขรายการ 64 บิต
+        send(0, b"upsim".ljust(64, b"\0") + struct.pack("<I", 1 << 4 | 1 << 5 | 1 << 6))  # xHCI needs packet sizes and 64-bit ids
         pad = lambda b, fill=0: bytes(b).ljust(32, bytes([fill]))
-        send(4, struct.pack("<I", 1) + pad([0]) + pad([3]) + pad([0]) + pad([0]))  # หนึ่ง interface ชนิด HID
-        kinds = bytearray(b"\xff" * 32); kinds[0] = kinds[16] = 0; kinds[17] = 3  # ep0 เข้า/ออก และ 0x81 แบบ interrupt
+        send(4, struct.pack("<I", 1) + pad([0]) + pad([3]) + pad([0]) + pad([0]))  # One HID interface
+        kinds = bytearray(b"\xff" * 32); kinds[0] = kinds[16] = 0; kinds[17] = 3  # ep0 in/out and 0x81 interrupt
         every = bytearray(32); every[17] = 10
         send(5, bytes(kinds) + bytes(every) + bytes(32) + struct.pack("<32H", *(8 for _ in range(32))))
         send(1, struct.pack("<BBBBHH", 1, 0, 0, 0, self.vid, self.pid))

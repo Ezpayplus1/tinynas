@@ -15,18 +15,18 @@ import (
 	"tinynas-plugins/host"
 )
 
-// ใน TinyNAS OS โปรแกรมนี้เป็น PID 1 ของกล่อง: เตรียมของที่ dockerd ต้องมี เปิด dockerd กับหน้าเว็บ แล้วเก็บโปรเซสที่จบแล้ว
+// In TinyNAS OS this program is PID 1 of the box: it prepares what dockerd needs, starts dockerd and the web page, and collects processes that ended
 
 const (
 	cgroup    = "/sys/fs/cgroup"
 	sock      = "/run/docker.sock"
-	stopLimit = 25 * time.Second // nasd รอ 30 วินาที
+	stopLimit = 25 * time.Second // nasd waits 30 seconds
 )
 
 func daemonConfig(c host.Config) map[string]any {
 	d := map[string]any{
 		"data-root": "/data/docker", "exec-root": "/run/docker", "pidfile": "/run/docker.pid", "hosts": []string{"unix://" + sock}, "group": "nas",
-		// nasd ทำ NAT และคุมพอร์ตเอง docker-proxy จึงเป็นทางเดียวที่พอร์ตเปิดออกมา
+		// nasd does NAT and controls the ports itself, so docker-proxy is the only way a port opens
 		"iptables": false, "ip6tables": false, "ip-forward": false, "ip-masq": false, "userland-proxy": true, "userland-proxy-path": "/app/bin/docker-proxy",
 		"log-driver": "local", "log-opts": map[string]string{"max-size": "5m", "max-file": "2"}, "log-level": "warn", "shutdown-timeout": 15,
 	}
@@ -36,12 +36,12 @@ func daemonConfig(c host.Config) map[string]any {
 	return d
 }
 
-// zoneFile สร้างไฟล์แบบ /etc/localtime ให้คอนเทนเนอร์ที่ขอใช้ไฟล์นี้ เป็นเวลาคงที่ตามตอนเปิดเครื่อง
+// zoneFile makes a file like /etc/localtime for containers that ask for it, with the fixed offset at startup
 func zoneFile(l *time.Location, now time.Time) []byte {
 	name, off := now.In(l).Zone()
 	head := func(v byte) []byte { return append([]byte{'T', 'Z', 'i', 'f', v}, make([]byte, 15)...) }
 	body := func(b []byte) []byte {
-		for _, n := range []uint32{0, 0, 0, 0, 1, uint32(len(name) + 1)} { // จำนวนของแต่ละส่วน มีแค่เขตเวลาเดียว
+		for _, n := range []uint32{0, 0, 0, 0, 1, uint32(len(name) + 1)} { // number of each part. There is only one time zone
 			b = binary.BigEndian.AppendUint32(b, n)
 		}
 		b = append(binary.BigEndian.AppendUint32(b, uint32(int32(off))), 0, 0)
@@ -55,7 +55,7 @@ func zoneFile(l *time.Location, now time.Time) []byte {
 	return append(append(body(head('2')), body(head('2'))...), posix...)
 }
 
-// leaf ย้ายตัวเองลงกิ่งย่อย เคอร์เนลแบ่งทรัพยากรให้กิ่งลูกได้เมื่อกิ่งแม่ไม่มีโปรเซสเท่านั้น
+// leaf moves itself into a sub-branch. The kernel can only divide resources among children when the parent has no processes
 func leaf() error {
 	if err := os.MkdirAll(cgroup+"/init", 0755); err != nil {
 		return err
@@ -77,12 +77,12 @@ func leaf() error {
 func engine(c host.Config) {
 	loc, err := time.LoadLocation(c.Settings["tz"])
 	if err != nil {
-		log.Fatalf("ไม่รู้จักเขตเวลา “%s”", c.Settings["tz"])
+		log.Fatalf("Unknown time zone “%s”", c.Settings["tz"])
 	}
 	if err := leaf(); err != nil {
 		log.Fatal(err)
 	}
-	if err := errors.Join(os.Setenv("PATH", "/app/bin:/sbin"), os.Mkdir("/sbin", 0755), os.Symlink("/app/bin/docker", "/sbin/iptables")); err != nil { // ดู dns.go
+	if err := errors.Join(os.Setenv("PATH", "/app/bin:/sbin"), os.Mkdir("/sbin", 0755), os.Symlink("/app/bin/docker", "/sbin/iptables")); err != nil { // see dns.go
 		log.Fatal(err)
 	}
 	conf, _ := json.Marshal(daemonConfig(c))
@@ -91,7 +91,7 @@ func engine(c host.Config) {
 			log.Fatal(err)
 		}
 	}
-	// รากอยู่ในแรม โฟลเดอร์ที่ compose อ้างผิดที่จึงต้องสร้างไม่ได้ แทนที่จะเก็บข้อมูลไว้ในที่ที่หายเมื่อรีบูต
+	// The root is in memory, so folders compose asks for in the wrong place must fail, instead of keeping data where it is lost at a reboot
 	if err := syscall.Mount("", "/", "", syscall.MS_REMOUNT|syscall.MS_BIND|syscall.MS_RDONLY|syscall.MS_NOSUID, ""); err != nil {
 		log.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func engine(c host.Config) {
 	type exit struct{ pid, code int }
 	gone := make(chan exit)
 	go func() {
-		for { // รับทุกตัวที่จบ รวมถึงโปรเซสกำพร้าของคอนเทนเนอร์
+		for { // collects everything that ended, including orphaned processes of containers
 			var st syscall.WaitStatus
 			pid, err := syscall.Wait4(-1, &st, 0, nil)
 			if err == syscall.EINTR {
@@ -131,16 +131,16 @@ func engine(c host.Config) {
 		case <-stop:
 			stop, limit = nil, time.After(stopLimit)
 			syscall.Kill(ui, syscall.SIGTERM)
-			syscall.Kill(dockerd, syscall.SIGTERM) // ปิดคอนเทนเนอร์ให้เรียบร้อยก่อนจบ
+			syscall.Kill(dockerd, syscall.SIGTERM) // close the containers properly before ending
 		case <-limit:
-			log.Fatal("Docker ปิดไม่ทันเวลา")
+			log.Fatal("Docker didn't stop in time")
 		case e := <-gone:
 			if stop != nil {
 				name := "Docker"
 				if e.pid == ui {
-					name = "หน้าเว็บ"
+					name = "The web page"
 				}
-				log.Fatalf("%sหยุดทำงานเอง (%d) ดูสาเหตุในบันทึก", name, e.code)
+				log.Fatalf("%s stopped by itself (%d). See the log for the cause", name, e.code)
 			}
 			if e.pid == dockerd {
 				os.Exit(0)

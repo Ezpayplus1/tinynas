@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// fatImage คือ FAT16 เล็กที่สุดที่ถูกต้อง: โฟลเดอร์ A มีไฟล์สองคลัสเตอร์
+// fatImage is the smallest valid FAT16: folder A has a file of two clusters
 func fatImage() []byte {
-	const total, fat, root = 4400, 18, 16 // เซกเตอร์ทั้งหมด, เซกเตอร์ของ FAT หนึ่งชุด, จำนวนชื่อในโฟลเดอร์แรก
+	const total, fat, root = 4400, 18, 16 // all sectors, sectors of one FAT, names in the root folder
 	b := make([]byte, total*512)
 	le := binary.LittleEndian
 	le.PutUint16(b[11:], 512)
@@ -33,7 +33,7 @@ func fatImage() []byte {
 	entry(data, ".          ", 16, 2, 0)
 	entry(data+32, "..         ", 16, 0, 0)
 	entry(data+64, "KERNEL     ", 0, 3, 700)
-	entry(data+96, "\xe5LD        ", 0, 9, 700) // ลบแล้ว
+	entry(data+96, "\xe5LD        ", 0, 9, 700) // deleted
 	setFAT(b, 0, 0xfff8, 0xffff, 0xffff, 4, 0xffff)
 	return b
 }
@@ -53,13 +53,13 @@ func TestFreeLostClusters(t *testing.T) {
 		freed int64
 		fails bool
 	}{
-		{"ปกติ", func([]byte) {}, 0, false},
-		{"ค้างสามคลัสเตอร์", func(b []byte) { setFAT(b, 600, 601, 602, 0xffff) }, 1536, false},
-		{"จุดที่สื่อเสียไม่แตะ", func(b []byte) { setFAT(b, 600, 0xfff7, 0xffff) }, 512, false},
-		{"ไฟล์ชี้ไปที่ว่าง", func(b []byte) { setFAT(b, 4, 0); setFAT(b, 600, 0xffff) }, 0, true},
-		{"วนเป็นวง", func(b []byte) { setFAT(b, 4, 3) }, 0, true},
-		{"สั้นกว่าขนาดไฟล์", func(b []byte) { setFAT(b, 3, 0xffff) }, 0, true},
-		{"ชี้นอกพาร์ทิชัน", func(b []byte) { setFAT(b, 3, 0x9999) }, 0, true},
+		{"normal", func([]byte) {}, 0, false},
+		{"three clusters left", func(b []byte) { setFAT(b, 600, 601, 602, 0xffff) }, 1536, false},
+		{"a place with a media error is not touched", func(b []byte) { setFAT(b, 600, 0xfff7, 0xffff) }, 512, false},
+		{"a file points at free space", func(b []byte) { setFAT(b, 4, 0); setFAT(b, 600, 0xffff) }, 0, true},
+		{"a loop", func(b []byte) { setFAT(b, 4, 3) }, 0, true},
+		{"shorter than the file size", func(b []byte) { setFAT(b, 3, 0xffff) }, 0, true},
+		{"points outside the partition", func(b []byte) { setFAT(b, 3, 0x9999) }, 0, true},
 		{"FAT32", func(b []byte) { b[22], b[23] = 0, 0 }, 0, true},
 	} {
 		img := fatImage()
@@ -69,10 +69,10 @@ func TestFreeLostClusters(t *testing.T) {
 		freed, err := freeLostClusters(p)
 		got, _ := os.ReadFile(p)
 		if freed != c.freed || (err != nil) != c.fails {
-			t.Errorf("%s: คืน %d %v", c.name, freed, err)
+			t.Errorf("%s: freed %d %v", c.name, freed, err)
 		}
 		if freed == 0 && !bytes.Equal(got, img) {
-			t.Errorf("%s: ไม่ควรเขียนอะไร", c.name)
+			t.Errorf("%s: nothing should be written", c.name)
 		}
 		if freed > 0 {
 			want := fatImage()
@@ -80,10 +80,10 @@ func TestFreeLostClusters(t *testing.T) {
 				setFAT(want, 600, 0xfff7)
 			}
 			if !bytes.Equal(got, want) {
-				t.Errorf("%s: ส่วนอื่นของ USB เปลี่ยน", c.name)
+				t.Errorf("%s: other parts of the USB changed", c.name)
 			}
 			if again, err := freeLostClusters(p); again != 0 || err != nil {
-				t.Errorf("%s: รอบสอง %d %v", c.name, again, err)
+				t.Errorf("%s: second run %d %v", c.name, again, err)
 			}
 		}
 	}

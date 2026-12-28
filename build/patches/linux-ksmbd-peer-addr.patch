@@ -1,5 +1,5 @@
-TinyNAS: Linux 6.18.71 ส่ง conn->peer_addr ให้ ksmbd.mountd ตอนขอเข้าแชร์ แต่ไม่เคยเติมค่า
-จึงตัดสินสิทธิ์ตาม IP ไม่ได้ ถ้าเติมไม่สำเร็จ ช่องจะว่างและ mountd จะไม่ให้เข้า
+TinyNAS: Linux 6.18.71 passes conn->peer_addr to ksmbd.mountd when a share is opened, but never fills it in,
+so access can't depend on the IP. If filling it fails, the field stays empty and mountd refuses
 --- a/fs/smb/server/transport_tcp.c
 +++ b/fs/smb/server/transport_tcp.c
 @@ -85,6 +85,7 @@

@@ -1,27 +1,27 @@
-# TinyNAS 0.3: กันข้อมูลหาย (อนุมัติแล้ว)
+# TinyNAS 0.3: protecting data (approved)
 
-## พฤติกรรม
-- **จุดกู้คืน**: ระบบสร้างเองทุกชั่วโมงถ้ามีการเปลี่ยนแปลง เก็บ 24 จุดล่าสุดเสมอ บวกจุดแรกของแต่ละชั่วโมง 24 ชั่วโมง และ 30 จุดรายวัน
-  - เปิดดูจากหน้าเว็บ เห็นว่าไฟล์ไหนถูกลบหรือเปลี่ยน แล้วกดกู้คืน
-  - ไฟล์ที่ถูกลบกลับไปที่เดิม ไฟล์ที่ยังมีอยู่จะกู้เป็นสำเนาข้าง ๆ ไม่เขียนทับของปัจจุบันเด็ดขาด
-  - พื้นที่ว่างต่ำกว่า 10% จะลบจุดเก่าสุดก่อน แต่เก็บ 3 จุดล่าสุดไว้เสมอ
-- **SMART**: อ่านทุก 6 ชั่วโมงโดยไม่ปลุกดิสก์ที่หลับ
-- **ตรวจข้อมูล (scrub)**: ทุก 30 วัน หรือกดเอง ซ่อมจากสำเนาถ้ามี
-- **แจ้งเตือน**: ส่งเข้ามือถือเมื่อดิสก์หาย ดิสก์มีปัญหา ข้อมูลเสีย พื้นที่ใกล้เต็ม กุญแจ VPN ใกล้หมดอายุ
+## Behavior
+- **Restore points**: made every hour if something changed. The latest 24 are always kept, plus the first of each hour for 24 hours and 30 daily ones
+  - Browse them on the web page, see which files were deleted or changed, and press restore
+  - A deleted file goes back to where it was. If the file still exists, it is restored as a copy next to it. Current files are never overwritten
+  - Below 10% free space the oldest are deleted first, but the latest 3 are always kept
+- **SMART**: read every 6 hours without waking sleeping disks
+- **Data check (scrub)**: every 30 days or on request, repairing from a copy if there is one
+- **Notifications**: sent to phones when a disk is missing or has a problem, data is damaged, space is running out or the VPN key is about to expire
 
-## แนวทางที่พิจารณา
-- จุดกู้คืน: btrfs snapshot ของ top-level ทั้งก้อน (เลือก: ใช้กับพูลเดิมได้โดยไม่ย้ายข้อมูล)
-  หรือแยก subvolume ต่อแชร์ (ต้องย้ายข้อมูลเดิม)
-- กู้ผ่านหน้าเว็บ (เลือก) เพราะ ksmbd ไม่รองรับ Previous Versions ของ Windows
-- SMART: smartctl (เลือก: รองรับดิสก์และกล่อง USB กว้าง) หรือเขียนคำสั่ง ATA/NVMe เอง
-- แจ้งเตือน: ntfy (เลือก: ไม่ต้องสมัครบัญชี ตั้งเซิร์ฟเวอร์เองได้), Telegram (ต้องสร้างบอต),
-  LINE (LINE Notify ปิดบริการแล้ว)
+## Approaches considered
+- Restore points: Btrfs snapshots of the whole top level (chosen: works with existing pools without moving data),
+  or one subvolume per share (needs existing data to move)
+- Restoring on the web page (chosen), because ksmbd doesn't support Windows Previous Versions
+- SMART: smartctl (chosen: supports many disks and USB boxes), or writing the ATA/NVMe commands ourselves
+- Notifications: ntfy (chosen: no account, and you can run your own server), Telegram (needs a bot),
+  LINE (LINE Notify has shut down)
 
-## การตัดสินใจของผู้สร้าง
-- การลบจุดเก่านับจำนวนจุด ไม่เทียบกับนาฬิกา เพราะนาฬิกาเพี้ยนต้องไม่ทำให้จุดกู้คืนหายหมด
-- เปิดไฟล์ในจุดกู้คืนผ่าน os.Root จึงออกนอกโฟลเดอร์แชร์ไม่ได้
-- สถานะการตรวจข้อมูลเก็บบนพูล ไม่เขียน USB บ่อย
-- แจ้งเตือนเรื่องเดิมซ้ำทุก 7 วัน
+## The builder's decisions
+- Old restore points are removed by count, not by clock, because a wrong clock must never delete them all
+- Files in restore points are opened through os.Root, so nothing outside the share folder can be reached
+- The state of the data check is kept on the pool, to avoid writing to the USB drive often
+- The same problem is notified again every 7 days
 
-## ไม่ทำในรุ่นนี้
-ตั้งตารางเอง, แจ้งเตือนทางอีเมล, สำรองไปเครื่องอื่น (0.5), อัปเดตผ่านเว็บ (0.4)
+## Not in this version
+Custom schedules, email notifications, backup to another machine (0.5), updates from the web page (0.4)

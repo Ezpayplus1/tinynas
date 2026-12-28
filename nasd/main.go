@@ -1,4 +1,4 @@
-// TinyNAS: โปรแกรมเดียวที่เป็นทั้ง init (PID 1), ตัวจัดการดิสก์/เครือข่าย และหน้าเว็บ
+// TinyNAS: one program that is init (PID 1), the disk and network manager, and the web page
 package main
 
 import (
@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var version = "dev" // build.sh ใส่ให้
+var version = "dev" // set by build.sh
 
 func logf(f string, a ...any) { fmt.Fprintf(os.Stderr, "tinynas: "+f+"\n", a...) }
 
@@ -36,7 +36,7 @@ func run(limit time.Duration, name string, args ...string) error {
 	return nil
 }
 
-var testInit string // เฉพาะอิมเมจของชุดทดสอบ (build.sh testwifi)
+var testInit string // only in the test image (build.sh testwifi)
 
 func mountSystem() {
 	const f = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC
@@ -53,11 +53,11 @@ func mountSystem() {
 		}
 	}
 	setupCgroups()
-	os.WriteFile("/proc/sys/net/ipv4/conf/all/ignore_routes_with_linkdown", []byte("1"), 0644) // ถอดสายแล้วออกทาง Wi-Fi ต่อได้ทันที
-	os.WriteFile("/proc/sys/kernel/io_uring_disabled", []byte("2"), 0644)                      // ไม่มีใครใช้ และเป็นทางเจาะเคอร์เนลที่พบบ่อย
+	os.WriteFile("/proc/sys/net/ipv4/conf/all/ignore_routes_with_linkdown", []byte("1"), 0644) // unplug the cable and it goes on over Wi-Fi at once
+	os.WriteFile("/proc/sys/kernel/io_uring_disabled", []byte("2"), 0644)                      // nobody uses it, and it is a common way into the kernel
 }
 
-// watchPowerButton ปิดเครื่องอย่างปลอดภัยเมื่อกดปุ่มเปิดปิดที่ตัวเครื่อง
+// watchPowerButton shuts down safely when the machine's power button is pressed
 func watchPowerButton(off func()) {
 	names, _ := filepath.Glob("/sys/class/input/event*/device/name")
 	for _, n := range names {
@@ -84,7 +84,7 @@ func watchPowerButton(off func()) {
 }
 
 func main() {
-	if os.Args[0] == sandboxArg0 { // ตรวจก่อน PID เพราะปลั๊กอินก็เป็น PID 1 ในกลุ่มของมันเอง
+	if os.Args[0] == sandboxArg0 { // checked before the PID, because a plugin is also PID 1 in its own group
 		sandboxMain()
 	}
 	if os.Args[0] == thumbArg0 {
@@ -102,7 +102,7 @@ func main() {
 		return
 	}
 	if os.Getpid() != 1 {
-		fmt.Println("TinyNAS", version, "ต้องรันเป็น PID 1 ของอิมเมจ หรือผ่านบริการ tinynas บน Linux")
+		fmt.Println("TinyNAS", version, "must run as PID 1 of its image, or through the tinynas service on Linux")
 		os.Exit(1)
 	}
 	if os.Args[0] == hostArg0 {
@@ -139,16 +139,16 @@ func main() {
 	if a.updater.testing() {
 		go a.watchTrial()
 	}
-	if err := installFirewall(fwSet{}); err != nil { // ไม่มีไฟร์วอลล์ = ไม่เปิดบริการ
-		a.setFatal("เปิดไฟร์วอลล์ไม่ได้: " + err.Error())
+	if err := installFirewall(fwSet{}); err != nil { // no firewall = no services
+		a.setFatal("Can't turn on the firewall: " + err.Error())
 		a.blocked = true
 	}
 	if hosted == nil {
 		watchPowerButton(func() { a.shutdown(syscall.LINUX_REBOOT_CMD_POWER_OFF) })
 	}
-	go func() { // คำสั่ง reboot และ poweroff ใน terminal ส่งสัญญาณมาที่ PID 1
+	go func() { // the reboot and poweroff commands in the terminal send signals to PID 1
 		c := make(chan os.Signal, 1)
-		if hosted != nil { // poweroff ใน terminal ไม่ปิดเครื่องของคนอื่น คำสั่งหยุดมาจากตัวเปิดเท่านั้น
+		if hosted != nil { // poweroff in the terminal doesn't shut down someone else's machine. Only the launcher can order a stop
 			signal.Notify(c, syscall.SIGTERM, hostStop)
 		} else {
 			signal.Notify(c, syscall.SIGTERM, syscall.SIGUSR1, syscall.SIGUSR2)
@@ -158,7 +158,7 @@ func main() {
 		}
 		a.shutdown(syscall.LINUX_REBOOT_CMD_POWER_OFF)
 	}()
-	if hosted != nil { // IP กับเวลาเป็นเรื่องของเครื่อง
+	if hosted != nil { // the IP and the time belong to the machine
 		logf("version %s on Linux %s, web port %d", version, unameRelease(), hosted.HTTP)
 		go a.hostCare()
 	} else {

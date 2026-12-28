@@ -22,51 +22,51 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TinyNAS บน Linux ที่มีอยู่แล้ว
+// TinyNAS on an existing Linux.
 //
-// systemd เปิด "nasd host" (ตัวเปิด) ซึ่งเปิดตัวเองซ้ำใน namespace ใหม่ จัดโฟลเดอร์ให้เหมือนใน TinyNAS OS
-// แล้ว nasd ตัวในทำงานเป็น PID 1 ของกลุ่มตัวเอง โค้ดส่วนใหญ่จึงใช้ร่วมกับตัว OS ได้โดยไม่ต้องรู้ว่าอยู่ที่ไหน
+// systemd starts "nasd host" (the launcher), which starts itself again in new namespaces with folders arranged as in TinyNAS OS.
+// The inner nasd then runs as PID 1 of its own group, so most of the code is shared with the OS and doesn't need to know where it runs.
 //
-// ของเครื่องที่แตะมีเท่านี้ ทุกอย่างหายไปเมื่อบริการหยุด ยกเว้นโฟลเดอร์ตั้งค่า
-//   - พูลโผล่ที่ /srv/tinynas เพราะ ksmbd ในเคอร์เนลมองจากโฟลเดอร์ของเครื่อง ไม่ใช่ของเรา
-//   - ตาราง nftables ชื่อ tinynas ที่คุมเฉพาะพอร์ตของ NAS
-// ไม่ตั้ง IP ไม่ตั้งเวลา ไม่ปิดเครื่อง และไม่ฟอร์แมตดิสก์ที่เครื่องใช้อยู่
+// This is all it touches on the machine. Everything is gone when the service stops, except the settings folder
+//   - the pool appears at /srv/tinynas, because ksmbd in the kernel looks from the machine's folders, not ours
+//   - an nftables table named tinynas that only covers the NAS ports
+// It doesn't set the IP or the time, shut down the machine, or format disks the machine uses
 
 const (
 	hostArg0   = "tinynas-host"
 	hostEnv    = "TINYNAS_HOST"
-	hostConfig = "/var/lib/tinynas" // ในเครื่อง ส่วนตัวในเห็นเป็น /boot
+	hostConfig = "/var/lib/tinynas" // on the machine. The inner one sees it as /boot
 	hostPool   = "/srv/tinynas"
 	hostRun    = "/run/tinynas"
 	hostUser   = "tinynas"
-	hostProc   = "/host/proc" // /proc ของเครื่อง มองจากตัวใน
+	hostProc   = "/host/proc" // the machine's /proc as the inner one sees it
 	hostRoot   = hostProc + "/1/root"
-	smbMarker  = "smb.running"  // มีไฟล์นี้ = เราเป็นคนเปิด ksmbd ในเคอร์เนล
-	exitAgain  = 75             // บอก systemd ให้เปิดใหม่
-	hostStop   = syscall.SIGHUP // ตัวเปิดสั่งตัวในให้หยุด
+	smbMarker  = "smb.running"  // if this file exists, we started ksmbd in the kernel
+	exitAgain  = 75             // tells systemd to start again
+	hostStop   = syscall.SIGHUP // the launcher tells the inner one to stop
 )
 
-// Host มีค่าเมื่อรันอยู่บน Linux ที่มีอยู่แล้ว ใน TinyNAS OS เป็น nil
+// Host is set when running on an existing Linux. In TinyNAS OS it is nil
 type Host struct {
-	ID    int `json:"id"` // เจ้าของไฟล์เมื่อมองจากเครื่อง บนดิสก์เป็น 1000 เสมอ จึงย้ายดิสก์ไปมากับ TinyNAS OS ได้
+	ID    int `json:"id"` // owner of the files as the machine sees them. On disk it is always 1000, so disks can move to and from TinyNAS OS
 	HTTP  int `json:"http"`
 	HTTPS int `json:"https"`
 
-	WebUpdate bool   `json:"web_update"` // เจ้าของเครื่องยอมให้เปลี่ยนรุ่นจากหน้าเว็บ ซึ่งเท่ากับให้ผู้ดูแล NAS เลือกโปรแกรมที่รันเป็น root ได้
-	Slot      string `json:"slot"`       // ช่องที่รันอยู่ ว่าง = ไม่ได้ติดตั้งแบบสองช่อง
+	WebUpdate bool   `json:"web_update"` // the owner allows changing versions from the web page, which means NAS admins choose a program that runs as root
+	Slot      string `json:"slot"`       // the running slot, empty = not installed with two slots
 	Trying    bool   `json:"trying"`
 
 	mu      sync.Mutex
 	plugins fwSet
 	smbVPN  bool
 	lan6    []string
-	peers   bool // เคอร์เนลบอก IP ของคนที่ต่อ SMB ได้
-	hostVPN bool // เครื่องมี Tailscale ของตัวเอง ตัดสินครั้งเดียวตอนเริ่ม ถ้าเปลี่ยนจะเริ่ม TinyNAS ใหม่ (hostCare)
+	peers   bool // the kernel can tell the IP of SMB clients
+	hostVPN bool // the machine has its own Tailscale. Decided once at the start. If that changes TinyNAS restarts (hostCare)
 }
 
 var hosted *Host
 
-// nasID คือผู้ใช้ที่เป็นเจ้าของไฟล์ในแชร์
+// nasID is the user who owns the files in shares
 var nasID = 1000
 
 func webPort(p int, std int) string {
@@ -90,7 +90,7 @@ func httpsPort() int {
 	return 443
 }
 
-// ---- ตัวเปิด อยู่ใน namespace ของเครื่อง ----
+// ---- the launcher, in the machine's namespaces ----
 
 func hostPorts() (*Host, error) {
 	h := &Host{HTTP: 80, HTTPS: 443, WebUpdate: true}
@@ -107,7 +107,7 @@ func hostPorts() (*Host, error) {
 	return h, nil
 }
 
-// hostCheck ให้ตัวติดตั้งใช้: รอจนหน้าเว็บตอบ แล้วพิมพ์ที่อยู่
+// hostCheck is for the installer: wait until the web page answers, then print the address
 func hostCheck() {
 	h, err := hostPorts()
 	if err != nil {
@@ -165,10 +165,10 @@ func hostMain() {
 		fail("%v", err)
 	}
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		fail("TinyNAS is already running")
+		fail("already running")
 	}
 	hostClean()
-	for _, m := range []string{"btrfs", "loop", "nf_tables", "tun", "ksmbd"} { // บางตัวอยู่ในเคอร์เนลเลย จึงไม่ถือว่าพลาด
+	for _, m := range []string{"btrfs", "loop", "nf_tables", "tun", "ksmbd"} { // some are built into the kernel, so this is not a failure
 		exec.Command("modprobe", "-q", m).Run()
 	}
 
@@ -186,7 +186,7 @@ func hostMain() {
 	cmd.Env = []string{"PATH=/bin", hostEnv + "=" + string(b), "TINYNAS_APP=" + app}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.ExtraFiles = []*os.File{r}
-	runtime.LockOSThread() // Pdeathsig นับจากเธรดที่เปิด ไม่ใช่จากโปรเซส
+	runtime.LockOSThread() // Pdeathsig follows the thread that started it, not the process
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL,
 		Cloneflags: syscall.CLONE_NEWNS | syscall.CLONE_NEWPID | syscall.CLONE_NEWIPC | syscall.CLONE_NEWCGROUP}
 	stop := make(chan os.Signal, 4)
@@ -219,7 +219,7 @@ func appDir() string {
 	return filepath.Dir(filepath.Dir(p)) // /opt/tinynas/app/bin/nasd
 }
 
-// delegate ย้ายเราทั้งคู่ลงกลุ่มย่อย กลุ่มที่มีโปรเซสอยู่ตรง ๆ แบ่งเพดานแรมให้กลุ่มลูกไม่ได้
+// delegate moves both of us into a subgroup. A group with processes directly in it can't give memory limits to its children
 func delegate(child int) error {
 	_, own, ok := strings.Cut(sysStr("/proc/self/cgroup"), "0::")
 	own, _, _ = strings.Cut(own, "\n")
@@ -238,12 +238,12 @@ func delegate(child int) error {
 	return os.WriteFile(dir+"/cgroup.subtree_control", []byte("+memory +pids"), 0644)
 }
 
-// hostClean เก็บของที่ค้างจากการหยุดแบบไม่ปกติ เรียกได้เสมอ
+// hostClean removes what an unclean stop left behind. It can always be called
 func hostClean() {
 	if os.Remove(hostConfig+"/"+smbMarker) == nil {
 		os.WriteFile("/sys/class/ksmbd-control/kill_server", []byte("hard"), 0644)
 	}
-	for range 8 { // ซ้อนกันได้ถ้าเคยตายหลายครั้ง
+	for range 8 { // can be stacked if it died several times
 		if !mounted(hostPool) || syscall.Unmount(hostPool, unix.MNT_DETACH) != nil {
 			break
 		}
@@ -251,7 +251,7 @@ func hostClean() {
 	removeHostFirewall()
 }
 
-// ---- ตัวใน ----
+// ---- the inner one ----
 
 func readHost() *Host {
 	h := &Host{}
@@ -260,12 +260,12 @@ func readHost() *Host {
 		os.Exit(1)
 	}
 	os.Unsetenv(hostEnv)
-	io.Copy(io.Discard, os.NewFile(3, "ready")) // รอตัวเปิดจัด cgroup
+	io.Copy(io.Discard, os.NewFile(3, "ready")) // wait for the launcher to set up the cgroup
 	h.peers = kernelTellsPeer(unameRelease())
 	return h
 }
 
-// hostModule โหลดโมดูลด้วย modprobe ของเครื่อง คืน true ถ้ามีหรืออยู่ในเคอร์เนลเลย
+// hostModule loads a module with the machine's modprobe. True if it is there or built into the kernel
 func hostModule(name string) bool {
 	for _, p := range []string{"/sbin/modprobe", "/usr/sbin/modprobe", "/usr/bin/modprobe"} {
 		if _, err := os.Stat(hostRoot + p); err == nil {
@@ -278,19 +278,19 @@ func hostModule(name string) bool {
 
 func unameRelease() string { return sysStr("/proc/sys/kernel/osrelease") }
 
-// kernelTellsPeer: ตั้งแต่ Linux 6.18 ksmbd ไม่ได้ใส่ IP ของผู้ต่อมาในคำถามเรื่องสิทธิ์
-// (TinyNAS OS แก้ไว้ใน build/patches/linux-ksmbd-peer-addr.patch แต่เคอร์เนลของเครื่องอื่นแก้ไม่ได้)
+// kernelTellsPeer: since Linux 6.18 ksmbd no longer puts the client's IP in its access question
+// (TinyNAS OS fixes this in build/patches/linux-ksmbd-peer-addr.patch, but other machines' kernels can't be fixed)
 func kernelTellsPeer(release string) bool {
 	var major, minor int
 	fmt.Sscanf(release, "%d.%d", &major, &minor)
 	return major < 6 || major == 6 && minor < 18
 }
 
-// enterHost จัดโฟลเดอร์ให้เหมือนใน TinyNAS OS แล้วทิ้งโฟลเดอร์ของเครื่องออกจากมุมมอง
+// enterHost arranges the folders as in TinyNAS OS, then drops the machine's folders from view
 func enterHost(h *Host) error {
 	app, root := os.Getenv("TINYNAS_APP"), hostRun+"/root"
 	os.Unsetenv("TINYNAS_APP")
-	// หยิบจุดเปิดพูลออกมาก่อนตัดความเชื่อมโยง: พูลที่เปิดทับจุดนี้จะโผล่ในเครื่องด้วย
+	// take the pool's mount point out before cutting the link: a pool mounted over it also appears on the machine
 	pool, err := unix.OpenTree(unix.AT_FDCWD, hostPool, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", hostPool, err)
@@ -315,7 +315,7 @@ func enterHost(h *Host) error {
 	}
 	files := map[string][]byte{"/etc/ssl/certs/ca-certificates.crt": ca,
 		"/etc/passwd":  fmt.Appendf(nil, "nas:x:%d:%d::/:/bin/false\nroot:x:0:0::/:/bin/false\n", h.ID, h.ID),
-		"/etc/profile": []byte("poweroff() { echo 'ปิดเครื่องนี้จาก Linux ไม่ใช่จาก TinyNAS'; return 1; }\nhalt() { poweroff; }\n"),
+		"/etc/profile": []byte("poweroff() { echo 'Shut this machine down from Linux, not from TinyNAS'; return 1; }\nhalt() { poweroff; }\n"),
 		"/etc/group":   fmt.Appendf(nil, "root:x:0:\nnas:x:%d:\n", h.ID)}
 	for p, b := range files {
 		if err := os.WriteFile(in(p), b, 0644); err != nil {
@@ -350,7 +350,7 @@ func enterHost(h *Host) error {
 	return nil
 }
 
-// followDNS ใช้ DNS ตามเครื่อง ซึ่งเปลี่ยนได้ตลอดเวลาตามเครือข่ายที่ต่ออยู่ เขียนทับไฟล์เดิม ปลั๊กอินที่เปิดอยู่จึงเห็นด้วย
+// followDNS uses the machine's DNS, which can change at any time with the network. It writes over the same file, so running plugins see it too
 func followDNS() {
 	const own = "/etc/resolv.conf"
 	root, err := unix.Open(hostRoot, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
@@ -360,7 +360,7 @@ func followDNS() {
 	defer unix.Close(root)
 	fd, err := unix.Openat2(root, own, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_IN_ROOT})
 	if err != nil {
-		return // ระหว่างเปลี่ยนเครือข่ายไฟล์อาจหายชั่วครู่ ใช้ของเดิมไปก่อน
+		return // the file may be gone for a moment while the network changes, keep the old one
 	}
 	f := os.NewFile(uintptr(fd), own)
 	defer f.Close()
@@ -370,9 +370,9 @@ func followDNS() {
 	}
 }
 
-// ---- พูล ----
+// ---- the pool ----
 
-// idSwap สลับเลขผู้ใช้สองตัว นอกนั้นตรงกัน
+// idSwap swaps two user numbers, all others stay the same
 func idSwap(a, b int) (m []syscall.SysProcIDMap) {
 	const last = 1<<32 - 2
 	if a > b {
@@ -391,7 +391,7 @@ func idSwap(a, b int) (m []syscall.SysProcIDMap) {
 	return
 }
 
-// mountPool เปิดพูลที่ /data ซึ่งโผล่ที่ /srv/tinynas ด้วย โดยไฟล์ของผู้ใช้ 1000 บนดิสก์เห็นเป็นของผู้ใช้ tinynas
+// mountPool mounts the pool at /data, which also appears at /srv/tinynas. Files of user 1000 on disk are seen as owned by the user tinynas
 func (h *Host) mountPool(dev string, flags uintptr, opts string) error {
 	const stage = "/run/pool"
 	os.Mkdir(stage, 0700)
@@ -399,7 +399,7 @@ func (h *Host) mountPool(dev string, flags uintptr, opts string) error {
 		return err
 	}
 	defer syscall.Unmount(stage, 0)
-	// อ่านอย่างเดียวให้เป็นที่ตัวระบบไฟล์ ไม่ใช่ที่จุดเปิด เพราะจุดเปิดฝั่งเครื่องแก้กลับทีหลังจากในนี้ไม่ได้
+	// read-only is set on the file system, not on the mount, because the machine's side of the mount can't be changed back from in here later
 	if err := syscall.Mount("", stage, "", syscall.MS_REMOUNT|syscall.MS_BIND|flags&^syscall.MS_RDONLY, ""); err != nil {
 		return err
 	}
@@ -436,14 +436,14 @@ func (h *Host) mountPool(dev string, flags uintptr, opts string) error {
 	var in, out syscall.Stat_t
 	if err := errors.Join(syscall.Stat(dataDir, &in), syscall.Stat(hostRoot+hostPool, &out)); err != nil || in.Dev != out.Dev {
 		syscall.Unmount(dataDir, 0)
-		return fmt.Errorf("พูลไม่โผล่ที่ %s ของเครื่อง", hostPool) // ถ้าปล่อยไป SMB จะเขียนลงดิสก์ของเครื่องแทน
+		return fmt.Errorf("The pool didn't appear at %s on the machine", hostPool) // otherwise SMB would write to the machine's disk instead
 	}
 	return nil
 }
 
 // ---- terminal ----
 
-// confineShell ให้ terminal เห็นแค่ NAS และเขียนได้เฉพาะในแชร์: รหัสผู้ดูแล NAS ต้องไม่กลายเป็น root ของทั้งเครื่อง
+// confineShell lets the terminal see only the NAS and write only in shares: the NAS admin password must not become root of the whole machine
 func confineShell() error {
 	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
 		return err
@@ -476,7 +476,7 @@ func confineShell() error {
 		ro("/sys"), ro("/proc/sys"), ro("/proc/irq"), ro("/proc/bus"), ro("/proc/fs"), ro("/proc/scsi"), ro("/proc/acpi"),
 		unix.Mount("/dev/null", "/proc/sysrq-trigger", "", unix.MS_BIND, ""),
 		unix.Mount("/dev/null", "/proc/kcore", "", unix.MS_BIND, ""),
-		// เขียนได้เฉพาะในแชร์: nasd เป็น root ของเครื่อง ลิงก์ที่วางดักในโฟลเดอร์ของระบบจะพามันไปเขียนไฟล์ของเครื่องแทน
+		// writes only in shares: nasd is root on the machine, and a planted link in a system folder would make it write the machine's files
 		ro("/run"), ro(dataDir),
 		unix.Mount("", "/", "", unix.MS_REMOUNT|unix.MS_BIND|unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV, "")); err != nil {
 		return err
@@ -493,13 +493,13 @@ func confineShell() error {
 	return err
 }
 
-// shellCaps คือสิทธิ์ที่พอสำหรับจัดการไฟล์ของ NAS ไม่มี CAP_DAC_READ_SEARCH
-// เพราะใช้เปิดไฟล์ไหนก็ได้ในดิสก์ของเครื่องผ่าน open_by_handle_at
+// shellCaps are the rights needed to manage the NAS files. CAP_DAC_READ_SEARCH is not among them,
+// because it can open any file on the machine's disk through open_by_handle_at
 var shellCaps = []uintptr{unix.CAP_CHOWN, unix.CAP_DAC_OVERRIDE, unix.CAP_FOWNER, unix.CAP_FSETID, unix.CAP_KILL, unix.CAP_NET_RAW}
 
-// ---- งานประจำ ----
+// ---- regular work ----
 
-// hostCare: โปรแกรมอื่นในเครื่องล้างไฟร์วอลล์หรือยึดพอร์ตได้ทุกเมื่อ
+// hostCare: other programs on the machine can clear the firewall or take a port at any time
 func (a *App) hostCare() {
 	changed := 0
 	for n := 1; ; n++ {
@@ -507,11 +507,11 @@ func (a *App) hostCare() {
 		if a.closing.Load() {
 			return
 		}
-		// คนเพิ่งลงหรือถอน Tailscale ในเครื่อง: กฎไฟร์วอลล์และตัวที่ใช้ต้องเปลี่ยนตาม ไม่อย่างนั้น SSH ผ่าน VPN ของเครื่องจะถูกกั้น
+		// someone installed or removed Tailscale on the machine: the firewall rules and the one in use must follow, or SSH over the machine's VPN would be blocked
 		if changed++; hostHasTailscale() == hosted.hostVPN {
 			changed = 0
 		} else if changed == 2 {
-			logf("Tailscale ของเครื่องเปลี่ยนไป เริ่ม TinyNAS ใหม่")
+			logf("Tailscale on this machine changed. Restarting TinyNAS")
 			a.shutdown(syscall.LINUX_REBOOT_CMD_RESTART)
 			return
 		}
@@ -528,7 +528,7 @@ func (a *App) hostCare() {
 	}
 }
 
-// hostStatus เป็น nil ใน TinyNAS OS หน้าเว็บใช้แยกว่าจะแสดงส่วนไหน
+// hostStatus is nil in TinyNAS OS. The page uses it to decide which parts to show
 func (a *App) hostStatus(c Config) any {
 	if hosted == nil {
 		return nil
@@ -547,7 +547,7 @@ func hostname() string {
 	return n
 }
 
-// hostBlocked คือคำสั่งที่เป็นเรื่องของเครื่อง ไม่ใช่ของ NAS
+// hostBlocked are commands that belong to the machine, not the NAS
 func hostBlocked(path string) bool {
 	return hosted != nil && (path == "/api/net" || !hostUpdatable() && (path == "/api/update" || path == "/api/update/switch"))
 }

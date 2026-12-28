@@ -22,9 +22,9 @@ import (
 	"time"
 )
 
-// ลายเซ็นของไฟล์ที่แจก และการหารุ่นใหม่
-// กุญแจลับอยู่กับคนออกรุ่นเท่านั้น (build/sign.go) ในโปรแกรมมีแค่กุญแจสาธารณะ ฝังตอนบิลด์จาก build/release.pub
-// ไฟล์ที่ไม่มีลายเซ็นยังติดตั้งได้ แต่ต้องใส่รหัสผู้ดูแล ไฟล์ที่ลายเซ็นผิดถูกปฏิเสธเสมอ
+// Signatures of released files, and looking for new versions.
+// Only the person who makes releases has the private key (build/sign.go). The program only has the public key, built in from build/release.pub.
+// Unsigned files can still be installed, but need the admin password. Files with a wrong signature are always refused
 
 var (
 	releaseKey  string // base64
@@ -37,7 +37,7 @@ const (
 	releaseEvery = 24 * time.Hour
 )
 
-// checkSig คืน signed=false เมื่อไม่มีลายเซ็น หรือโปรแกรมนี้บิลด์โดยไม่มีกุญแจ
+// checkSig returns signed=false when there is no signature, or when this program was built without a key
 func checkSig(msg, sig string) (signed bool, err error) {
 	if sig == "" || releaseKey == "" {
 		return false, nil
@@ -45,7 +45,7 @@ func checkSig(msg, sig string) (signed bool, err error) {
 	key, err := base64.StdEncoding.DecodeString(releaseKey)
 	s, err2 := base64.StdEncoding.DecodeString(sig)
 	if err != nil || err2 != nil || len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, []byte(msg), s) {
-		return false, errors.New("ลายเซ็นไม่ถูกต้อง ไฟล์นี้อาจถูกแก้ไข จึงไม่ติดตั้ง")
+		return false, errors.New("The signature is not valid. This file may have been changed, so it was not installed")
 	}
 	return true, nil
 }
@@ -62,7 +62,7 @@ func runSignedText(version, sum string) string {
 	return "tinynas-run\n" + version + "\n" + sum + "\n"
 }
 
-// ---- รายการรุ่นล่าสุด ----
+// ---- list of the latest versions ----
 
 type releaseFile struct {
 	Name   string `json:"name"`
@@ -71,11 +71,12 @@ type releaseFile struct {
 }
 
 type releasePlugin struct {
-	ID      string      `json:"id"`
-	Name    string      `json:"name"`
-	Version string      `json:"version"`
-	About   string      `json:"about"`
-	File    releaseFile `json:"file"`
+	ID      string                       `json:"id"`
+	Name    string                       `json:"name"`
+	Version string                       `json:"version"`
+	About   string                       `json:"about"`
+	I18n    map[string]map[string]string `json:"i18n,omitempty"`
+	File    releaseFile                  `json:"file"`
 }
 
 type catalog struct {
@@ -95,16 +96,16 @@ func (f releaseFile) ok() bool {
 func parseCatalog(b []byte, sig string) (c catalog, err error) {
 	signed, err := checkSig("tinynas-catalog\n"+string(b), strings.TrimSpace(sig))
 	if err != nil || !signed {
-		return c, errors.New("รายการรุ่นใหม่ไม่มีลายเซ็นที่ถูกต้อง")
+		return c, errors.New("The update list has no valid signature")
 	}
 	if json.Unmarshal(b, &c) != nil || !versionRe.MatchString(c.Version) || !c.Update.ok() || !c.Linux.ok() ||
 		slices.ContainsFunc(c.Plugins, func(p releasePlugin) bool { return !pluginIDRe.MatchString(p.ID) || !p.File.ok() }) {
-		return c, errors.New("อ่านรายการรุ่นใหม่ไม่ได้")
+		return c, errors.New("Can't read the update list")
 	}
 	return c, nil
 }
 
-// newer เทียบเฉพาะตัวเลขก่อนเครื่องหมายขีด 0.13.0-test จึงเท่ากับ 0.13.0
+// newer compares only the numbers before a dash, so 0.13.0-test equals 0.13.0
 func newer(a, b string) bool {
 	num := func(s string) (out []int) {
 		s, _, _ = strings.Cut(s, "-")
@@ -122,7 +123,7 @@ type Release struct {
 	last    catalog
 	checked time.Time
 	err     string
-	job     string // กำลังโหลดอะไร: system หรือรหัสปลั๊กอิน
+	job     string // what is downloading: system or a plugin id
 	got     int64
 	size    int64
 	cancel  context.CancelFunc
@@ -135,17 +136,17 @@ func fetchRelease(ctx context.Context, name string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Header.Set("User-Agent", "TinyNAS") // ไม่บอกรุ่นหรือตัวตนของเครื่อง
+	r.Header.Set("User-Agent", "TinyNAS") // doesn't tell the version or who this machine is
 	resp, err := releaseHTTP.Do(r)
 	if err != nil {
-		return nil, errors.New("ต่อเน็ตไปหาไฟล์รุ่นใหม่ไม่ได้ ลองใหม่ภายหลัง")
+		return nil, errors.New("Can't reach the update files online. Try again later")
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, errors.New("ยังไม่มีรายการรุ่นใหม่ให้ตรวจ")
+			return nil, errors.New("There is no update list to check yet")
 		}
-		return nil, fmt.Errorf("เซิร์ฟเวอร์ที่แจกไฟล์ตอบกลับ %d", resp.StatusCode)
+		return nil, fmt.Errorf("The download server answered %d", resp.StatusCode)
 	}
 	return resp, nil
 }
@@ -161,7 +162,7 @@ func (l *Release) check() error {
 		defer resp.Body.Close()
 		b, err := io.ReadAll(io.LimitReader(resp.Body, catalogMax+1))
 		if err != nil || len(b) > catalogMax {
-			return nil, errors.New("อ่านรายการรุ่นใหม่ไม่ได้")
+			return nil, errors.New("Can't read the update list")
 		}
 		return b, nil
 	}
@@ -208,12 +209,12 @@ func (l *Release) get() catalog {
 
 func (a *App) releaseAlerts() []Alert {
 	if v := a.release.get().Version; v != "" && !a.config().NoCheck && newer(v, version) {
-		return []Alert{{Key: "release/" + v, Title: "มี TinyNAS รุ่นใหม่", Text: "รุ่น " + v + " พร้อมให้ติดตั้งในหน้าผู้ดูแล"}}
+		return []Alert{{Key: "release/" + v, Title: "A new TinyNAS version is available", Text: "Version " + v + " is ready to install from the admin page"}}
 	}
 	return nil
 }
 
-// verifiedBody นับความคืบหน้าและแฮชระหว่างที่ตัวติดตั้งอ่าน verify อ่านส่วนที่เหลือแล้วเทียบกับรายการที่เซ็นไว้
+// verifiedBody counts progress and the hash while the installer reads. verify reads the rest and compares with the signed list
 type verifiedBody struct {
 	r    io.Reader
 	h    hash.Hash
@@ -234,12 +235,12 @@ func (v *verifiedBody) Read(p []byte) (int, error) {
 
 func (v *verifiedBody) verify() error {
 	if _, err := io.Copy(io.Discard, v); err != nil || hex.EncodeToString(v.h.Sum(nil)) != v.want {
-		return errors.New("ไฟล์ที่โหลดมาไม่ตรงกับที่ผู้ออกรุ่นเซ็นไว้ ลองใหม่อีกครั้ง")
+		return errors.New("The downloaded file doesn't match what the publisher signed. Try again")
 	}
 	return nil
 }
 
-// verifyBody ใช้ก่อนวางไฟล์ลงที่จริง ไฟล์ที่คนอัปโหลดเองไม่มีรายการให้เทียบ
+// verifyBody is used before a file goes to its real place. Files uploaded by people have no list to compare with
 func verifyBody(r io.Reader) error {
 	if v, ok := r.(interface{ verify() error }); ok {
 		return v.verify()
@@ -247,14 +248,14 @@ func verifyBody(r io.Reader) error {
 	return nil
 }
 
-// install โหลดแล้วส่งต่อให้ตัวรับไฟล์เดิมทันที ไม่ต้องมีที่พักไฟล์
+// install downloads and feeds the normal receiver directly, so no temporary space is needed
 func (l *Release) install(what string, f releaseFile, receive func(io.Reader, int64) error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
 	l.mu.Lock()
 	if l.job != "" {
 		l.mu.Unlock()
-		return errors.New("กำลังโหลดไฟล์อื่นอยู่ รอให้เสร็จก่อน")
+		return errors.New("Another file is being downloaded. Wait for it to finish first")
 	}
 	l.job, l.got, l.size, l.cancel = what, 0, f.Size, cancel
 	l.mu.Unlock()
@@ -268,12 +269,12 @@ func (l *Release) install(what string, f releaseFile, receive func(io.Reader, in
 		return err
 	}
 	defer resp.Body.Close()
-	stall := time.AfterFunc(2*time.Minute, cancel) // สายที่เงียบไปเฉย ๆ
+	stall := time.AfterFunc(2*time.Minute, cancel) // a connection that went silent
 	defer stall.Stop()
 	v := &verifiedBody{r: &aliveReader{io.LimitReader(resp.Body, f.Size), stall}, h: sha256.New(), want: f.SHA256, l: l}
 	err = receive(v, f.Size)
 	if ctx.Err() != nil {
-		return errors.New("หยุดโหลดกลางทาง ไม่มีอะไรเปลี่ยน")
+		return errors.New("The download was stopped. Nothing changed")
 	}
 	return err
 }
@@ -299,7 +300,7 @@ func (l *Release) stop() {
 	}
 }
 
-func (l *Release) status(c Config) map[string]any {
+func (l *Release) status(c Config, lang string) map[string]any {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	m := map[string]any{"auto": !c.NoCheck, "error": l.err, "job": l.job, "got": l.got, "size": l.size, "can": hosted == nil || hostUpdatable()}
@@ -314,7 +315,8 @@ func (l *Release) status(c Config) map[string]any {
 		}
 		items := []item{}
 		for _, p := range l.last.Plugins {
-			items = append(items, item{p.ID, p.Name, p.Version, p.About, p.File.Size})
+			say := pluginPhrases(lang, p.I18n)
+			items = append(items, item{p.ID, say.tr(p.Name), p.Version, say.tr(p.About), p.File.Size})
 		}
 		slices.SortFunc(items, func(a, b item) int { return cmp.Compare(a.ID, b.ID) })
 		m["plugins"] = items
@@ -332,23 +334,23 @@ func (a *App) releaseRoutes(post func(string, bool, func(http.ResponseWriter, re
 		http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2*time.Hour + time.Minute))
 		c := a.release.get()
 		if c.Version == "" {
-			return errors.New("ตรวจหารุ่นใหม่ก่อน")
+			return errors.New("Check for updates first")
 		}
 		if q.Name == "" {
 			f := c.Update
 			if hosted != nil {
 				if f = c.Linux; !hostUpdatable() {
-					return errors.New("เครื่องนี้ไม่เปิดให้อัปเดตจากหน้าเว็บ")
+					return errors.New("Updates from the web page are turned off on this machine")
 				}
 			}
 			if !newer(c.Version, version) {
-				return errors.New("ใช้รุ่นล่าสุดอยู่แล้ว")
+				return errors.New("You already have the latest version")
 			}
 			return a.release.install("system", f, func(r io.Reader, n int64) error { _, err := a.receiveUpdate(r, n); return err })
 		}
 		i := slices.IndexFunc(c.Plugins, func(p releasePlugin) bool { return p.ID == q.Name })
 		if i < 0 {
-			return errors.New("ไม่พบปลั๊กอินนี้")
+			return errors.New("This plugin can't be found")
 		}
 		return a.release.install(q.Name, c.Plugins[i].File, func(r io.Reader, n int64) error { _, err := a.receivePlugin(r, n); return err })
 	})

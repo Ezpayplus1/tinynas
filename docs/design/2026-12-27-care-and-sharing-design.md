@@ -1,60 +1,60 @@
-# TinyNAS 0.13.0: กู้คืนง่ายขึ้น อัปเดตจากปุ่มเดียว และแบ่งปันได้มากขึ้น
+# TinyNAS 0.13.0: easier recovery, one-button updates and more sharing
 
-## เป้าหมาย
+## Goal
 
-เก้าเรื่องที่เจ้าของเครื่องขอพร้อมกัน แบ่งเป็นสามกลุ่ม
+Nine things the owner asked for together, in three groups
 
-- **ไม่ให้เครื่องพังแล้วเริ่มจากศูนย์**: สำรองการตั้งค่า, เตือนเมื่อ NAS ดับ, ปิดเครื่องเองเมื่อไฟดับและ UPS ใกล้หมด
-- **ดูแลง่ายและปลอดภัยขึ้น**: ลายเซ็นและปุ่มอัปเดต, รหัสสองชั้นหน้าผู้ดูแล
-- **ใช้ได้มากขึ้น**: ลิงก์แชร์ชั่วคราว, ภาพตัวอย่าง, จำกัดพื้นที่ต่อแชร์, Time Machine
+- **Never start over after a failure**: settings backup, an alert when the NAS is down, shutting down when the power is out and the UPS is running low
+- **Easier and safer to look after**: signatures and an update button, two-step sign-in for the admin page
+- **Does more**: temporary share links, previews, space limits per share, Time Machine
 
-ข้อจำกัดเดิมยังอยู่: ตัวระบบต้องเบา, ใช้ได้ทั้งแบบ USB และบน Linux, ย้อนกลับรุ่น 0.12.0 ได้
+The old limits still hold: the system stays light, works both from USB and on Linux, and can go back to 0.12.0
 
-## การตัดสินใจ
+## Decisions
 
-### 1. สำรองการตั้งค่า
-ไฟล์ `.tnb` ไฟล์เดียว เข้ารหัสด้วย AES-256-GCM กุญแจมาจากรหัสผู้ดูแล (PBKDF2 600,000 รอบ) มี config.json, แจ้งเตือนของแอป และตัวตนใน VPN
+### 1. Settings backup
+One `.tnb` file, encrypted with AES-256-GCM and a key from the admin password (PBKDF2, 600,000 rounds). It holds config.json, the app's notification settings and the VPN identity
 
-- *แยกรหัสสำหรับไฟล์สำรอง*: ปลอดภัยกว่าเล็กน้อย แต่คนมักลืมในวันที่ต้องใช้ จึงใช้รหัสผู้ดูแล ณ วันที่สำรอง
-- *ให้ผู้ใช้ดาวน์โหลดเองอย่างเดียว*: คนที่ไม่เคยกดคือคนที่ USB พัง จึง**เขียนสำเนาไว้ในดิสก์ข้อมูลเองทุกครั้งที่ค่าเปลี่ยน**ด้วย USB ใหม่กับดิสก์เดิมจึงกลับมาครบด้วยรหัสผู้ดูแลอย่างเดียว
+- *A separate password for the backup*: slightly safer, but people forget it by the day they need it. So it uses the admin password of the day it was made
+- *Only letting users download it*: the person who never did is the one whose USB drive fails. So **a copy is also written to the data disks every time a setting changes**. A new USB drive with the old disks brings everything back with only the admin password
 
-### 2. ลายเซ็นและรุ่นใหม่
-Ed25519 กุญแจสาธารณะฝังในโปรแกรม กุญแจลับอยู่กับเจ้าของเท่านั้น ลายเซ็นอยู่ใน info.json (ไฟล์ .update) และในหัวไฟล์ .run รุ่นเก่าไม่รู้จักและข้ามไป
+### 2. Signatures and new versions
+Ed25519. The public key is built into the program and only the owner has the private key. The signature is in info.json (`.update` files) and in the header of `.run` files. Older versions don't know it and skip it
 
-- ไฟล์ที่ไม่มีลายเซ็นยังติดตั้งเองได้ แต่ต้องใส่รหัสผู้ดูแลและมีคำเตือน เพราะคนที่บิลด์เองต้องใช้ได้ ไฟล์ที่ลายเซ็น**ผิด**ถูกปฏิเสธเสมอ
-- เช็กวันละครั้งจากหน้า Releases บน GitHub ไม่ส่งข้อมูลของเครื่องไป ปิดได้ **ไม่ติดตั้งเอง** ต้องมีคนกด
-- รายการของรุ่นใหม่ (`tinynas.json`) เซ็นทั้งไฟล์ มีแฮชของทุกไฟล์รวมถึงปลั๊กอิน จึงติดตั้งและอัปเดตปลั๊กอินจากหน้าเว็บได้ด้วย
+- Unsigned files can still be installed by hand, with the admin password and a warning, because people who build their own need this. Files with a **wrong** signature are always refused
+- It checks the Releases page on GitHub once a day, sends nothing about the machine, and can be turned off. It **never installs by itself**. Someone has to press the button
+- The list for a new version (`tinynas.json`) is signed as a whole and has the hash of every file, plugins included. So plugins can also be installed and updated from the web page
 
-### 3. เตือนเมื่อ NAS ดับ
-เครื่องที่ดับไปแล้วเตือนเองไม่ได้ จึงเรียก URL ของบริการเฝ้าดู (Healthchecks, Uptime Kuma) ทุก 5 นาที บริการนั้นเตือนเมื่อเงียบไป ไม่ผูกกับเจ้าใดเจ้าหนึ่ง
+### 3. Alert when the NAS is down
+A machine that is off can't warn anyone, so it opens the URL of a monitoring service (Healthchecks, Uptime Kuma) every 5 minutes, and that service alerts when it goes quiet. It isn't tied to one provider
 
 ### 4. UPS
-คุยกับ USB ตรง ๆ ผ่าน usbfs จาก Go ไม่ใส่ NUT (หลาย MB และต้องตั้งค่าเอง) รองรับสองแบบที่ครอบคลุมเครื่องในบ้านส่วนใหญ่: มาตรฐาน HID Power Device (APC, CyberPower, Eaton) และ Megatec Q1 (0665:5161 ที่ใช้ในหลายยี่ห้อ) ใช้ได้เฉพาะแบบ USB บน Linux การปิดเครื่องเป็นเรื่องของเครื่องนั้น
+Talks to USB directly through usbfs from Go, without NUT (several MB, and needs setting up). It supports two kinds that cover most homes: the HID Power Device standard (APC, CyberPower, Eaton) and Megatec Q1 (0665:5161, used by many brands). Only in the USB version. On Linux, shutting down is that machine's own business
 
-### 5. ลิงก์แชร์ชั่วคราว
-`/_s/<รหัสสุ่ม 128 บิต>` อ่านอย่างเดียว มีวันหมดอายุเสมอ สิทธิ์ผูกกับคนสร้าง: ถูกลบหรือถอนสิทธิ์แล้วลิงก์ตายทันที ลิงก์สำหรับคนนอกบ้านวิ่งผ่านประตู Funnel เดิม ซึ่งผู้ดูแลต้องเปิดก่อน หลังประตูยังมีแค่ลิงก์กับเว็บสาธารณะ ไม่มีหน้าอื่นของ NAS
+### 5. Temporary share links
+`/_s/<128-bit random code>`, read-only, always with an expiry date. Rights follow the person who made it: when they are deleted or lose access, the link dies right away. Links for outsiders go through the existing Funnel entry, which the admin must turn on first. Behind it there are still only links and the public website, and no other NAS page
 
-### 6. ภาพตัวอย่าง
-ถอดภาพในโปรเซสแยกที่ไม่มีสิทธิ์และมีเพดานแรม ทีละภาพ เก็บผลไว้ในดิสก์นอกจุดกู้คืน ใช้ภาพย่อในรูปจากกล้องก่อนถ้ามี รองรับ JPEG, PNG, GIF, WebP ไม่รองรับ HEIC และวิดีโอ เพราะต้องใส่ตัวถอดรหัสขนาดใหญ่
+### 6. Previews
+Pictures are decoded in a separate process without rights and with a memory limit, one at a time. Results are kept on disk outside restore points. A camera picture's own thumbnail is used first. Supports JPEG, PNG, GIF and WebP, but not HEIC or video, which need large decoders
 
-### 7. จำกัดพื้นที่ต่อแชร์
-| ทาง | ข้อดี | ข้อเสีย |
+### 7. Space limits per share
+| Way | Good | Bad |
 |---|---|---|
-| นับขนาดเองเป็นรอบแล้วปิดการเขียน | ไม่ต้องแตะข้อมูลเดิม | เขียนเกินได้มากก่อนรู้ตัว และลบไฟล์เพื่อคืนที่ไม่ได้ |
-| simple quota ของ Btrfs | เบา | ไม่นับข้อมูลเดิม |
-| **qgroup ของ Btrfs** | เคอร์เนลบังคับจริงทุกทาง (SMB, เว็บ, ปลั๊กอิน) | แชร์ต้องเป็น subvolume และเขียนช้าลงเล็กน้อย |
+| Count sizes ourselves from time to time and stop writing | Existing data isn't touched | Can go far over before it notices, and you can't delete files to get space back |
+| Btrfs simple quota | Light | Doesn't count existing data |
+| **Btrfs qgroup** | The kernel enforces it everywhere (SMB, web, plugins) | Shares must be subvolumes, and writing is slightly slower |
 
-ใช้ qgroup และเปิดเฉพาะเมื่อมีแชร์ที่ตั้งขีดจำกัด แปลงแชร์เดิมด้วยการสร้าง snapshot ของพูลทั้งก้อนแล้วเลื่อนแชร์ขึ้นมาเป็นราก ใช้เวลาไม่ถึงวินาทีไม่ว่าไฟล์มากแค่ไหน และรักษาคุณสมบัติไฟล์ครบ จุดกู้คืนเก็บแชร์เหล่านี้เป็น snapshot ซ้อนอยู่ข้างใน จึงเปิดดูและกู้คืนได้ทางเดิม
+It uses qgroups, turned on only when some share has a limit. Existing shares are converted by taking a snapshot of the whole pool and moving the share up to be its root. This takes under a second however many files there are, and keeps all file properties. Restore points keep these shares as nested snapshots, so browsing and restoring work the same way
 
 ### 8. Time Machine
-ksmbd ยังไม่ตอบส่วนขยายของ Apple ที่ Time Machine ต้องใช้ จึงทำเป็น**ปลั๊กอิน**ที่มี Samba อยู่ในกล่องแยก ประกาศตัวในวงแลนเอง คนที่ไม่มี Mac ไม่ต้องแบก
+ksmbd doesn't answer the Apple extensions that Time Machine needs, so this is a **plugin** with Samba in its own sandbox that announces itself on the local network. People without a Mac don't carry it
 
-### 9. รหัสสองชั้น
-TOTP มาตรฐาน (ใช้กับ Google Authenticator และตัวอื่น) ถามตอนเข้าสู่ระบบหน้าผู้ดูแล มีรหัสกู้คืนใช้ครั้งเดียว 8 ชุด โทรศัพท์หายและรหัสกู้คืนหาย: วางไฟล์เปล่าชื่อ `reset-2fa` ใน USB (หรือโฟลเดอร์ตั้งค่าบน Linux) แล้วเริ่มใหม่ คนที่ทำได้คือคนที่ถือเครื่องอยู่แล้ว
+### 9. Two-step sign-in
+Standard TOTP (Google Authenticator and others), asked for when signing in to the admin page, with 8 single-use recovery codes. If the phone and the codes are lost: put an empty file named `reset-2fa` on the USB drive (or in the settings folder on Linux) and restart. Whoever can do that already holds the machine
 
-## ไม่ทำในรุ่นนี้
+## Not in this version
 
-- RAID 5/6 และแอปใหญ่ในตัวระบบ
-- อัปเดตเองโดยไม่มีคนกด
-- สั่ง UPS ตัดไฟหลังปิดเครื่อง: แต่ละยี่ห้อต่างกัน และไม่มีเครื่องจริงให้ลอง
-- ลิงก์แบบให้คนนอกส่งไฟล์เข้ามา
+- RAID 5/6 and large apps in the system itself
+- Updating without someone pressing the button
+- Telling the UPS to cut power after shutdown: every brand differs, and there is no real one to try
+- Links that let outsiders send files in

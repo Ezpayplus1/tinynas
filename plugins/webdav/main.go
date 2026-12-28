@@ -1,8 +1,9 @@
-// ปลั๊กอิน WebDAV: ให้แอปสำรองรูปและโปรแกรมจัดการไฟล์ใช้แชร์ได้ TinyNAS ตรวจรหัสให้ก่อนถึงตรงนี้
+// The WebDAV plugin: lets photo backup apps and file managers use the shares. TinyNAS checks the password before requests get here
 package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"log"
@@ -20,6 +21,9 @@ import (
 	"tinynas-plugins/host"
 )
 
+//go:embed plugin.json
+var manifest []byte
+
 func handler(s shares) http.Handler {
 	dav := &webdav.Handler{FileSystem: s, LockSystem: webdav.NewMemLS(), Logger: func(r *http.Request, err error) {
 		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrExist) && !errors.Is(err, webdav.ErrLocked) {
@@ -29,22 +33,22 @@ func handler(s shares) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, allowed := host.User(r)
 		if name == "" {
-			http.Error(w, "ไม่มีผู้ใช้", http.StatusForbidden)
+			http.Error(w, host.Tr(host.Lang(r), "No user"), http.StatusForbidden)
 			return
 		}
 		q := &request{readonly: readOnly(r)}
 		q.shares = slices.Concat(allowed, q.readonly)
 		share, _, _ := strings.Cut(strings.Trim(path.Clean("/"+r.URL.Path), "/"), "/")
 		switch r.Method {
-		case "PUT", "DELETE", "MKCOL", "MOVE", "LOCK", "PROPPATCH": // ชั้นไฟล์ก็ปฏิเสธ แต่ไลบรารีจะตอบ 404 หรือ 405 ซึ่งโปรแกรมเข้าใจผิด
+		case "PUT", "DELETE", "MKCOL", "MOVE", "LOCK", "PROPPATCH": // the file layer refuses too, but the library would answer 404 or 405, which programs misunderstand
 			if slices.Contains(q.readonly, share) {
-				http.Error(w, "ดูแชร์นี้ได้อย่างเดียว", http.StatusForbidden)
+				http.Error(w, host.Tr(host.Lang(r), "You can only view this share"), http.StatusForbidden)
 				return
 			}
 		}
 		switch r.Method {
 		case "PROPFIND":
-			// ไล่ทั้งดิสก์ในคำขอเดียวกินแรมไม่จำกัด โปรแกรมทั่วไปขอทีละชั้นอยู่แล้ว
+			// going through the whole disk in one request takes unlimited memory. Normal programs ask one level at a time anyway
 			switch strings.ToLower(r.Header.Get("Depth")) {
 			case "":
 				r.Header.Set("Depth", "1")
@@ -56,19 +60,19 @@ func handler(s shares) http.Handler {
 			}
 		case "GET", "HEAD":
 			if fi, err := s.Stat(context.WithValue(r.Context(), reqKey{}, q), r.URL.Path); err == nil && fi.IsDir() {
-				http.Error(w, "ที่อยู่นี้ใช้กับโปรแกรมที่รองรับ WebDAV ถ้าต้องการเปิดไฟล์ในเบราว์เซอร์ ให้เปิดหน้า TinyNAS", http.StatusOK)
+				http.Error(w, host.Tr(host.Lang(r), "This address is for programs that support WebDAV. To open files in a browser, use the TinyNAS page"), http.StatusOK)
 				return
 			}
-			w.Header().Set("Content-Security-Policy", "sandbox") // ไฟล์ HTML ในแชร์ต้องไม่รันสคริปต์ในนามผู้ใช้
+			w.Header().Set("Content-Security-Policy", "sandbox") // HTML files in a share must not run scripts as the user
 		case "PUT":
-			if r.Header.Get("Content-Range") != "" { // ถ้ารับไปทั้งอย่างนั้น ไฟล์จะเหลือแค่ท่อนเดียว
-				http.Error(w, "ส่งไฟล์เป็นท่อนไม่ได้", http.StatusBadRequest)
+			if r.Header.Get("Content-Range") != "" { // if it were accepted like that, only one part of the file would remain
+				http.Error(w, host.Tr(host.Lang(r), "Files can't be sent in parts"), http.StatusBadRequest)
 				return
 			}
 			q.body = &checkedBody{ReadCloser: r.Body, done: r.Body == http.NoBody}
 			r.Body = q.body
 			if n, err := strconv.ParseInt(r.Header.Get("X-OC-Mtime"), 10, 64); err == nil && n > 0 {
-				q.mtime = time.Unix(n, 0) // วันที่จริงของรูป แอปสำรองรูปหลายตัวส่งมา
+				q.mtime = time.Unix(n, 0) // the photo's real date, sent by many photo backup apps
 				w.Header().Set("X-OC-Mtime", "accepted")
 			}
 		}
@@ -76,7 +80,7 @@ func handler(s shares) http.Handler {
 	})
 }
 
-// readOnly คือแชร์ที่ดูได้อย่างเดียว TinyNAS ก่อน 0.10 ไม่ส่งเฮดเดอร์นี้
+// readOnly are the shares that can only be viewed. TinyNAS before 0.10 doesn't send this header
 func readOnly(r *http.Request) (names []string) {
 	if s, err := url.QueryUnescape(r.Header.Get("X-Tinynas-Readonly")); err == nil {
 		json.Unmarshal([]byte(s), &names)
@@ -86,6 +90,7 @@ func readOnly(r *http.Request) (names []string) {
 
 func main() {
 	c := host.Load()
+	host.Translations(manifest)
 	s := shares{}
 	for _, x := range c.Shares {
 		root, err := os.OpenRoot(x.Path)
@@ -94,7 +99,7 @@ func main() {
 		}
 		s[x.Name] = root
 	}
-	host.Status("ok", "พร้อมใช้ %d แชร์ เข้าด้วยชื่อผู้ใช้และรหัสของ NAS", len(s))
+	host.Status("ok", "%d share(s) ready. Sign in with your NAS user name and password", len(s))
 	if err := host.Serve(handler(s)); err != nil {
 		log.Fatal(err)
 	}

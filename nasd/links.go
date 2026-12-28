@@ -22,8 +22,8 @@ import (
 	"time"
 )
 
-// ลิงก์แชร์ชั่วคราว: คนที่มีลิงก์เปิดดูไฟล์หรือโฟลเดอร์นั้นได้โดยไม่ต้องมีบัญชี จนกว่าจะหมดอายุ
-// อ่านได้อย่างเดียว และใช้ได้เท่าที่คนสร้างยังมีสิทธิ์อยู่ ลิงก์สำหรับคนนอกบ้านวิ่งผ่านประตูใน funnel.go
+// Temporary share links: people with a link can open that file or folder without an account until it expires.
+// Read-only, and only as long as its creator still has access. Links for people outside go through the gate in funnel.go
 
 const (
 	linkPath    = "/_s/"
@@ -34,7 +34,7 @@ const (
 )
 
 type LinkConfig struct {
-	Public bool `json:"public,omitempty"` // คนนอกบ้านเปิดได้ผ่าน Tailscale Funnel
+	Public bool `json:"public,omitempty"` // people outside can open them through Tailscale Funnel
 }
 
 type Link struct {
@@ -69,7 +69,7 @@ func (l *Links) load() {
 	l.loaded = true
 }
 
-// change แก้รายการแล้วบันทึก เรียกเมื่อพูลเขียนได้เท่านั้น
+// change edits the list and saves it. Only call it when the pool is writable
 func (l *Links) change(edit func([]Link) ([]Link, error)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -111,7 +111,7 @@ func (c Config) linkAlive(l Link, now time.Time) bool {
 
 func (a *App) newLink(u User, share, rel string, days int) (Link, error) {
 	if days < 1 || days > linkMaxDays {
-		return Link{}, fmt.Errorf("ลิงก์มีอายุได้ 1-%d วัน", linkMaxDays)
+		return Link{}, fmt.Errorf("Links can last 1-%d days", linkMaxDays)
 	}
 	root, err := a.openFor(u, share, true)
 	if err != nil {
@@ -123,7 +123,7 @@ func (a *App) newLink(u User, share, rel string, days int) (Link, error) {
 		return Link{}, err
 	}
 	if !fi.IsDir() && !fi.Mode().IsRegular() {
-		return Link{}, errors.New("แชร์ได้เฉพาะไฟล์และโฟลเดอร์")
+		return Link{}, errors.New("Only files and folders can be shared")
 	}
 	now, c := time.Now(), a.config()
 	n := Link{ID: strings.ToLower(rand.Text()[:10]), Token: rand.Text(), Share: share, Path: rel, Dir: fi.IsDir(), By: u.Name,
@@ -131,7 +131,7 @@ func (a *App) newLink(u User, share, rel string, days int) (Link, error) {
 	return n, a.links.change(func(l []Link) ([]Link, error) {
 		l = slices.DeleteFunc(l, func(x Link) bool { return !c.linkAlive(x, now) })
 		if len(l) >= linksMax {
-			return nil, errors.New("มีลิงก์มากเกินไป ยกเลิกอันเก่าก่อน")
+			return nil, errors.New("Too many links. Cancel old ones first")
 		}
 		return append(l, n), nil
 	})
@@ -141,18 +141,18 @@ func (a *App) dropLink(match func(Link) bool) error {
 	return a.links.change(func(l []Link) ([]Link, error) {
 		n := len(l)
 		if l = slices.DeleteFunc(l, match); len(l) == n {
-			return nil, errors.New("ไม่พบลิงก์นี้ อาจหมดอายุไปแล้ว")
+			return nil, errors.New("This link can't be found. It may have expired")
 		}
 		return l, nil
 	})
 }
 
-// ---- หน้าที่คนนอกเห็น ----
+// ---- what outsiders see ----
 
 //go:embed web/link.html
 var linkHTML string
 
-var linkPage = template.Must(template.New("").Funcs(template.FuncMap{"size": niceSize, "day": niceDay}).Parse(linkHTML))
+var linkPage = template.Must(template.New("").Funcs(template.FuncMap{"size": niceSize}).Parse(linkHTML))
 
 func niceSize(n int64) string {
 	f, i := float64(n), 0
@@ -166,10 +166,14 @@ func niceSize(n int64) string {
 	return fmt.Sprintf("%.0f %s", f, u)
 }
 
-func niceDay(t int64) string {
-	m := []string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}
+func niceDay(lang string, t int64) string {
+	m := []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}
 	d := time.Unix(t, 0).In(time.FixedZone("", 7*3600))
-	return fmt.Sprintf("%d %s %d", d.Day(), m[d.Month()-1], d.Year()+543)
+	year := d.Year()
+	if lang == "th" {
+		year += 543
+	}
+	return fmt.Sprintf("%d %s %d", d.Day(), tr(lang, m[d.Month()-1]), year)
 }
 
 type linkItem struct {
@@ -187,7 +191,12 @@ type linkView struct {
 	Items           []linkItem
 	More            bool
 	Image, Playable string
+	Lang            string
 }
+
+func (v linkView) T(s string) string  { return tr(v.Lang, s) }
+func (v linkView) Day(t int64) string { return niceDay(v.Lang, t) }
+func (v linkView) Until() string      { return tr(v.Lang, "This link works until "+v.Day(v.Expires)) }
 
 func showLink(w http.ResponseWriter, code int, v linkView) {
 	h := w.Header()
@@ -195,21 +204,23 @@ func showLink(w http.ResponseWriter, code int, v linkView) {
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
 	h.Set("Cache-Control", "private, no-store")
 	w.WriteHeader(code)
+	v.Lang = okLang(pageLang(w))
 	linkPage.Execute(w, v)
 }
 
-// serveLink รับ /_s/<token>[/get|/zip]?p=<ที่อยู่ข้างใน> ใช้ทั้งในบ้านและหลังประตูสาธารณะ
+// serveLink handles /_s/<token>[/get|/zip]?p=<path inside>, at home and behind the public gate
 func (a *App) serveLink(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Robots-Tag", "noindex, nofollow")
+	h.Set(langHeader, a.lang(r))
 	token, what, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, linkPath), "/")
 	gone := func(code int, msg string) { showLink(w, code, linkView{Gone: msg}) }
 	_, _, mounted := a.pool.get()
 	if !mounted {
 		h.Set("Retry-After", "60")
-		gone(http.StatusServiceUnavailable, "NAS ยังไม่พร้อม ลองใหม่ในอีกสักครู่")
+		gone(http.StatusServiceUnavailable, "The NAS isn't ready yet. Try again in a moment")
 		return
 	}
 	a.files.RLock()
@@ -219,25 +230,25 @@ func (a *App) serveLink(w http.ResponseWriter, r *http.Request) {
 	if found := a.links.list(func(x Link) bool { return x.Token == token }); len(token) >= 20 && len(found) == 1 && c.linkAlive(found[0], time.Now()) {
 		l = found[0]
 	} else {
-		gone(http.StatusNotFound, "ลิงก์นี้หมดอายุหรือถูกยกเลิกแล้ว ขอลิงก์ใหม่จากคนที่ส่งให้คุณ")
+		gone(http.StatusNotFound, "This link has expired or was canceled. Ask the person who sent it for a new one")
 		return
 	}
 	sub, err := cleanRel(r.URL.Query().Get("p"))
 	hidden := slices.ContainsFunc(strings.Split(sub, "/"), func(s string) bool { return s != "." && strings.HasPrefix(s, ".") })
 	if err != nil || hidden || !l.Dir && sub != "." {
-		gone(http.StatusNotFound, "ไม่พบไฟล์นี้")
+		gone(http.StatusNotFound, "File not found")
 		return
 	}
 	root, err := openLive(l.Share)
 	if err != nil {
-		gone(http.StatusNotFound, "ไม่พบไฟล์นี้")
+		gone(http.StatusNotFound, "File not found")
 		return
 	}
 	defer root.Close()
-	if l.Dir { // เปิดที่โฟลเดอร์ของลิงก์ symlink จึงพาออกไปส่วนอื่นของแชร์ไม่ได้
+	if l.Dir { // opened at the link's folder, so symlinks can't lead to other parts of the share
 		in, err := root.OpenRoot(l.Path)
 		if err != nil {
-			gone(http.StatusNotFound, "โฟลเดอร์นี้ถูกย้ายหรือลบไปแล้ว")
+			gone(http.StatusNotFound, "This folder was moved or deleted")
 			return
 		}
 		defer in.Close()
@@ -247,7 +258,7 @@ func (a *App) serveLink(w http.ResponseWriter, r *http.Request) {
 	}
 	fi, err := root.Stat(sub)
 	if err != nil || !fi.IsDir() && !fi.Mode().IsRegular() {
-		gone(http.StatusNotFound, "ไฟล์นี้ถูกย้ายหรือลบไปแล้ว")
+		gone(http.StatusNotFound, "This file was moved or deleted")
 		return
 	}
 	name := path.Base(path.Join(l.Share, l.Path, sub))
@@ -264,16 +275,16 @@ func (a *App) serveLink(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case what == "get" && !fi.IsDir():
 		if err := a.getFile(w, r, root, sub); err != nil {
-			gone(http.StatusServiceUnavailable, "เปิดไฟล์นี้ไม่ได้")
+			gone(http.StatusServiceUnavailable, "Can't open this file")
 		}
 	case what == "zip" && fi.IsDir():
 		a.zipDir(w, r, root, sub, name)
 	case what != "":
-		gone(http.StatusNotFound, "ไม่พบหน้านี้")
+		gone(http.StatusNotFound, "Page not found")
 	case fi.IsDir():
 		ents, more, err := listDir(root, sub, false)
 		if err != nil {
-			gone(http.StatusServiceUnavailable, "เปิดโฟลเดอร์นี้ไม่ได้")
+			gone(http.StatusServiceUnavailable, "Can't open this folder")
 			return
 		}
 		slices.SortFunc(ents, func(a, b fileEntry) int {
@@ -312,7 +323,7 @@ func (a *App) serveLink(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// zipDir ส่งทั้งโฟลเดอร์เป็น zip แบบไม่บีบ อ่านจากดิสก์แล้วส่งเลย ไม่กินแรมหรือที่ว่าง
+// zipDir sends a whole folder as a zip without compression, straight from the disk, so it needs no memory or space
 func (a *App) zipDir(w http.ResponseWriter, r *http.Request, root *os.Root, dir, name string) {
 	_, done, err := a.transfers.begin(w)
 	if err != nil {
@@ -327,7 +338,7 @@ func (a *App) zipDir(w http.ResponseWriter, r *http.Request, root *os.Root, dir,
 	z := zip.NewWriter(w)
 	err = fs.WalkDir(root.FS(), dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == dir {
-			return nil // หายไประหว่างทาง
+			return nil // gone meanwhile
 		}
 		if d.Name()[0] == '.' {
 			if d.IsDir() {
@@ -362,7 +373,7 @@ func (a *App) zipDir(w http.ResponseWriter, r *http.Request, root *os.Root, dir,
 	if err == nil {
 		err = z.Close()
 	}
-	if err != nil { // ตัดสายให้ปลายทางรู้ว่าไฟล์ไม่ครบ
+	if err != nil { // cut the connection so the other side knows the file is incomplete
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -388,7 +399,7 @@ func (a *App) linkViews(keep func(Link) bool) []linkInfo {
 	return out
 }
 
-// publicLinks คือที่อยู่ที่คนนอกบ้านใช้ได้ ว่างถ้ายังไม่เปิดหรือยังใช้ไม่ได้
+// publicLinks is the address people outside can use, empty while it isn't open or doesn't work yet
 func (a *App) publicLinks() string {
 	if !a.config().Links.Public {
 		return ""
@@ -405,7 +416,7 @@ func (a *App) linkRoutes(m *http.ServeMux, post func(string, bool, func(http.Res
 		m.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			u, ok := a.fileUser(r)
 			if !ok {
-				http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+				deny(w)
 				return
 			}
 			var q linkReq
@@ -444,7 +455,7 @@ func (a *App) linkRoutes(m *http.ServeMux, post func(string, bool, func(http.Res
 	})
 	post("links/public", false, locked(func(q req) error {
 		if q.Enabled && a.vpn.status().State != "on" {
-			return errors.New("เปิด VPN ก่อน ลิงก์สำหรับคนนอกบ้านวิ่งผ่าน Tailscale")
+			return errors.New("Turn on VPN first. Links for people outside go through Tailscale")
 		}
 		return a.saveOnly(func(c *Config) error { c.Links.Public = q.Enabled; return nil })
 	}))
@@ -459,7 +470,7 @@ type linkReq struct {
 
 func (a *App) linkStatus(c Config) map[string]any {
 	all := a.linkViews(func(Link) bool { return true })
-	for i := range all { // ผู้ดูแลเห็นว่ามีอะไรบ้าง แต่ตัวลิงก์เป็นของคนสร้าง
+	for i := range all { // the admin sees what exists, but the link itself belongs to its creator
 		all[i].Token, all[i].URL = "", ""
 	}
 	m := map[string]any{"public": c.Links.Public, "all": all}

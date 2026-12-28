@@ -19,20 +19,20 @@ import (
 	"unsafe"
 )
 
-// จุดกู้คืนคือ snapshot อ่านอย่างเดียวของพูลทั้งก้อน อยู่นอกทุกแชร์ จึงมองไม่เห็นและลบไม่ได้ผ่าน SMB
+// A restore point is a read-only snapshot of the whole pool, outside every share, so it can't be seen or deleted over SMB
 const (
 	snapDir    = dataDir + "/.snapshots"
 	snapLayout = "20060102T150405Z"
 	keepHourly = 24
 	keepDaily  = 30
-	keepRecent = 24 // จุดล่าสุดที่เก็บเสมอ ไม่ว่าจะสร้างถี่แค่ไหน
-	keepAlways = 3  // จุดล่าสุดที่ไม่ลบแม้พื้นที่ใกล้เต็ม
+	keepRecent = 24 // the latest ones are always kept, however often they are made
+	keepAlways = 3  // the latest ones are not deleted even when space runs low
 	browseMax  = 2000
 )
 
 type Snapshots struct {
-	mu      sync.Mutex // สร้าง/ลบทีละอย่าง
-	lastGen string     // รุ่นของข้อมูลหลังสร้างจุดล่าสุด ใช้ข้ามเมื่อไม่มีอะไรเปลี่ยน
+	mu      sync.Mutex // one create or delete at a time
+	lastGen string     // the data's generation after the last restore point, used to skip when nothing changed
 	stMu    sync.Mutex
 	st      RestoreStatus
 	cancel  chan struct{}
@@ -53,12 +53,12 @@ func listSnapshots() (out []time.Time) {
 			out = append(out, t)
 		}
 	}
-	slices.SortFunc(out, func(a, b time.Time) int { return b.Compare(a) }) // ใหม่สุดก่อน
+	slices.SortFunc(out, func(a, b time.Time) int { return b.Compare(a) }) // newest first
 	return
 }
 
-// expired เลือกจุดที่ลบได้ โดยนับจุด ไม่เทียบกับเวลาปัจจุบัน
-// นาฬิกาที่เพี้ยนไปหลายปีจึงไม่ทำให้จุดกู้คืนหายหมด   snaps ต้องเรียงใหม่สุดก่อน
+// expired picks restore points to delete. It counts points and doesn't compare with the current time,
+// so a clock that is years off doesn't wipe them all. snaps must be sorted newest first
 func expired(snaps []time.Time) (out []time.Time) {
 	hours, days := map[string]bool{}, map[string]bool{}
 	for i, t := range snaps {
@@ -66,7 +66,7 @@ func expired(snaps []time.Time) (out []time.Time) {
 		keep := i < keepRecent
 		if hours[h] || len(hours) < keepHourly {
 			hours[h] = true
-			// เก็บจุดแรกของชั่วโมง: จุดที่กดสร้างรัว ๆ ทีหลังต้องไม่เบียดจุดก่อนเกิดเรื่อง
+			// keep the first of each hour: many made by hand later must not push out the one from before the accident
 			if i == len(snaps)-1 || snaps[i+1].Format("2006010215") != h {
 				keep = true
 			}
@@ -91,7 +91,7 @@ func poolGeneration() string {
 		return ""
 	}
 	gen := m[1]
-	for _, n := range nestedIn(dataDir) { // การเขียนใน subvolume ไม่ขยับรุ่นของตัวแม่
+	for _, n := range nestedIn(dataDir) { // writing in a subvolume doesn't move the generation of its parent
 		out, _ := output(30*time.Second, "/bin/btrfs", "subvolume", "show", dataDir+"/"+n)
 		if m := genRe.FindStringSubmatch(out); m != nil {
 			gen += " " + n + ":" + m[1]
@@ -100,12 +100,12 @@ func poolGeneration() string {
 	return gen
 }
 
-// create สร้างจุดกู้คืน force=false จะข้ามเมื่อไม่มีอะไรเปลี่ยนตั้งแต่จุดก่อน
+// create makes a restore point. force=false skips it when nothing changed since the last
 func (s *Snapshots) create(now time.Time, force bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if now.Year() < 2026 {
-		return errors.New("นาฬิกาของเครื่องยังไม่ตรง")
+		return errors.New("The machine's clock is not set yet")
 	}
 	if g := poolGeneration(); !force && g != "" && g == s.lastGen {
 		return nil
@@ -129,7 +129,7 @@ func btrfsSnapshot(args ...string) error {
 	return run(2*time.Minute, "/bin/btrfs", append([]string{"subvolume", "snapshot"}, args...)...)
 }
 
-// takeSnapshot: snapshot ของ Btrfs ไม่รวม subvolume ข้างใน แชร์ที่จำกัดพื้นที่จึงถ่ายแยกแล้ววางซ้อนในที่เดิม
+// takeSnapshot: a Btrfs snapshot doesn't include subvolumes inside, so shares with a limit are taken separately and put back in place
 func takeSnapshot(to string) error {
 	nested := nestedIn(dataDir)
 	if len(nested) == 0 {
@@ -174,7 +174,7 @@ func deleteSnapshot(t time.Time) error { return dropSnapshot(snapDir + "/" + t.F
 
 func (s *Snapshots) remove(id string) error {
 	if s.status().Running {
-		return errors.New("กำลังกู้คืนอยู่ รอให้เสร็จก่อน")
+		return errors.New("A restore is running. Wait for it to finish first")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,14 +189,14 @@ func (s *Snapshots) remove(id string) error {
 		}
 	}
 	if id != "all" {
-		return errors.New("ไม่พบจุดกู้คืนนี้")
+		return errors.New("This restore point can't be found")
 	}
 	return nil
 }
 
 func lowSpace(p PoolStatus) bool { return p.Total > 0 && p.Free*10 < p.Total }
 
-// reclaim ลบจุดเก่าสุดหนึ่งจุดเมื่อพื้นที่ใกล้เต็ม แล้วรอให้พื้นที่คืนจริงก่อนตัดสินใจรอบต่อไป
+// reclaim deletes the oldest restore point when space runs low, then waits for the space to really come back before deciding again
 func (s *Snapshots) reclaim(p PoolStatus) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -210,7 +210,7 @@ func (s *Snapshots) reclaim(p PoolStatus) error {
 	return run(10*time.Minute, "/bin/btrfs", "subvolume", "sync", dataDir)
 }
 
-// ---- เปิดดูและกู้คืน ----
+// ---- browsing and restoring ----
 
 type SnapEntry struct {
 	Name  string `json:"name"`
@@ -220,28 +220,28 @@ type SnapEntry struct {
 	State string `json:"state"` // same, changed, deleted
 }
 
-// cleanRel รับเฉพาะเส้นทางสัมพัทธ์ปกติ "" คือทั้งแชร์
+// cleanRel only accepts normal relative paths. "" is the whole share
 func cleanRel(p string) (string, error) {
 	if p == "" {
 		return ".", nil
 	}
 	if !filepath.IsLocal(p) || path.Clean(p) != p || strings.ContainsRune(p, 0) {
-		return "", errors.New("เส้นทางไม่ถูกต้อง")
+		return "", errors.New("Invalid path")
 	}
 	return p, nil
 }
 
-// openSnapShare เปิดโฟลเดอร์แชร์ในจุดกู้คืน os.Root กันการหลุดออกนอกโฟลเดอร์แม้ผ่าน symlink
+// openSnapShare opens a share's folder in a restore point. os.Root keeps it inside the folder even through symlinks
 func openSnapShare(id, share string) (*os.Root, error) {
 	if _, err := time.Parse(snapLayout, id); err != nil {
-		return nil, errors.New("ไม่พบจุดกู้คืนนี้")
+		return nil, errors.New("This restore point can't be found")
 	}
 	if err := checkShareName(share); err != nil {
 		return nil, err
 	}
 	r, err := os.OpenRoot(snapDir + "/" + id + "/" + share)
 	if err != nil {
-		return nil, errors.New("แชร์นี้ยังไม่มีในจุดกู้คืนที่เลือก")
+		return nil, errors.New("This share didn't exist yet at the chosen restore point")
 	}
 	return r, nil
 }
@@ -249,7 +249,7 @@ func openSnapShare(id, share string) (*os.Root, error) {
 func browse(snap, live *os.Root, rel string) (out []SnapEntry, more bool, err error) {
 	d, err := snap.Open(rel)
 	if err != nil {
-		return nil, false, errors.New("ไม่พบโฟลเดอร์นี้")
+		return nil, false, errors.New("This folder can't be found")
 	}
 	defer d.Close()
 	ents, err := d.ReadDir(browseMax + 1)
@@ -289,7 +289,7 @@ func browse(snap, live *os.Root, rel string) (out []SnapEntry, more bool, err er
 
 var labelRe = regexp.MustCompile(`^[0-9][0-9 .-]{0,19}$`)
 
-// restoreName ตั้งชื่อสำเนา โดยไม่ให้ยาวเกิน 255 ไบต์และไม่ตัดกลางตัวอักษร
+// restoreName names a copy, within 255 bytes and without cutting a character in half
 func restoreName(name, label string, dir bool, n int) string {
 	ext := ""
 	if !dir {
@@ -297,9 +297,9 @@ func restoreName(name, label string, dir bool, n int) string {
 			ext = ""
 		}
 	}
-	suffix := " (กู้คืน " + label + ")"
+	suffix := " (restored " + label + ")"
 	if n > 0 {
-		suffix = " (กู้คืน " + label + " #" + strconv.Itoa(n+1) + ")"
+		suffix = " (restored " + label + " #" + strconv.Itoa(n+1) + ")"
 	}
 	base := strings.TrimSuffix(name, ext)
 	for len(base)+len(suffix)+len(ext) > 255 {
@@ -309,11 +309,11 @@ func restoreName(name, label string, dir bool, n int) string {
 	return base + suffix + ext
 }
 
-// restoreTarget เลือกปลายทางที่ยังไม่มีของอยู่ จึงไม่มีทางเขียนทับ
+// restoreTarget picks a destination where nothing exists, so nothing can be overwritten
 func restoreTarget(live *os.Root, share, rel, label string, dir bool) (string, error) {
 	if rel != "." {
 		if _, err := live.Lstat(rel); errors.Is(err, fs.ErrNotExist) {
-			return rel, nil // ถูกลบไปแล้ว: คืนที่เดิม
+			return rel, nil // it was deleted: put it back in place
 		}
 	}
 	parent, name := path.Dir(rel), path.Base(rel)
@@ -326,7 +326,7 @@ func restoreTarget(live *os.Root, share, rel, label string, dir bool) (string, e
 			return t, nil
 		}
 	}
-	return "", errors.New("มีสำเนาที่กู้คืนไว้มากเกินไป")
+	return "", errors.New("There are too many restored copies")
 }
 
 func (s *Snapshots) status() RestoreStatus {
@@ -337,7 +337,7 @@ func (s *Snapshots) status() RestoreStatus {
 
 func (s *Snapshots) restore(id, share, rel, label string) error {
 	if !labelRe.MatchString(label) {
-		return errors.New("ป้ายเวลาไม่ถูกต้อง")
+		return errors.New("Invalid time label")
 	}
 	rel, err := cleanRel(rel)
 	if err != nil {
@@ -350,7 +350,7 @@ func (s *Snapshots) restore(id, share, rel, label string) error {
 	live, err := openLive(share)
 	if err != nil {
 		snap.Close()
-		return errors.New("ไม่พบโฟลเดอร์ของแชร์นี้")
+		return errors.New("This share's folder can't be found")
 	}
 	fi, err := snap.Lstat(rel)
 	var target string
@@ -360,7 +360,7 @@ func (s *Snapshots) restore(id, share, rel, label string) error {
 	s.stMu.Lock()
 	defer s.stMu.Unlock()
 	if err == nil && s.st.Running {
-		err = errors.New("กำลังกู้คืนรายการอื่นอยู่")
+		err = errors.New("Another item is being restored")
 	}
 	if err != nil {
 		snap.Close()
@@ -390,7 +390,7 @@ func (s *Snapshots) restore(id, share, rel, label string) error {
 	return nil
 }
 
-// stop ยกเลิกการกู้คืนก่อนปิดเครื่อง ไฟล์ที่คัดลอกเสร็จแล้วยังอยู่
+// stop cancels a restore before shutdown. Files already copied stay
 func (s *Snapshots) stop() {
 	s.stMu.Lock()
 	if s.st.Running && s.cancel != nil {
@@ -414,7 +414,7 @@ func mkParents(r *os.Root, dir string) error {
 	}
 	if fi, err := r.Lstat(dir); err == nil {
 		if !fi.IsDir() {
-			return errors.New("โฟลเดอร์เดิมกลายเป็นไฟล์ไปแล้ว")
+			return errors.New("The original folder has been replaced by a file")
 		}
 		return nil
 	}
@@ -430,7 +430,7 @@ func mkParents(r *os.Root, dir string) error {
 func (s *Snapshots) copyTree(src, dst *os.Root, from, to string, cancel <-chan struct{}) error {
 	select {
 	case <-cancel:
-		return errors.New("ถูกยกเลิก")
+		return errors.New("Canceled")
 	default:
 	}
 	in, err := src.Open(from)
@@ -447,7 +447,7 @@ func (s *Snapshots) copyTree(src, dst *os.Root, from, to string, cancel <-chan s
 			return nil
 		}
 		if err := copyFile(in, fi, dst, to); err != nil {
-			dst.Remove(to) // ไม่เหลือไฟล์ครึ่ง ๆ กลาง ๆ
+			dst.Remove(to) // leave no half-written file
 			return fmt.Errorf("%s: %w", to, err)
 		}
 		s.stMu.Lock()
@@ -488,7 +488,7 @@ func copyFile(in *os.File, fi fs.FileInfo, dst *os.Root, to string) error {
 		return err
 	}
 	defer out.Close()
-	// FICLONE: ใช้บล็อกข้อมูลร่วมกับจุดกู้คืน จึงเสร็จทันทีและไม่กินพื้นที่เพิ่ม
+	// FICLONE: shares data blocks with the restore point, so it is instant and takes no extra space
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, out.Fd(), 0x40049409, in.Fd()); e != 0 {
 		if _, err := io.Copy(out, in); err != nil {
 			return err
@@ -497,7 +497,7 @@ func copyFile(in *os.File, fi fs.FileInfo, dst *os.Root, to string) error {
 	return copyMeta(in, out, fi)
 }
 
-// copyMeta คัดลอกเจ้าของ เวลา และ xattr (ksmbd เก็บคุณสมบัติไฟล์ของ Windows ไว้ใน xattr)
+// copyMeta copies the owner, times and xattrs (ksmbd keeps Windows file attributes in xattrs)
 func copyMeta(in, out *os.File, fi fs.FileInfo) error {
 	if err := out.Chown(nasID, nasID); err != nil {
 		return err

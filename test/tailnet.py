@@ -1,10 +1,10 @@
-"""เครือข่าย VPN จำลองในเครื่อง: Headscale + DERP + เครื่องลูกข่าย tailscaled (โหมด userspace)
-ต้องมี .cache/hs/headscale และ .cache/tsbin/{tailscaled,tailscale,derper}  ต้องใช้ root เพื่อเพิ่ม IP 10.0.2.2 ที่ lo"""
+"""Fake VPN on this machine: Headscale + DERP + tailscaled clients (userspace mode)
+Needs .cache/hs/headscale and .cache/tsbin/{tailscaled,tailscale,derper}  Needs root to add the IP 10.0.2.2 to lo"""
 import fcntl, json, os, re, socket, struct, subprocess, threading, time
 from vm import ROOT, free_port
 
 HS, BIN = os.path.join(ROOT, ".cache/hs/headscale"), os.path.join(ROOT, ".cache/tsbin/")
-HOST = "10.0.2.2"  # ที่อยู่ของเครื่องแม่เมื่อมองจากใน VM
+HOST = "10.0.2.2"  # the host's address as seen from the VM
 
 def add_lo_addr():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -61,7 +61,7 @@ policy: {{mode: database}}
         return json.loads(r.stdout) if r.stdout.strip() else None
 
     def allow_funnel(self, on=True):
-        """แทนการกดอนุญาต Funnel ในหน้าเว็บของ Tailscale (ดู testca.sh)"""
+        """Stands in for allowing Funnel on the Tailscale website (see testca.sh)"""
         with open(self.w + "/policy.json", "w") as f:
             json.dump(dict(acls=[dict(action="accept", src=["*"], dst=["*:*"])], nodeAttrs=[dict(target=["*"], attr=["randomize-client-port"])] if on else []), f)
         subprocess.run([HS, "-c", self.w + "/hs.yaml", "policy", "set", "-f", f.name], check=True, capture_output=True)
@@ -75,18 +75,18 @@ policy: {{mode: database}}
         subprocess.run([BIN + "tailscale", "--socket", self.sock, "up", "--login-server", self.url, "--authkey", k, "--hostname", "phone"], check=True, timeout=40)
 
     def approve(self, url):
-        """ทำแทนคนที่กดลิงก์เข้าสู่ระบบ"""
+        """Stands in for the person who opens the sign-in link"""
         self.hs("auth", "register", "--user", "home", "--auth-id", url.rsplit("/", 1)[1])
 
     def dial(self, ip, port, timeout=15):
         s = socket.create_connection(("127.0.0.1", self.socks), timeout)
         s.sendall(b"\5\1\0"); s.recv(2)
         s.sendall(b"\5\1\0\1" + socket.inet_aton(ip) + struct.pack(">H", port)); r = s.recv(10)
-        if len(r) < 2 or r[1]: s.close(); raise ConnectionError(f"VPN ต่อ {ip}:{port} ไม่ได้")
+        if len(r) < 2 or r[1]: s.close(); raise ConnectionError(f"VPN can't reach {ip}:{port} at all")
         return s
 
     def forward(self, ip, port):
-        """เปิดพอร์ตในเครื่องที่ส่งต่อผ่าน VPN ให้ smbclient และ urllib ใช้"""
+        """Opens a local port that forwards over the VPN for smbclient and urllib"""
         l = socket.create_server(("127.0.0.1", 0))
         def pipe(a, b):
             try:
@@ -98,9 +98,9 @@ policy: {{mode: database}}
         def loop():
             while True:
                 c, _ = l.accept()
-                for left in (2, 1, 0):  # SOCKS ของ tailscaled เลิกต่อใน 5 วินาที แต่มือถือจริงส่ง SYN ซ้ำนานกว่านั้น
+                for left in (2, 1, 0):  # SOCKS in tailscaled gives up after 5 seconds, but a real phone keeps retrying SYN for longer
                     try: r = self.dial(ip, port); break
-                    except OSError as e: print(f"  ต่อ {ip}:{port} ผ่าน VPN ไม่ได้: {e!r}", flush=True); r = None
+                    except OSError as e: print(f"  connecting to {ip}:{port} over VPN failed: {e!r}", flush=True); r = None
                 if not r: c.close(); continue
                 r.settimeout(None)
                 for x in ((c, r), (r, c)): threading.Thread(target=pipe, args=x, daemon=True).start()

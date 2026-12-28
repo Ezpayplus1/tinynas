@@ -37,43 +37,43 @@ func TestFilesAccess(t *testing.T) {
 		t.Error("put", w.Code)
 	}
 	if w := filesReq(a, "POST", "/api/files/put?share=docs&name=x", "x", "text/plain", "", lan); w.Code != 415 {
-		t.Error("ฟอร์มจากเว็บอื่นต้องไม่ผ่าน", w.Code)
+		t.Error("a form from another website must not pass", w.Code)
 	}
 	login := func(name, pw, from string) string {
 		w := filesReq(a, "POST", "/api/files/login", `{"name":"`+name+`","password":"`+pw+`"}`, js, "", from)
 		return strings.Split(w.Header().Get("Set-Cookie"), ";")[0]
 	}
 	if login("ann", "", lan) != "" || login("", "", lan) != "" || login("ghost", "", lan) != "" || login("ann", "password2", lan) != "" {
-		t.Fatal("เข้าได้ทั้งที่ไม่ควร")
+		t.Fatal("got in but should not")
 	}
 	if login("ann", "password1", vpn) != "" {
-		t.Fatal("ยังไม่เปิดสิทธิ์ VPN ห้ามเข้าผ่าน VPN")
+		t.Fatal("without VPN rights, no sign-in over VPN")
 	}
 	c := login(" Ann", "password1", lan)
 	me := func(from string) int { return filesReq(a, "GET", "/api/files/me", "", "", c, from).Code }
 	if c == "" || me(lan) != 200 || me(vpn) != 401 {
-		t.Fatal("เซสชันจากในบ้านต้องใช้ผ่าน VPN ไม่ได้ถ้าไม่มีสิทธิ์")
+		t.Fatal("a session from home must not work over VPN without the right")
 	}
 	if a.cfg.setUserVPN("ann", true); me(vpn) != 200 {
-		t.Fatal("เปิดสิทธิ์แล้วต้องใช้ได้")
+		t.Fatal("must work after the right is given")
 	}
 	if w := filesReq(a, "GET", "/api/files/me", "", "", c, lan); strings.Contains(w.Body.String(), "bobs") {
 		t.Fatal(w.Body)
 	}
 	if w := filesReq(a, "GET", "/api/status", "", "", strings.Replace(c, "u=", "s=", 1), lan); w.Code != 401 {
-		t.Fatal("โทเคนผู้ใช้ต้องใช้เป็นผู้ดูแลไม่ได้")
+		t.Fatal("a user token must not work as admin")
 	}
-	if w := filesReq(a, "GET", "/api/files/list?share=docs", "", "", c, lan); w.Code != 400 || !strings.Contains(w.Body.String(), "ยังไม่พร้อม") {
-		t.Fatal("ยังไม่เปิดดิสก์ ห้ามเขียนลงแรม", w.Body)
+	if w := filesReq(a, "GET", "/api/files/list?share=docs", "", "", c, lan); w.Code != 400 || !strings.Contains(w.Body.String(), "isn't ready yet") {
+		t.Fatal("disk not open yet, must not write to memory", w.Body)
 	}
 	if a.cfg.putUser("ann", "password9"); me(lan) != 401 {
-		t.Fatal("เปลี่ยนรหัสแล้วต้องหลุด")
+		t.Fatal("changing the password must sign out")
 	}
 }
 
 func TestReceiveFile(t *testing.T) {
 	if os.Getuid() != 0 {
-		t.Skip("ต้องเป็น root เพื่อเปลี่ยนเจ้าของไฟล์")
+		t.Skip("must be root to change file owners")
 	}
 	d := t.TempDir()
 	os.Mkdir(d+"/s", 0755)
@@ -89,16 +89,16 @@ func TestReceiveFile(t *testing.T) {
 		}
 	}
 	if b, _ := os.ReadFile(d + "/s/a.jpg"); string(b) != "0" {
-		t.Fatal("ไฟล์แรกถูกทับ")
+		t.Fatal("the first file was overwritten")
 	}
 	if _, err := put(".", "short", "abc", 9); err == nil {
-		t.Fatal("ไฟล์ไม่ครบต้องไม่ผ่าน")
+		t.Fatal("an incomplete file must not pass")
 	}
 	if _, err := put("up", "x", "abc", 3); err == nil {
-		t.Fatal("symlink ออกนอกแชร์")
+		t.Fatal("symlink out of the share")
 	}
 	if _, _, err := listDir(root, "up", false); err == nil {
-		t.Fatal("อ่านนอกแชร์ได้")
+		t.Fatal("could read outside the share")
 	}
 	if got, _ := put(".", "../../etc/x", "abc", 3); strings.Contains(got, "/") || got == "" {
 		t.Fatal(got)
@@ -106,30 +106,30 @@ func TestReceiveFile(t *testing.T) {
 	ents, _ := os.ReadDir(d + "/s")
 	for _, e := range ents {
 		if strings.HasPrefix(e.Name(), uploadPrefix) {
-			t.Fatal("เหลือไฟล์ชั่วคราว")
+			t.Fatal("temporary file left behind")
 		}
 	}
 	if err := renameTo(root, "a.jpg", "a (2).jpg"); err == nil {
-		t.Fatal("เปลี่ยนชื่อทับได้")
+		t.Fatal("rename overwrote a file")
 	}
 	if err := renameTo(root, "a.jpg", "../b.jpg"); err == nil {
-		t.Fatal("ย้ายออกนอกแชร์ได้")
+		t.Fatal("could move out of the share")
 	}
 	if makeDir(root, ".", "one") != nil || makeDir(root, ".", "one") == nil || makeDir(root, ".", "two") != nil || renameTo(root, "one", "two") == nil || renameTo(root, "one", "three") != nil {
-		t.Fatal("โฟลเดอร์")
+		t.Fatal("folder")
 	}
 	if err := root.RemoveAll("up"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(d + "/secret"); err != nil {
-		t.Fatal("ลบ symlink แล้วไฟล์ปลายทางหาย")
+		t.Fatal("deleting a symlink deleted its target")
 	}
 	old := d + "/s/" + uploadPrefix + "OLD"
 	os.WriteFile(old, nil, 0600)
 	os.Chtimes(old, time.Now(), time.Now().Add(-72*time.Hour))
 	l, _, _ := listDir(root, ".", false)
 	if _, err := os.Stat(old); err == nil || len(l) < 4 {
-		t.Fatal("ไฟล์ค้างเก่าต้องถูกเก็บกวาด", l)
+		t.Fatal("old partial files must be cleaned up", l)
 	}
 }
 
@@ -157,7 +157,7 @@ func TestFileNamesAndHeaders(t *testing.T) {
 		t.Error(h)
 	}
 	if !bytes.Contains(filesHTML, []byte("textContent")) || bytes.Contains(filesHTML, []byte("innerHTML")) {
-		t.Error("หน้าไฟล์ต้องไม่ใช้ innerHTML")
+		t.Error("the files page must not use innerHTML")
 	}
 }
 
@@ -181,30 +181,30 @@ func TestMoveFiles(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	if r("b/1.txt") != "one" || r("b/2.txt") != "keep" || r("b/2 (2).txt") != "two" || r("b/v1.2 (2)/in") != "in" || r("a/1.txt") != "" {
-		t.Fatal("ย้ายผิดหรือทับของเดิม")
+		t.Fatal("moved wrongly or overwrote something")
 	}
 	for _, c := range []struct {
 		why, dir string
 		paths    []string
 	}{
-		{"ที่เดิม", ".", []string{"1.txt"}}, {"ที่เดิมผ่านเส้นทางย่อย", "x", []string{"x/v1.2"}}, {"เข้าไปในตัวเอง", "x", []string{"x"}}, {"เข้าไปในชั้นลึก", "x/v1.2", []string{"x"}},
-		{"ปลายทางไม่มี", "none", []string{"1.txt"}}, {"ปลายทางเป็นไฟล์", "2.txt", []string{"1.txt"}}, {"ตัวแชร์", "x", []string{"."}}, {"ตัวแชร์", "x", []string{""}},
-		{"ออกนอกแชร์", "x", []string{"../secret"}}, {"ไม่มีไฟล์", "x", []string{"none"}}, {"ไม่ได้เลือก", "x", nil}, {"เส้นทางเสียหนึ่งตัว", "x", []string{"1.txt", "../secret"}},
+		{"same place", ".", []string{"1.txt"}}, {"same place through a subpath", "x", []string{"x/v1.2"}}, {"into itself", "x", []string{"x"}}, {"into a deeper folder of itself", "x/v1.2", []string{"x"}},
+		{"no such destination", "none", []string{"1.txt"}}, {"destination is a file", "2.txt", []string{"1.txt"}}, {"the share itself", "x", []string{"."}}, {"the share itself", "x", []string{""}},
+		{"out of the share", "x", []string{"../secret"}}, {"no such file", "x", []string{"none"}}, {"nothing chosen", "x", nil}, {"one bad path", "x", []string{"1.txt", "../secret"}},
 	} {
 		if got, err := moveAll(b, c.paths, b, c.dir, 1<<40); err == nil {
 			t.Error(c.why, got)
 		}
 	}
 	if r("b/1.txt") != "one" || r("secret") != "top" {
-		t.Fatal("คำสั่งที่ถูกปฏิเสธต้องไม่แตะไฟล์")
+		t.Fatal("a refused command must not touch files")
 	}
 	if _, err := moveAll(b, []string{"1.txt"}, a, "up", 1<<40); err == nil {
-		t.Fatal("ปลายทางเป็นลิงก์ออกนอกแชร์")
+		t.Fatal("destination is a link out of the share")
 	}
 	if _, err := moveAll(a, []string{"up/secret"}, b, ".", 1<<40); err == nil {
-		t.Fatal("ต้นทางผ่านลิงก์ออกนอกแชร์")
+		t.Fatal("source goes through a link out of the share")
 	}
-	if _, err := moveAll(b, []string{"1.txt", "none"}, a, ".", 1<<40); err == nil || !strings.Contains(err.Error(), "1 จาก 2") || r("a/1.txt") != "one" {
+	if _, err := moveAll(b, []string{"1.txt", "none"}, a, ".", 1<<40); err == nil || !strings.Contains(err.Error(), "1 of 2") || r("a/1.txt") != "one" {
 		t.Fatal(err)
 	}
 }
@@ -229,19 +229,19 @@ func TestDescribe(t *testing.T) {
 		t.Fatalf("%+v %v", i, err)
 	}
 	if i, err := describe(context.Background(), root, "p", func() bool { return true }); err != nil || !i.Partial {
-		t.Fatalf("NAS กำลังปิดต้องหยุดนับ %+v %v", i, err)
+		t.Fatalf("must stop counting when the NAS shuts down %+v %v", i, err)
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	stop()
 	if _, err := describe(ctx, root, "p", no); err == nil {
-		t.Fatal("ผู้ใช้ปิดหน้าต่างแล้วต้องหยุด")
+		t.Fatal("must stop when the user closes the window")
 	}
 	if _, err := describe(context.Background(), root, "p/out", no); err == nil {
-		t.Fatal("ลิงก์ออกนอกแชร์")
+		t.Fatal("link out of the share")
 	}
 }
 
-// ทุกคำสั่งที่เปลี่ยนไฟล์ต้องถูกปฏิเสธที่เซิร์ฟเวอร์ ไม่ใช่แค่ซ่อนปุ่ม
+// the server must refuse every command that changes files, not only hide the buttons
 func TestReadOnlyUser(t *testing.T) {
 	const js, lan = "application/json", "192.168.1.9"
 	a := testApp()
@@ -252,24 +252,24 @@ func TestReadOnlyUser(t *testing.T) {
 	if w := filesReq(a, "GET", "/api/files/me", "", "", c, lan); !strings.Contains(w.Body.String(), `"shares":["mine","look"]`) || !strings.Contains(w.Body.String(), `"view":["look"]`) {
 		t.Fatal(w.Body)
 	}
-	// พูลยังไม่เปิดในเทสต์นี้ คำขอที่ผ่านด่านสิทธิ์จึงได้ "ยังไม่พร้อม"
+	// the pool isn't open in this test, so requests that pass the access check get "isn't ready yet"
 	for _, p := range []string{"list", "get", "info"} {
-		if w := filesReq(a, "GET", "/api/files/"+p+"?share=look&path=x", "", "", c, lan); !strings.Contains(w.Body.String(), "ยังไม่พร้อม") {
+		if w := filesReq(a, "GET", "/api/files/"+p+"?share=look&path=x", "", "", c, lan); !strings.Contains(w.Body.String(), "isn't ready yet") {
 			t.Error(p, w.Body)
 		}
-		if w := filesReq(a, "GET", "/api/files/"+p+"?share=no&path=x", "", "", c, lan); !strings.Contains(w.Body.String(), "ไม่มีสิทธิ์") {
+		if w := filesReq(a, "GET", "/api/files/"+p+"?share=no&path=x", "", "", c, lan); !strings.Contains(w.Body.String(), "don't have access") {
 			t.Error(p, w.Body)
 		}
 	}
 	for _, p := range []string{"mkdir", "rename", "delete", "move"} {
-		if w := filesReq(a, "POST", "/api/files/"+p, `{"share":"look","path":"x","name":"y","paths":["x"],"to":"mine"}`, js, c, lan); w.Code != 400 || !strings.Contains(w.Body.String(), "ได้อย่างเดียว") {
+		if w := filesReq(a, "POST", "/api/files/"+p, `{"share":"look","path":"x","name":"y","paths":["x"],"to":"mine"}`, js, c, lan); w.Code != 400 || !strings.Contains(w.Body.String(), "only view") {
 			t.Error(p, w.Code, w.Body)
 		}
 	}
-	if w := filesReq(a, "POST", "/api/files/put?share=look&name=x", "x", "application/octet-stream", c, lan); w.Code != 400 || !strings.Contains(w.Body.String(), "ได้อย่างเดียว") {
+	if w := filesReq(a, "POST", "/api/files/put?share=look&name=x", "x", "application/octet-stream", c, lan); w.Code != 400 || !strings.Contains(w.Body.String(), "only view") {
 		t.Error("put", w.Code, w.Body)
 	}
-	for share, why := range map[string]string{"look": "ได้อย่างเดียว", "no": "ไม่มีสิทธิ์", "": "ไม่มีสิทธิ์"} {
+	for share, why := range map[string]string{"look": "only view", "no": "don't have access", "": "don't have access"} {
 		if _, err := a.openFor(a.cfg.Users[0], share, true); err == nil || !strings.Contains(err.Error(), why) {
 			t.Error(share, err)
 		}

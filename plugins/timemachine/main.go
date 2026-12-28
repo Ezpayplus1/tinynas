@@ -1,5 +1,5 @@
-// ปลั๊กอิน Time Machine: เตรียมค่าให้ smbd ของ Samba ซึ่งรันแบบไม่ใช่ root ที่พอร์ต 10445 แล้วประกาศตัวให้ Mac ในบ้านเห็น
-// SMB ปกติของ TinyNAS (ksmbd ที่พอร์ต 445) ยังไม่มีส่วนขยายที่ Time Machine ต้องใช้ จึงแยกมาไว้ที่นี่
+// The Time Machine plugin: prepares Samba's smbd, which runs without root on port 10445, and announces it to Macs at home.
+// TinyNAS's normal SMB (ksmbd on port 445) doesn't have the extensions Time Machine needs yet, so it is separate here
 package main
 
 import (
@@ -95,7 +95,7 @@ func oneLine(s string) string {
 	if s = strings.TrimSpace(s); s == "" {
 		return "TinyNAS"
 	}
-	for len(s) > 60 { // ชื่อใน DNS ยาวได้ 63 ไบต์
+	for len(s) > 60 { // a DNS name can be 63 bytes long
 		_, n := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-n]
 	}
@@ -118,7 +118,7 @@ func main() {
 	c := host.Load()
 	pw, name, size := c.Settings["password"], oneLine(c.Settings["name"]), c.Int("size")
 	if len([]rune(pw)) < 8 {
-		log.Fatal("รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร")
+		log.Fatal("The password must be at least 8 characters long")
 	}
 	for _, d := range []string{disk, "/data/samba", "/run/private", "/run/lock", "/run/lock/ncalrpc"} {
 		if err := os.MkdirAll(d, 0700); err != nil {
@@ -146,13 +146,13 @@ func main() {
 	go ad.run()
 	go func() {
 		for ; ; time.Sleep(10 * time.Minute) {
-			host.Status("ok", "ใน Mac เลือกดิสก์ %s ของ “%s” ใช้ไป %.1f จาก %d GB", share, name, float64(usage())/1e9, size)
+			host.Status("ok", "On the Mac, choose the disk %s from “%s”. Used %.1f of %d GB", share, name, float64(usage())/1e9, size)
 		}
 	}()
 	select {
 	case err := <-done:
 		ad.bye()
-		log.Fatal("smbd หยุดทำงาน: ", err)
+		log.Fatal("smbd stopped: ", err)
 	case <-host.Stop():
 		ad.bye()
 		smbd.Process.Signal(syscall.SIGTERM)

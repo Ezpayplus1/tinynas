@@ -51,9 +51,9 @@ func TestEveryPostNeedsLogin(t *testing.T) {
 
 func TestSetupOnlyOnceAndLogin(t *testing.T) {
 	a := testApp()
-	a.fatal = "ยังไม่พร้อม"
+	a.fatal = "isn't ready yet"
 	if call(a, "POST", "/api/setup", `{"password":"longenough"}`, "").Code == 200 {
-		t.Fatal("ห้ามตั้งค่าตอนระบบยังไม่พร้อม")
+		t.Fatal("no setup while the system isn't ready")
 	}
 	a.fatal = ""
 	w := call(a, "POST", "/api/setup", `{"password":"longenough"}`, "")
@@ -62,16 +62,16 @@ func TestSetupOnlyOnceAndLogin(t *testing.T) {
 	}
 	c := strings.Split(w.Header().Get("Set-Cookie"), ";")[0]
 	if call(a, "POST", "/api/setup", `{"password":"attacker1"}`, "").Code == 200 {
-		t.Fatal("ตั้งค่าซ้ำได้")
+		t.Fatal("setup worked twice")
 	}
 	if call(a, "POST", "/api/login", `{"password":"nope nope"}`, "").Code == 200 {
-		t.Fatal("รหัสผิดเข้าได้")
+		t.Fatal("signed in with a wrong password")
 	}
 	if w := call(a, "POST", "/api/user", `{"name":"ann","password":"password1"}`, c); w.Code != 200 {
 		t.Fatal(w.Body)
 	}
 	if w := call(a, "GET", "/api/status", "", c); w.Code != 200 || strings.Contains(w.Body.String(), "nt_hash") || strings.Contains(w.Body.String(), a.cfg.Users[0].NTHash) {
-		t.Fatal("สถานะต้องไม่มีแฮช", w.Body)
+		t.Fatal("the status must not contain hashes", w.Body)
 	}
 }
 
@@ -79,7 +79,7 @@ func TestSaveFailureChangesNothing(t *testing.T) {
 	a := testApp()
 	a.save = func(Config) error { return http.ErrAbortHandler }
 	if a.update(false, func(c *Config) error { return c.putUser("ann", "password1") }) == nil || len(a.cfg.Users) != 0 {
-		t.Fatal("บันทึกไม่ได้แต่ค่าเปลี่ยน")
+		t.Fatal("could not save but the value changed")
 	}
 }
 
@@ -91,29 +91,29 @@ func TestLastUserOfShare(t *testing.T) {
 	c.putShare(Share{Name: "both", Users: []string{"ann", "bob"}})
 	d := c.clone()
 	if d.deleteUser("ann") == nil {
-		t.Fatal("แชร์จะกลายเป็นเปิดให้ทุกคน")
+		t.Fatal("the share would become open to everyone")
 	}
 	d = c.clone()
 	if err := d.deleteUser("bob"); err != nil || len(d.Shares[1].Users) != 1 || len(c.Shares[1].Users) != 2 {
 		t.Fatal(err, d, c)
 	}
 	if _, err := c.putShare(Share{Name: "MINE"}); err == nil {
-		t.Fatal("ชื่อซ้ำต่างตัวพิมพ์")
+		t.Fatal("same name in other letter case")
 	}
 	if _, err := c.putShare(Share{Name: "x", Users: []string{"ghost"}}); err == nil {
-		t.Fatal("ผู้ใช้ไม่มีจริง")
+		t.Fatal("no such user")
 	}
 	if _, err := c.putShare(Share{Name: "x", Readers: []string{"ghost"}}); err == nil {
-		t.Fatal("ผู้ใช้ไม่มีจริง")
+		t.Fatal("no such user")
 	}
 	if _, err := c.putShare(Share{Name: "x", Users: []string{"ann"}, Readers: []string{"ann"}}); err == nil {
-		t.Fatal("คนเดียวมีสองสิทธิ์")
+		t.Fatal("one person with two kinds of access")
 	}
 	c.putShare(Share{Name: "mine", Readers: []string{"ann"}})
 	c.putShare(Share{Name: "both", Users: []string{"ann"}, Readers: []string{"bob"}})
 	d = c.clone()
 	if d.deleteUser("ann") == nil {
-		t.Fatal("คนดูคนเดียวของแชร์ ลบแล้วแชร์จะเปิดให้ทุกคน")
+		t.Fatal("the only viewer of a share: deleting them would open it to everyone")
 	}
 	d = c.clone()
 	if err := d.deleteUser("bob"); err != nil || len(d.Shares[1].Readers) != 0 || len(c.Shares[1].Readers) != 1 || !d.Shares[1].canWrite("ann") {
@@ -126,7 +126,7 @@ func TestUserVPNDefaultsOffAndSurvivesPasswordChange(t *testing.T) {
 	c.putUser("ann", "password1")
 	c.putUser("bob", "password1")
 	if smbVPNUsers(c) != "" {
-		t.Fatal("ค่าเริ่มต้นต้องเข้าผ่าน VPN ไม่ได้")
+		t.Fatal("by default VPN sign-in must not work")
 	}
 	c.setUserVPN("ann", true)
 	c.putUser("ann", "password2")

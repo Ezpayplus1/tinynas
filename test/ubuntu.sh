@@ -1,16 +1,16 @@
 #!/bin/bash
-# เตรียม Ubuntu สำหรับชุดทดสอบ linux*:  bash test/ubuntu.sh [noble|resolute|busy|docker ...]
-# noble, resolute = Ubuntu เปล่า   busy = noble ที่มี Samba, nginx, LVM, ufw และ nftables อยู่ก่อนแล้ว   docker = noble ที่มี Docker ของ Ubuntu
+# Prepares Ubuntu for the linux* suites:  bash test/ubuntu.sh [noble|resolute|busy|docker ...]
+# noble, resolute = plain Ubuntu   busy = noble that already has Samba, nginx, LVM, ufw and nftables   docker = noble with Ubuntu's Docker
 set -euo pipefail
 D=${TINYNAS_UBUNTU:-$(cd "$(dirname "$0")/.." && pwd)/.cache/ubuntu}; mkdir -p "$D/seed"; cd "$D"
 [ -f id ] || ssh-keygen -q -t ed25519 -N '' -C test -f id
 
-image() { # ชื่อรุ่น เลขรุ่น
+image() { # name version
   local f=ubuntu-$2-minimal-cloudimg-amd64.img u=https://cloud-images.ubuntu.com/minimal/releases/$1/release
   [ -f "$1.img" ] || { curl -fsS "$u/$f" -o "$1.part"; curl -fsS "$u/SHA256SUMS" | grep " \*$f\$" | cut -c1-64 | sed "s/\$/  $1.part/" | sha256sum -c --quiet; mv "$1.part" "$1.img"; }
 }
 
-boot() { # ไฟล์ พอร์ต คำสั่ง: เปิดเครื่อง สั่งงาน แล้วปิด
+boot() { # file port command: starts the machine, runs the command, shuts it down
   timeout 900 qemu-system-x86_64 -machine q35 -cpu max -accel tcg,thread=multi -smp 2 -m 1536 -display none -serial "file:$1.log" \
     -drive "if=virtio,format=qcow2,file=$1" -drive if=virtio,format=raw,readonly=on,file=seed.iso \
     -netdev "user,id=n,hostfwd=tcp:127.0.0.1:$2-:22" -device virtio-net,netdev=n & local q=$! ok=1
@@ -20,9 +20,9 @@ boot() { # ไฟล์ พอร์ต คำสั่ง: เปิดเค�
   $s 'sudo systemctl poweroff' || true; wait $q; [ $ok = 1 ]
 }
 
-plain() { # ชื่อรุ่น เลขรุ่น พอร์ต
+plain() { # name version port
   image "$1" "$2"; rm -f "base-$1.qcow2"; qemu-img create -q -f qcow2 -b "$D/$1.img" -F qcow2 "base-$1.qcow2" 24G
-  # อิมเมจนี้ตัดโมดูลบางส่วนออก Ubuntu ที่ลงในเครื่อง PC มีครบ
+  # This image leaves out some modules. Ubuntu installed on a PC has them all
   boot "base-$1.qcow2" "$3" 'cloud-init status --wait >/dev/null; test "$(df --output=size -BG / | tail -1 | tr -dc 0-9)" -ge 20; modprobe -q nls_utf8 && exit
 export DEBIAN_FRONTEND=noninteractive; apt-get -qq update; apt-get -qq install -y --no-install-recommends linux-modules-extra-$(uname -r) >/dev/null; modprobe nls_utf8'
 }
@@ -62,5 +62,5 @@ runcmd:
 E
 xorriso -as mkisofs -quiet -V CIDATA -J -r -o seed.iso seed 2>/dev/null
 for n in ${*:-noble resolute busy docker}; do
-  case $n in noble) plain noble 24.04 2401 ;; resolute) plain resolute 26.04 2601 ;; busy) busy ;; docker) docker ;; *) echo "ไม่รู้จัก $n"; exit 2 ;; esac; echo "พร้อม: $n"
+  case $n in noble) plain noble 24.04 2401 ;; resolute) plain resolute 26.04 2601 ;; busy) busy ;; docker) docker ;; *) echo "unknown: $n"; exit 2 ;; esac; echo "ready: $n"
 done

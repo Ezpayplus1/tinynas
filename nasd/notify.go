@@ -18,7 +18,7 @@ const defaultNtfy = "https://ntfy.sh"
 type NotifyConfig struct {
 	Enabled bool   `json:"enabled"`
 	Server  string `json:"server,omitempty"`
-	Topic   string `json:"topic,omitempty"` // ใครรู้ชื่อนี้ก็อ่านข้อความได้ จึงต้องสุ่มให้เดาไม่ได้
+	Topic   string `json:"topic,omitempty"` // anyone who knows this name can read the messages, so it must be random
 }
 
 func newTopic() string { return "tinynas-" + strings.ToLower(rand.Text()) }
@@ -37,6 +37,11 @@ type Alert struct {
 	Urgent bool   `json:"urgent"`
 }
 
+func (a Alert) in(lang string) Alert {
+	a.Title, a.Text = tr(lang, a.Title), tr(lang, a.Text)
+	return a
+}
+
 func (c NotifyConfig) send(a Alert) error {
 	prio, tag := 3, "information_source"
 	if a.Urgent {
@@ -46,19 +51,19 @@ func (c NotifyConfig) send(a Alert) error {
 	h := http.Client{Timeout: 20 * time.Second}
 	r, err := h.Post(c.server(), "application/json", bytes.NewReader(b))
 	if err != nil {
-		return errors.New("ติดต่อเซิร์ฟเวอร์แจ้งเตือนไม่ได้: " + err.Error())
+		return errors.New("Can't reach the notification server: " + err.Error())
 	}
 	r.Body.Close()
 	if r.StatusCode/100 != 2 {
-		return fmt.Errorf("เซิร์ฟเวอร์แจ้งเตือนตอบว่า %s", r.Status)
+		return fmt.Errorf("The notification server answered %s", r.Status)
 	}
 	return nil
 }
 
 const (
 	remindEvery = 7 * 24 * time.Hour
-	changeEvery = 6 * time.Hour // เรื่องเดิมแต่ตัวเลขเปลี่ยน ไม่ส่งถี่กว่านี้
-	forgetAfter = time.Hour     // หายแล้วกลับมาใหม่ภายในเวลานี้ถือเป็นเรื่องเดิม
+	changeEvery = 6 * time.Hour // same matter with other numbers: not sent more often than this
+	forgetAfter = time.Hour     // gone and back within this time counts as the same matter
 )
 
 type sentAlert struct {
@@ -66,13 +71,13 @@ type sentAlert struct {
 	text     string
 }
 
-// Notifier ตัดสินว่าเรื่องไหนต้องส่ง และเก็บคิวไว้ลองใหม่เมื่อเน็ตล่ม
+// Notifier decides what to send and keeps a queue to try again when the internet is down
 type Notifier struct {
 	mu      sync.Mutex
 	sent    map[string]sentAlert
-	queue   []Alert // รอส่ง ntfy
-	fresh   []Alert // รอเข้าแอป
-	active  []Alert // เรื่องที่ยังเป็นอยู่ตอนนี้
+	queue   []Alert // waiting for ntfy
+	fresh   []Alert // waiting for the app
+	active  []Alert // matters that are still true now
 	lastErr string
 }
 
@@ -109,8 +114,8 @@ func (n *Notifier) event(a Alert) {
 	n.mu.Unlock()
 }
 
-// flush ส่งตามลำดับ หยุดที่ตัวแรกที่ส่งไม่ได้แล้วค่อยลองใหม่รอบหน้า
-func (n *Notifier) flush(c NotifyConfig) {
+// flush sends in order. It stops at the first one that fails and tries again next round
+func (n *Notifier) flush(c NotifyConfig, lang string) {
 	for {
 		n.mu.Lock()
 		if !c.Enabled {
@@ -122,7 +127,7 @@ func (n *Notifier) flush(c NotifyConfig) {
 		}
 		a := n.queue[0]
 		n.mu.Unlock()
-		err := c.send(a)
+		err := c.send(a.in(lang))
 		n.mu.Lock()
 		if err != nil {
 			n.lastErr = err.Error()
@@ -137,14 +142,14 @@ func (n *Notifier) flush(c NotifyConfig) {
 	}
 }
 
-// resend ส่งเรื่องที่ค้างอยู่เข้า ntfy ที่เพิ่งเปิด โดยไม่ส่งซ้ำเข้าแอป
+// resend sends open matters to ntfy when it was just turned on, without sending them to the app again
 func (n *Notifier) resend() {
 	n.mu.Lock()
 	n.queue, n.lastErr = slices.Clone(n.active), ""
 	n.mu.Unlock()
 }
 
-// take หยิบเรื่องใหม่ไปเข้าแอป
+// take gets new matters for the app
 func (n *Notifier) take() []Alert {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -165,7 +170,7 @@ func (n *Notifier) lastError() string {
 	return n.lastErr
 }
 
-// findAlerts รวมทุกเรื่องที่เจ้าของควรรู้ในขณะนี้
+// findAlerts collects everything the owner should know right now
 func findAlerts(now time.Time, hasPool bool, p PoolStatus, disks []Disk, health map[string]DiskHealth, sc ScrubStatus, v VPNStatus) (out []Alert) {
 	add := func(key, title, text string, urgent bool) {
 		out = append(out, Alert{key, title, text, urgent})
@@ -173,30 +178,30 @@ func findAlerts(now time.Time, hasPool bool, p PoolStatus, disks []Disk, health 
 	switch {
 	case !hasPool:
 	case p.State == "degraded":
-		add("pool", "ดิสก์ในที่เก็บข้อมูลหายไป", p.Detail, true)
+		add("pool", "A storage disk is missing", p.Detail, true)
 	case p.State == "readonly":
-		add("pool", "ที่เก็บข้อมูลหยุดเขียน", p.Detail, true)
+		add("pool", "Storage stopped writing", p.Detail, true)
 	case p.State == "missing" || p.State == "error":
-		add("pool", "เปิดที่เก็บข้อมูลไม่ได้", p.Detail, true)
+		add("pool", "Can't open the storage", p.Detail, true)
 	}
 	if p.Errors > 0 {
-		add("errors", "ดิสก์มีข้อผิดพลาด", fmt.Sprintf("พบ %d ครั้ง ควรสำรองข้อมูลและเตรียมเปลี่ยนดิสก์", p.Errors), true)
+		add("errors", "Disk errors", fmt.Sprintf("Found %d error(s). Back up your data and get a replacement disk ready", p.Errors), true)
 	}
 	if lowSpace(p) {
-		add("space", "พื้นที่ใกล้เต็ม", fmt.Sprintf("เหลือไม่ถึง 10%% (%.1f GB)", float64(p.Free)/1e9), false)
+		add("space", "Space is running out", fmt.Sprintf("Less than 10%% left (%.1f GB)", float64(p.Free)/1e9), false)
 	}
 	for _, d := range disks {
 		if h := health[diskKey(d)]; h.Level == "warn" || h.Level == "fail" {
-			add("smart/"+diskKey(d), "สุขภาพดิสก์ "+d.Name, strings.TrimSpace(d.Model+" "+d.Serial)+": "+joinIssues(h), h.Level == "fail")
+			add("smart/"+diskKey(d), "Health of disk "+d.Name, strings.TrimSpace(d.Model+" "+d.Serial)+" reports: "+joinIssues(h), h.Level == "fail")
 		}
 	}
 	if sc.Checked && sc.Uncorrectable > 0 {
-		add("scrub", "ข้อมูลเสียที่ซ่อมไม่ได้", fmt.Sprintf("ตรวจพบ %d จุด กู้ไฟล์จากข้อมูลสำรอง", sc.Uncorrectable), true)
+		add("scrub", "Damaged data that can't be repaired", fmt.Sprintf("Found %d place(s). Restore the files from a backup", sc.Uncorrectable), true)
 	} else if sc.Checked && sc.Corrected > 0 {
-		add("scrub", "ซ่อมข้อมูลเสียแล้ว", fmt.Sprintf("ซ่อม %d จุดจากสำเนาอีกลูก ดิสก์อาจเริ่มเสื่อม", sc.Corrected), false)
+		add("scrub", "Damaged data was repaired", fmt.Sprintf("Repaired %d place(s) from the copy on another disk. A disk may be wearing out", sc.Corrected), false)
 	}
 	if v.State == "on" && v.Expires != nil && v.Expires.Sub(now) < 14*24*time.Hour {
-		add("vpn", "VPN ใกล้หมดอายุ", fmt.Sprintf("เหลือ %d วัน ปิดวันหมดอายุหรือเข้าสู่ระบบใหม่ก่อนออกจากบ้าน", max(0, int(v.Expires.Sub(now).Hours()/24))), false)
+		add("vpn", "VPN expires soon", fmt.Sprintf("%d day(s) left. Turn off expiry or sign in again before you leave home", max(0, int(v.Expires.Sub(now).Hours()/24))), false)
 	}
 	return
 }

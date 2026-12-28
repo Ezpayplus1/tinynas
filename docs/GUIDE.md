@@ -1,312 +1,320 @@
-# คู่มือใช้งาน TinyNAS
+# TinyNAS user guide
 
-ใช้กับรุ่นที่บูตจาก USB ถ้าติดตั้งบน Linux ที่มีอยู่แล้ว ส่วนใหญ่เหมือนกัน ดูข้อที่ต่างใน [LINUX.md](LINUX.md)
+This is for the version that boots from USB. On an existing Linux most things are the same. See the differences in [LINUX.md](LINUX.md).
 
-การติดตั้งครั้งแรกอยู่ใน [README](../README.md)
+Installing for the first time is covered in the [README](../README.md).
 
-## ติดตั้งเป็นแอปบนมือถือ และรับแจ้งเตือนในแอป
-โทรศัพท์ยอมให้ติดตั้งแอปและรับแจ้งเตือนเฉพาะหน้าที่มีใบรับรองจริง ระบบจึงใช้ชื่อ `tinynas.<ชื่อเครือข่าย>.ts.net` ที่เปิดได้ผ่าน Tailscale เท่านั้น
+## Language
+TinyNAS starts in English. Thai is included.
+- **For the whole NAS:** admin page → "This NAS" → Language. This also sets the language of notifications and what new visitors see. You can also choose it on the first page, before setting the admin password
+- **For one person:** choose it at the bottom of the file page's sign-in page, or in the account menu. It only applies to that browser
 
-ผู้ดูแลทำครั้งเดียว:
-1. หน้าผู้ดูแล → เปิด VPN และกด "เปิด VPN" ให้ผู้ใช้ที่จะใช้แอป
-2. เปิด[หน้า DNS ของ Tailscale](https://login.tailscale.com/admin/dns) → เปิด MagicDNS → HTTPS Certificates → Enable HTTPS
-3. หน้าผู้ดูแล → "แอปบนมือถือ" → เปิดใช้ รอ 1-2 นาทีจนขึ้น QR
+Names of files, folders and shares never change with the language.
 
-บนโทรศัพท์แต่ละเครื่อง:
-1. เปิดแอป Tailscale ในบัญชีเดียวกัน แล้วสแกน QR (iPhone ต้องเปิดด้วย Safari, iOS 16.4 ขึ้นไป)
-2. Android: เข้าสู่ระบบแล้วกด "ติดตั้ง" ส่วน iPhone: กดแชร์ → เพิ่มไปยังหน้าจอโฮม
-3. เปิด TinyNAS จากไอคอนที่ได้ กดกระดิ่ง → เปิดแจ้งเตือนในเครื่องนี้ จะมีข้อความยืนยันเด้งทันที
+## Install as a phone app and get notifications
+Phones only allow installed apps and notifications for pages with a real certificate, so the app uses the name `tinynas.<network name>.ts.net`, which only opens over Tailscale.
 
-- แจ้งเตือนมาถึงแม้ปิดแอปหรือไม่ได้ต่อ Tailscale แต่ตอนเปิดแอปต้องต่อ Tailscale
-- ข้อความเข้ารหัสจาก NAS ถึงโทรศัพท์ Google และ Apple ที่เป็นผู้ส่งต่ออ่านไม่ได้
-- เข้าสู่ระบบค้างไว้ 90 วันและต่อเองเมื่อใช้อยู่ รีบูต NAS แล้วไม่หลุด ถ้าเปลี่ยนรหัส ทุกเครื่องของคนนั้นหลุดและเลิกรับแจ้งเตือน
-- ชื่อ `tinynas.<ชื่อเครือข่าย>.ts.net` จะอยู่ในบันทึกสาธารณะของใบรับรองถาวร คนอื่นเห็นชื่อ แต่เปิด NAS ไม่ได้
-- โทรศัพท์หาย: หน้าผู้ดูแล → "แอปบนมือถือ" → เลิกส่ง เปลี่ยนรหัสผู้ใช้คนนั้น และลบเครื่องในหน้า Machines ของ Tailscale
+The admin does this once:
+1. Admin page → turn on VPN, then press "Turn on VPN" for each user who will use the app
+2. Open the [Tailscale DNS page](https://login.tailscale.com/admin/dns) → turn on MagicDNS → HTTPS Certificates → Enable HTTPS
+3. Admin page → "Phone app" → turn on, and wait 1-2 minutes for the QR code
 
-## ใช้ในเบราว์เซอร์มือถือโดยไม่ติดตั้ง
-1. ต่อ Wi-Fi บ้าน แล้วเปิด `http://<IP>` เข้าด้วย**ชื่อผู้ใช้และรหัสที่สร้างในหน้าผู้ดูแล** ไม่ใช่รหัสผู้ดูแล
-2. ดูรูป วิดีโอ เพลง PDF อัปโหลดหลายไฟล์พร้อมกัน ดาวน์โหลด สร้างโฟลเดอร์ เปลี่ยนชื่อ [ย้าย](#จัดการไฟล์ในหน้าเว็บ) และลบได้
-3. จากนอกบ้าน เปิดแอป Tailscale แล้วเข้า `http://<IP 100.x>` ผู้ใช้คนนั้นต้องเปิดสิทธิ์ VPN ไว้
+On each phone:
+1. Open the Tailscale app with the same account, then scan the QR code (on iPhone it must open in Safari, iOS 16.4 or later)
+2. Android: sign in and tap "Install". iPhone: tap Share → Add to Home Screen
+3. Open TinyNAS from the new icon, tap the bell and turn on notifications on this device. A confirmation appears right away
 
-- อัปโหลดชื่อซ้ำจะได้ไฟล์ใหม่ที่เติมเลข ไม่ทับของเดิม
-- ระหว่างอัปโหลดอย่าล็อกจอหรือสลับแอป หน้านี้ไม่สำรองรูปให้เอง (ใช้ปลั๊กอิน [WebDAV](#webdav-ต่อเป็นไดรฟ์-และสำรองรูปจากมือถือ) แทน) และไม่ทำงานออฟไลน์
-- วิดีโอบางชนิดเล่นในเบราว์เซอร์ไม่ได้ ให้ดาวน์โหลดแทน
-- **ลองใน VMware:** ตั้ง Network Adapter ของ VM เป็น **Bridged** ถ้าเป็น NAT มือถือจะเข้าผ่าน Wi-Fi ไม่ถึง (ผ่าน Tailscale เข้าได้)
+- Notifications arrive even when the app is closed or Tailscale is off, but opening the app needs Tailscale
+- Messages are encrypted from the NAS to the phone. Google and Apple, who deliver them, can't read them
+- You stay signed in for 90 days, renewed while you use it, even when the NAS reboots. Changing a password signs that person out on every device and stops their notifications
+- The name `tinynas.<network name>.ts.net` stays in the public certificate log for good. Others can see the name but can't open the NAS
+- Lost phone: admin page → "Phone app" → stop sending to it, change that user's password, and remove the phone on the Tailscale Machines page
 
-## จัดการไฟล์ในหน้าเว็บ
-![ลากไฟล์ไปวางบนโฟลเดอร์](images/move.png)
+## Use a phone browser without installing
+1. Connect to your home Wi-Fi and open `http://<IP>`. Sign in with **the user name and password made on the admin page**, not the admin password
+2. View pictures, videos, music and PDFs, upload several files at once, download, make folders, rename, [move](#work-with-files-on-the-web-page) and delete
+3. Away from home, open the Tailscale app and go to `http://<100.x IP>`. That user must have VPN turned on
 
-**ย้าย**
-- คอมพิวเตอร์: ลากไฟล์หรือโฟลเดอร์ไปวางบนโฟลเดอร์ปลายทาง หรือวางบนชื่อในแถบด้านบนเพื่อย้ายขึ้นชั้นบน
-- ลากไปค้างไว้บนโฟลเดอร์ประมาณหนึ่งวินาที โฟลเดอร์นั้นจะเปิดให้ ค้างบน "แชร์ทั้งหมด" เพื่อย้ายไปแชร์อื่น
-- โทรศัพท์: กดค้างที่ไฟล์แล้วลาก หรือกดค้างแล้วปล่อยเพื่อเลือกหลายรายการ แล้วกด "ย้าย"
-- เลือกหลายไฟล์บนคอมพิวเตอร์: กด Ctrl (Mac: Cmd) ค้างแล้วคลิก จากนั้นลากไฟล์ใดไฟล์หนึ่งในชุด
-- ปลายทางมีชื่อซ้ำจะเติมเลขให้ ไม่ทับของเดิม ย้ายผิดกด "เลิกทำ" ได้ทันที
+- Uploading a name that is taken makes a new file with a number. Nothing is overwritten
+- Don't lock the screen or switch apps while uploading. This page doesn't back up photos by itself (use the [WebDAV](#webdav-connect-as-a-drive-and-back-up-phone-photos) plugin for that) and doesn't work offline
+- Some kinds of video don't play in a browser. Download them instead
+- **Trying it in VMware:** set the VM's Network Adapter to **Bridged**. With NAT, phones can't reach it over Wi-Fi (over Tailscale they can)
 
-**ดูรายละเอียด:** กด ⋯ หรือคลิกขวาที่ไฟล์ แล้วเลือก "รายละเอียด" โฟลเดอร์จะบอกขนาดรวมและจำนวนไฟล์ข้างใน ไอคอน ⓘ ด้านบนใช้ดูโฟลเดอร์ที่เปิดอยู่หรือทั้งแชร์
+## Work with files on the web page
+![Dragging a file onto a folder](images/move.png)
 
-**ภาพตัวอย่าง:** รายการไฟล์แสดงภาพย่อของ JPEG, PNG, GIF และ WebP เปิดโฟลเดอร์ครั้งแรกภาพจะทยอยขึ้น ครั้งต่อไปขึ้นทันที ไฟล์ HEIC จาก iPhone และวิดีโอยังแสดงเป็นไอคอน
+**Move**
+- Computer: drag a file or folder onto the destination folder, or onto a name in the bar at the top to move it up
+- Hold it over a folder for about a second and the folder opens. Hold it over "All shares" to move to another share
+- Phone: press and hold a file, then drag. Or press, hold and let go to select several, then tap "Move"
+- Select several files on a computer: hold Ctrl (Mac: Cmd) and click, then drag any one of them
+- If the name is taken, a number is added and nothing is overwritten. Moved something by mistake? Press "Undo" right away
 
-## ลิงก์แชร์ชั่วคราว
-ส่งไฟล์หรือโฟลเดอร์ให้คนที่ไม่มีบัญชีใน NAS ได้
-1. หน้าไฟล์ → ⋯ ข้างไฟล์หรือโฟลเดอร์ → "สร้างลิงก์แชร์" → เลือกอายุตั้งแต่ 1 ถึง 90 วัน → คัดลอกหรือส่งต่อ
-2. คนรับเปิดลิงก์แล้วดูรายการและดาวน์โหลดได้ โฟลเดอร์โหลดเป็น zip ได้ แก้หรือลบอะไรไม่ได้
+**Details:** press ⋯ or right-click a file and choose "Details". For folders it shows the total size and the number of files. The ⓘ icon at the top is for the open folder or the whole share.
 
-**ใครมีลิงก์ก็เปิดได้จนกว่าจะหมดอายุ** ส่งให้เฉพาะคนที่ตั้งใจ ยกเลิกก่อนได้ที่ "ลิงก์แชร์ของฉัน" ในเมนูบัญชี ผู้ดูแลเห็นรายการลิงก์ทั้งหมดและยกเลิกได้ แต่ไม่เห็นตัวลิงก์
-- สร้างได้เฉพาะคนที่ "แก้ไขได้" ในแชร์นั้น ถ้าคนสร้างถูกลบหรือเสียสิทธิ์ ลิงก์ของคนนั้นใช้ไม่ได้ทันที
-- ค่าเริ่มต้นเปิดได้เฉพาะในบ้านและผ่าน VPN
-- **ให้คนนอกบ้านเปิดได้:** หน้าผู้ดูแล → "ลิงก์แชร์" → เปิดใช้ ต้องเปิด VPN ก่อน ใช้ Tailscale Funnel แบบเดียวกับ[เว็บสาธารณะ](#เปิดให้คนนอกบ้านเห็น) ขั้นตอนและข้อจำกัดเหมือนกัน คนนอกเข้าถึงได้เฉพาะลิงก์ที่มีอยู่จริง หน้าเข้าสู่ระบบและไฟล์อื่นไม่ได้เปิดออกไป
+**Previews:** the list shows small pictures of JPEG, PNG, GIF and WebP files. The first time you open a folder they appear one by one, and after that right away. HEIC files from iPhones and videos still show as icons.
 
-## เลือก RAID
-เลือกตอน "สร้างที่เก็บข้อมูล" หรือเปลี่ยนทีหลังที่ "เพิ่มดิสก์หรือเปลี่ยน RAID" หน้าเว็บบอกพื้นที่ที่จะได้ก่อนกดยืนยัน
+## Temporary share links
+Send a file or folder to someone who has no account on the NAS.
+1. File page → ⋯ next to a file or folder → "Create share link" → choose 1 to 90 days → copy or share it
+2. The person opens the link to see the list and download. Folders can be downloaded as a zip. They can't change or delete anything
 
-| แบบ | ดิสก์ขั้นต่ำ | ดิสก์พังได้ | พื้นที่ที่ได้ |
+**Anyone with the link can open it until it expires**, so only send it to the people you mean. You can cancel it earlier under "My share links" in the account menu. The admin sees the list of all links and can cancel them, but can't see the links themselves.
+- Only people who "Can edit" a share can make links to it. If that person is deleted or loses access, their links stop working right away
+- By default links open only at home and over VPN
+- **To let people outside open them:** admin page → "Share links" → turn on. VPN must be on first. It uses Tailscale Funnel like the [public website](#let-people-outside-see-it), with the same steps and limits. Outsiders only reach links that exist. The sign-in page and other files stay closed
+
+## Choose a RAID type
+Choose it under "Create storage", or change it later under "Add disks or change RAID". The page shows the space you will get before you confirm.
+
+| Type | Disks needed | Disks that can fail | Space you get |
 |---|---|---|---|
-| รวมพื้นที่ (JBOD) | 1 | 0 ลูก (ไฟล์ในลูกที่พังหาย) | ทั้งหมด |
-| RAID 0 | 2 | 0 ลูก (เสียไฟล์เกือบทั้งหมด) | ทั้งหมด |
-| RAID 1 (สองสำเนา) | 2 | 1 ลูก | ครึ่งหนึ่ง |
-| RAID 10 | 4 | 1 ลูก | ครึ่งหนึ่ง |
-| RAID 1 (สามสำเนา) | 3 | 2 ลูก | หนึ่งในสาม |
+| Combined space (JBOD) | 1 | 0 (files on the failed disk are lost) | All |
+| RAID 0 | 2 | 0 (almost all files are lost) | All |
+| RAID 1 (two copies) | 2 | 1 | Half |
+| RAID 10 | 4 | 1 | Half |
+| RAID 1 (three copies) | 3 | 2 | A third |
 
-- ดิสก์ขนาดไม่เท่ากันใช้ร่วมกันได้ และเป็นเลขคี่ก็ได้
-- เปลี่ยนแบบหรือเพิ่มดิสก์ทีหลัง ไฟล์เดิมอยู่ครบและใช้งานต่อได้ระหว่างจัดข้อมูล ซึ่งอาจใช้หลายชั่วโมง ปิดเครื่องกลางทางแล้วเปิดใหม่ ระบบทำต่อเอง
-- เพิ่มดิสก์ก่อนที่จะเต็มสนิท ดิสก์เดิมต้องเหลือที่ให้ขยับข้อมูลบ้าง ถ้าไม่พอ หน้าเว็บจะบอกให้ลบไฟล์หรือจุดกู้คืนบางส่วนก่อน แล้วสั่งซ้ำได้
-- **ไม่มี RAID 5 และ 6** เพราะแบบของ Btrfs อาจทำข้อมูลเสียเมื่อไฟดับระหว่างเขียน ถ้ามีดิสก์สามลูกขึ้นไปและอยากได้พื้นที่มากที่สุดโดยยังมีสำเนา ให้ใช้ RAID 1 แบบสองสำเนา
-- ย้อนไปรุ่น 0.10 หรือเก่ากว่า ไฟล์ยังเปิดได้ตามปกติ แต่รุ่นเก่าไม่รู้จัก RAID แบบใหม่ อย่าสั่งเปลี่ยนหรือเพิ่มดิสก์จากรุ่นเก่า
+- Disks of different sizes work together, and so does an odd number of disks
+- When you change the type or add disks, your files stay and you can keep working while the data is rearranged, which can take hours. If the machine is turned off halfway, it continues after starting
+- Add disks before the storage is completely full, because the old disks need some room to move data. If there isn't enough, the page asks you to delete some files or restore points first, and then you can try again
+- **There is no RAID 5 or 6**, because the Btrfs version can lose data if the power fails during a write. If you have three or more disks and want the most space while keeping copies, use RAID 1 with two copies
+- If you go back to 0.10 or older, files still open normally, but those versions don't know the new RAID types. Don't change or add disks from them
 
-## สิทธิ์ของแชร์
-หน้าผู้ดูแล → "แชร์" → กด "สิทธิ์" แล้วเลือกแบบใดแบบหนึ่ง
-- **ผู้ใช้ทุกคนแก้ไขได้** รวมคนที่เพิ่มทีหลัง
-- **กำหนดทีละคน** แต่ละคนเป็น "แก้ไขได้", "ดูอย่างเดียว" หรือ "เข้าไม่ได้" ผู้ใช้ที่เพิ่มทีหลังยังเข้าไม่ได้จนกว่าจะมาเปิดให้
+## Access to shares
+Admin page → "Shares" → press "Access" and choose one:
+- **Everyone can edit**, including users added later
+- **Set for each person**: "Can edit", "View only" or "No access". Users added later have no access until you give it
 
-สิทธิ์ชุดนี้ใช้กับ SMB หน้าเว็บไฟล์ และปลั๊กอิน WebDAV เหมือนกัน และมีผลทันที
-- สิทธิ์ตั้งได้ทั้งแชร์ ไม่ใช่ทีละโฟลเดอร์ข้างใน ถ้าโฟลเดอร์ไหนต้องมีสิทธิ์ต่างออกไป ให้แยกเป็นอีกแชร์
-- ปลั๊กอินอื่นและ terminal ไม่ดูสิทธิ์รายคน ปลั๊กอินเห็นแชร์ที่ผู้ดูแลเลือกให้ ส่วน terminal เห็นทุกแชร์
-- ย้อนกลับไปรุ่น 0.9 หรือเก่ากว่า คนที่ "ดูอย่างเดียว" จะเข้าแชร์นั้นไม่ได้ เพราะรุ่นเก่าไม่มีสิทธิ์แบบนี้ ถ้าแก้ค่าใด ๆ ในรุ่นเก่า ต้องตั้งสิทธิ์ดูอย่างเดียวใหม่เมื่อกลับมา
+This applies the same way to SMB, the file page and the WebDAV plugin, and takes effect right away.
+- Access is set for a whole share, not for folders inside it. If a folder needs different access, make it a separate share
+- Other plugins and the terminal don't follow access per person. A plugin sees the shares the admin chose for it, and the terminal sees every share
+- If you go back to 0.9 or older, people with "View only" can't open that share, because those versions don't have it. If you change any setting there, set view-only access again when you return
 
-### จำกัดพื้นที่ของแชร์
-หน้าผู้ดูแล → "แชร์" → "สิทธิ์" → ใส่ "ใช้พื้นที่ได้ไม่เกิน (GB)" เว้นว่างคือไม่จำกัด ใช้กับแชร์ที่มีไฟล์อยู่แล้วได้ ครั้งแรกทุกแชร์จะหลุดชั่วครู่
-- นับเฉพาะไฟล์ในแชร์ ไม่รวมจุดกู้คืน เมื่อเต็ม การเขียนทุกทางถูกหยุด ทั้ง SMB หน้าเว็บ และปลั๊กอิน ลบไฟล์แล้วพื้นที่กลับมาภายในครึ่งนาที
-- **Windows ยังแสดงที่ว่างของทั้งเครื่อง** ไม่ใช่ของแชร์ ดูที่ว่างจริงของแชร์ได้ในหน้าเว็บ
-- การเขียนช้าลงเล็กน้อยเพราะต้องนับ แชร์ที่ไม่ต้องจำกัดก็ไม่ต้องตั้ง
-- ถ้าย้อนไปรุ่น 0.12 หรือเก่ากว่า ไฟล์ยังเปิดได้ครบ แต่จุดกู้คืนที่สร้างในรุ่นเก่าจะไม่มีไฟล์ของแชร์ที่เคยจำกัด
+### Limit the space of a share
+Admin page → "Shares" → "Access" → fill in "Space limit (GB)". Empty means no limit. It works on shares that already have files. The first time, all shares disconnect for a moment.
+- Only files in the share count, not restore points. When it is full, all writing stops: SMB, the web page and plugins. After you delete files, the space comes back within half a minute
+- **Windows still shows the free space of the whole NAS**, not of the share. The web page shows the share's real free space
+- Counting makes writing slightly slower, so only set limits where you need them
+- If you go back to 0.12 or older, all files still open, but restore points made there leave out shares that had a limit
 
-## เข้าจากนอกบ้านผ่าน VPN
-1. หน้าเว็บ → "เข้าจากนอกบ้าน (VPN)" → เปิด VPN → สแกน QR แล้วเข้าสู่ระบบด้วยบัญชี Tailscale
-2. ส่วน "ผู้ใช้" กด "เปิด VPN" ให้คนที่ต้องการ (ค่าเริ่มต้นคือเข้าไฟล์ได้เฉพาะในบ้าน)
-3. ติดตั้งแอป Tailscale บนมือถือหรือคอมด้วยบัญชีเดียวกัน แล้วเปิด `\\<IP 100.x ที่หน้าเว็บบอก>\ชื่อแชร์`
-4. ที่หน้า Machines ของ Tailscale เลือก **Disable key expiry** ให้เครื่อง `tinynas` ไม่เช่นนั้นเมื่อกุญแจหมดอายุ NAS จะหลุดจาก VPN และต้องกลับมาเข้าสู่ระบบใหม่จากในบ้าน
+## Access from anywhere with VPN
+1. Admin page → "Access from anywhere (VPN)" → turn on VPN → scan the QR code and sign in with a Tailscale account
+2. Under "Users" press "Turn on VPN" for the people who need it (by default files only open at home)
+3. Install the Tailscale app on your phone or computer with the same account, then open `\\<the 100.x IP on the page>\share-name`
+4. On the Tailscale Machines page choose **Disable key expiry** for the `tinynas` machine. Otherwise the NAS leaves the VPN when the key expires, and you have to sign in again from home
 
-ทุกเครื่องในบัญชี Tailscale เดียวกันเปิดหน้าเข้าสู่ระบบของ NAS ได้ จึงควรเปิดการยืนยันตัวตนสองชั้นของบัญชีนั้น
+Every device in the same Tailscale account can open the NAS sign-in page, so turn on two-factor authentication for that account.
 
-## ปลั๊กอิน
-1. หน้าผู้ดูแล → "ปลั๊กอิน" → ติดตั้งปลั๊กอิน → เลือกจากรายการ NAS จะโหลดและตรวจลายเซ็นให้
-2. อ่านสิทธิ์ที่ปลั๊กอินขอ เลือกแชร์และตั้งค่า แล้วกด "เปิดใช้"
+## Plugins
+1. Admin page → "Plugins" → Install plugins → choose from the list. The NAS downloads it and checks the signature
+2. Read what the plugin asks for, choose shares and settings, then press "Turn on"
 
-เมื่อมีรุ่นใหม่จะมีปุ่มอัปเดตข้างชื่อ ค่าเดิมอยู่ครบ
-ถ้า NAS ออกอินเทอร์เน็ตไม่ได้ หรือเป็นปลั๊กอินที่คนอื่นทำ ให้โหลดไฟล์ `.tnp` (ของโปรเจกต์นี้อยู่ที่หน้า [Releases](../../../releases)) แล้วกด "ติดตั้งจากไฟล์ .tnp แทน"
+When there is a new version, an update button shows next to the name. Your settings are kept.
+If the NAS can't reach the internet, or someone else made the plugin, download the `.tnp` file (this project's are on the [Releases](../../../releases) page) and press "Install from a .tnp file instead".
 
-ปลั๊กอินเก็บในดิสก์ข้อมูล ไม่ใช่ USB ถ้าย้ายดิสก์ไปเครื่องใหม่ ปลั๊กอินและค่าตามไปด้วย
-ติดตั้งเฉพาะไฟล์จากแหล่งที่เชื่อถือ ปลั๊กอินถูกขังไว้ในกล่อง แต่ยังอ่านไฟล์ในแชร์ที่คุณให้ได้
+Plugins live on the data disks, not the USB drive. If you move the disks to a new machine, plugins and their settings go with them.
+Only install files from sources you trust. A plugin is kept in a sandbox but can read the files in the shares you give it.
 
 ### Docker
-รันแอปจากอิมเมจ Docker เช่น Jellyfin, Home Assistant หรือ Uptime Kuma ควรมีแรม 2 GB ขึ้นไป
+Runs apps from Docker images, such as Jellyfin, Home Assistant or Uptime Kuma. 2 GB of memory or more is recommended.
 
-1. ติดตั้ง `docker-*.tnp` เลือกแชร์ที่จะให้แอปใช้ (ไม่เลือกก็ได้) ใส่รหัสผู้ดูแล แล้วเปิดใช้
-2. กด "เปิดหน้า Docker" → เพิ่มแอป เลือกตัวอย่างหรือกรอกเอง ถ้ามีไฟล์ compose อยู่แล้วกด "วางที่นี่"
-3. เมื่อขึ้นว่า "ทำงานอยู่" กดเลขพอร์ตเพื่อเปิดแอป
+1. Install `docker-*.tnp`, choose the shares apps can use (optional), enter the admin password and turn it on
+2. Press "Open the Docker page" → add an app, from an example or by filling in the form. If you have a compose file, press "Paste it here"
+3. When it says "Running", press the port number to open the app
 
-ปลั๊กอินนี้ต่างจากตัวอื่น **คนที่สั่ง Docker ได้มีสิทธิ์สูงสุดของเครื่อง** จึงต้องใส่รหัสผู้ดูแลตอนเปิดใช้ ใช้เฉพาะอิมเมจจากแหล่งที่เชื่อถือ
+This plugin is different from the others. **Whoever controls Docker has full rights over the machine**, so turning it on asks for the admin password. Only use images from sources you trust.
 
-- **ที่เก็บข้อมูลของแอป:** ในไฟล์ compose ใช้ `./ชื่อ` เพื่อเก็บไว้กับแอป และ `${SHARES}/ชื่อแชร์` เพื่อใช้แชร์ที่เลือกไว้
-- **ข้อมูลที่เก็บไว้กับแอปไม่อยู่ในจุดกู้คืน** ลบแอปหรือถอนปลั๊กอินแล้วหายถาวร ไฟล์สำคัญให้แอปเก็บในแชร์
-- **พอร์ต:** เข้าได้เฉพาะในบ้านและ VPN ปิดแอปแล้วพอร์ตปิดตาม พอร์ต 80, 443 และ 445 เป็นของ NAS ใช้เลขอื่น แอปเห็นทุกคนมาจาก IP ของ NAS เอง ไม่เห็น IP จริงของผู้เข้า
-- **แอปแบบ network host** เปิดพอร์ตที่อิมเมจประกาศให้เอง ถ้าขาดพอร์ตไหน เพิ่มในแบบฟอร์ม หรือใส่ `labels: {tinynas.ports: "8123 5353/udp"}` ใน compose
-- **ไฟล์ที่แอปสร้างแก้ผ่าน SMB ไม่ได้:** ถ้าอิมเมจรองรับ `PUID`/`PGID` ระบบใส่ให้แล้ว ถ้าไม่รองรับ เปิด "รันเป็นเจ้าของไฟล์ในแชร์" ในตัวเลือกเพิ่มเติม ส่วนไฟล์ที่สร้างไปแล้วกด "คืนสิทธิ์ไฟล์ในแชร์"
-- **อัปเดตแอป:** จัดการ → อัปเดตเป็นรุ่นใหม่ ข้อมูลอยู่ครบ
-- แอปทั้งหมดใช้แรมรวมกันได้ประมาณสามในสี่ของเครื่อง เกินแล้วแอปถูกปิด การแชร์ไฟล์ไม่สะดุด
+- **Where apps keep data:** in a compose file use `./name` to keep it with the app, and `${SHARES}/share-name` to use a share you chose
+- **Data kept with an app isn't in restore points**, and it is gone for good when you delete the app or remove the plugin. Let apps keep important files in a share
+- **Ports:** open only at home and over VPN, and closed when the app stops. Ports 80, 443 and 445 belong to the NAS, so use other numbers. Apps see everyone as coming from the NAS's own IP, not their real IP
+- **Apps that use the host network** get the ports their image declares. If one is missing, add it in the form or put `labels: {tinynas.ports: "8123 5353/udp"}` in the compose file
+- **Can't edit an app's files over SMB?** If the image supports `PUID`/`PGID`, they are already set. If not, turn on "Run as the owner of the files in shares" under more options. For files that already exist, press "Fix file ownership in shares"
+- **Update an app:** Manage → update to the new version. Its data is kept
+- All apps together can use about three quarters of the memory. Above that an app is stopped, and file sharing isn't affected
 
-### โฮสต์เว็บ
-1. สร้างแชร์แยกสำหรับเว็บ เช่น `web` แล้วเลือกแชร์นั้นตอนเปิดใช้
-2. วาง `index.html` และไฟล์อื่นลงแชร์ เปิดดูที่ `http://<IP>:8080`
+### Web hosting
+1. Make a separate share for the website, such as `web`, and choose it when turning the plugin on
+2. Put `index.html` and other files in the share, then open `http://<IP>:8080`
 
-เป็นเว็บสำเร็จรูป (HTML, CSS, JavaScript) เท่านั้น ไม่มี PHP หรือฐานข้อมูล ทุกคนในวงแลนเปิดได้โดยไม่ต้องเข้าสู่ระบบ
-คนนอกบ้านเปิดได้เฉพาะผ่าน VPN เว้นแต่จะเปิดเป็นเว็บสาธารณะ
+It serves static websites only (HTML, CSS, JavaScript), without PHP or a database. Everyone on the local network can open it without signing in.
+From outside it opens only over VPN, unless you make it public.
 
-#### เปิดให้คนนอกบ้านเห็น
-ใช้ได้ตั้งแต่ 0.12 กับปลั๊กอินโฮสต์เว็บ 1.1.0 ขึ้นไป ใช้ Tailscale Funnel จึงไม่ต้องตั้งเราเตอร์ ไม่ต้องมีโดเมน และผู้ชมไม่ต้องลงแอป
-1. เปิด VPN ด้วยบัญชี Tailscale ก่อน
-2. ปลั๊กอิน → โฮสต์เว็บ → ตั้งค่า → ติ๊ก "เปิดให้คนนอกบ้านเห็นผ่านอินเทอร์เน็ต" → บันทึก
-3. ถ้าขึ้นว่า "เหลืออีกขั้นเดียว" กดลิงก์แล้วอนุญาตในหน้าของ Tailscale ทำครั้งเดียว
-4. รอจนขึ้นว่า "คนนอกเปิดได้ที่" แล้วแจกลิงก์นั้น เช่น `https://tinynas.<ชื่อเครือข่าย>.ts.net:8443` ครั้งแรกอาจรอถึง 10 นาที
+#### Let people outside see it
+Available since 0.12 with web hosting 1.1.0 or later. It uses Tailscale Funnel, so there is no router to set up, no domain to buy and no app for visitors.
+1. Turn on VPN with a Tailscale account first
+2. Plugins → Web hosting → Settings → tick "Let people outside view it over the internet" → Save
+3. If it says "One step left", press the link and allow it on the Tailscale page. You only do this once
+4. Wait for "Outsiders can open it at" and share that link, such as `https://tinynas.<network name>.ts.net:8443`. The first time can take up to 10 minutes
 
-- **ทุกคนที่มีลิงก์เปิดไฟล์ทุกไฟล์ในแชร์นั้นได้** ใช้แชร์แยกสำหรับเว็บเท่านั้น ห้ามเลือกแชร์ที่มีไฟล์ส่วนตัว ไฟล์ที่ชื่อขึ้นต้นด้วยจุดไม่ถูกส่งออกไป
-- คนนอกเข้าถึงได้แค่ปลั๊กอินนี้และอ่านได้อย่างเดียว หน้าผู้ดูแล แชร์อื่น และ SMB ไม่ได้เปิดออกไป
-- **ลิงก์คงที่** ปิดเปิดเครื่องหรือปลั๊กอินแล้วได้ลิงก์เดิม จะเปลี่ยนเมื่อเปลี่ยนชื่อเครื่องหรือชื่อเครือข่ายใน Tailscale
-- **ลิงก์มีเลขพอร์ตต่อท้าย** เพราะถ้าใช้พอร์ต 443 ไฟล์ของคุณเองที่ส่งผ่าน VPN จะต้องอ้อมผ่าน Funnel ไปด้วยและช้าลง ถ้าพอร์ต 8443 มีคนใช้อยู่ ระบบใช้ 10000 แทน
-- ข้อมูลผ่านเซิร์ฟเวอร์ของ Tailscale แต่เข้ารหัสจากเบราว์เซอร์ถึง NAS Tailscale จำกัดความเร็วและไม่ได้บอกตัวเลข เหมาะกับหน้าเว็บและรูป ไม่เหมาะกับวิดีโอหรือไฟล์ใหญ่
-- ชื่อเครื่องและชื่อเครือข่ายจะอยู่ในบันทึกสาธารณะของใบรับรองถาวร แม้ปิดเว็บสาธารณะแล้ว
-- เลิกใช้: เอาติ๊กออกแล้วบันทึก คนนอกเปิดไม่ได้ทันที เว็บในบ้านยังใช้ได้
-- ใช้กับเซิร์ฟเวอร์ VPN ที่ตั้งเอง (Headscale) ไม่ได้ เพราะไม่มี Funnel
+- **Anyone with the link can open every file in that share.** Use a share made only for the website, never one with private files. Files whose name starts with a dot aren't sent
+- Outsiders only reach this plugin, and only to read. The admin page, other shares and SMB stay closed
+- **The link is permanent.** It stays the same after restarting the NAS or the plugin, and changes only if you rename the machine or the network in Tailscale
+- **The link ends with a port number**, because on port 443 your own files sent over VPN would also have to go around through Funnel and slow down. If port 8443 is taken, 10000 is used
+- Data passes through Tailscale's servers but is encrypted from the browser to the NAS. Tailscale limits the speed and doesn't say by how much. It suits web pages and pictures, not videos or large files
+- The machine and network names stay in the public certificate log for good, even after you turn this off
+- To stop: clear the checkbox and save. Outsiders lose access right away, and the website still works at home
+- It doesn't work with your own VPN server (Headscale), which has no Funnel
 
-### WebDAV: ต่อเป็นไดรฟ์ และสำรองรูปจากมือถือ
-ที่อยู่คือ `http://<IP>:8081/` ใช้ชื่อผู้ใช้และรหัสชุดเดียวกับ SMB แต่ละคนเห็นเฉพาะแชร์ของตัวเอง
-แชร์ที่ตั้งเป็น "ดูอย่างเดียว" ต้องใช้ปลั๊กอินรุ่น 1.1.0 ขึ้นไปจึงจะมองเห็น รุ่น 1.0.0 จะไม่แสดงแชร์นั้น
-- **สำรองรูปอัตโนมัติ:** ใช้แอปที่ส่งรูปไป WebDAV ได้ เช่น PhotoSync (iPhone, Android) หรือ FolderSync (Android)
-- **นอกบ้าน:** ต่อ Tailscale แล้วใช้ `http://<IP 100.x>:8081/` ถ้าเปิด "แอปบนมือถือ" ไว้แล้ว ใช้ `https://tinynas.<ชื่อเครือข่าย>.ts.net:8081/` ได้ด้วย
-- ที่อยู่ `http://` ในวงแลนส่งรหัสผ่านแบบไม่เข้ารหัส ถ้าไม่ไว้ใจทุกเครื่องในบ้าน ให้ใช้ `https://` ผ่าน Tailscale
-- Windows Explorer ไม่รับรหัสผ่านทาง `http://` ให้ใช้ที่อยู่ `https://` หรือใช้ SMB ตามเดิม
+### WebDAV: connect as a drive and back up phone photos
+The address is `http://<IP>:8081/`, with the same user name and password as SMB. Each person only sees their own shares.
+Shares set to "View only" need plugin version 1.1.0 or later. Version 1.0.0 doesn't show them.
+- **Back up photos automatically:** use an app that can send photos to WebDAV, such as PhotoSync (iPhone, Android) or FolderSync (Android)
+- **Away from home:** connect Tailscale and use `http://<100.x IP>:8081/`. If "Phone app" is on, `https://tinynas.<network name>.ts.net:8081/` works too
+- On the local network, `http://` sends passwords unencrypted. If you don't trust every device at home, use `https://` over Tailscale
+- Windows Explorer doesn't accept passwords over `http://`. Use the `https://` address, or SMB as usual
 
-### สำรองนอกบ้าน
-สำรองแบบเข้ารหัสทุกวัน ส่งเฉพาะส่วนที่เปลี่ยน ใช้ restic ข้างใน ปลายทางเลือกได้สองแบบ
-- **คลาวด์แบบ S3** เช่น Backblaze B2, Cloudflare R2, Wasabi: สร้าง bucket และ key ที่เข้าถึงได้เฉพาะ bucket นั้น แล้วใส่ที่อยู่เช่น `https://s3.us-west-004.backblazeb2.com/ชื่อ-bucket`
-- **เครื่องอื่น** ที่รัน [restic REST server](https://github.com/restic/rest-server) เช่นคอมที่บ้านญาติผ่าน Tailscale
+### Offsite backup
+Sends an encrypted backup every day, only the parts that changed. It uses restic inside. There are two kinds of destination:
+- **S3-style cloud**, such as Backblaze B2, Cloudflare R2 or Wasabi: create a bucket and a key that can only reach that bucket, then enter an address like `https://s3.us-west-004.backblazeb2.com/bucket-name`
+- **Another machine** running [restic REST server](https://github.com/restic/rest-server), such as a computer at a relative's home over Tailscale
 
-**จดรหัสเข้ารหัสไว้นอก NAS** ถ้ารหัสหาย ข้อมูลสำรองจะเปิดไม่ได้อีกเลย
-ระบบสำรองครั้งแรกทันทีที่เปิดใช้ ถ้าไม่สำเร็จจะลองใหม่ทุกชั่วโมงและแจ้งเตือนเมื่อพลาดสามครั้งติดกัน และตรวจข้อมูลที่ปลายทางเป็นระยะ
-กู้ไฟล์ได้จากปุ่ม "กู้ไฟล์" ในหน้าของปลั๊กอิน ไฟล์จะไปอยู่ในโฟลเดอร์ใหม่ ไม่ทับของเดิม
-ถ้า NAS หายทั้งเครื่อง ติดตั้ง restic ในคอมเครื่องใดก็ได้ แล้วกู้ด้วยที่อยู่และรหัสเดิม
+**Write the encryption password down somewhere outside the NAS.** If it is lost, the backup can never be opened again.
+The first backup starts as soon as you turn it on. If one fails it tries again every hour and notifies you after three failures in a row. It also checks the data at the destination from time to time.
+Restore with the "Restore files" button on the plugin's page. Files go into a new folder and overwrite nothing.
+If the whole NAS is gone, install restic on any computer and restore with the same address and password.
 
-### ดูหนังบนทีวี (DLNA)
-เลือกแชร์แล้วเปิดใช้ ทีวีในบ้านจะเห็นชื่อ NAS ในรายการแหล่งสัญญาณหรือแอปดูไฟล์ คอมใช้ VLC → Local Network → Universal Plug'n'Play
-ไม่แปลงไฟล์ให้ ทีวีจึงต้องรองรับไฟล์นั้นเอง DLNA ไม่มีรหัสผ่าน ทุกเครื่องในวงแลนดูได้ จึงเลือกเฉพาะแชร์หนัง และใช้ผ่าน VPN ไม่ได้
+### Media on TV (DLNA)
+Choose shares and turn it on. TVs at home will show the NAS in their list of sources or in their media app. On a computer use VLC → Local Network → Universal Plug'n'Play.
+Files aren't converted, so the TV must support them. DLNA has no password and every device on the local network can watch, so only choose media shares. It doesn't work over VPN.
 
-### ซิงก์ไฟล์ (Syncthing)
-ทำให้โฟลเดอร์ในคอม มือถือ และ NAS ตรงกันเอง
-1. ลงแอป Syncthing ในคอมหรือมือถือ
-2. หน้าผู้ดูแล → ซิงก์ไฟล์ → เปิดหน้า Syncthing → เพิ่มอุปกรณ์ด้วย Device ID ของอีกเครื่อง แล้วกดรับที่อีกฝั่ง
-3. เพิ่มโฟลเดอร์ใน Syncthing ที่อยู่ต้องขึ้นต้นด้วย `/shares/<ชื่อแชร์>/` (ระบบเติมให้) ไม่เช่นนั้นไฟล์จะไม่อยู่ในแชร์
+### File sync (Syncthing)
+Keeps folders on your computer, phone and the NAS the same.
+1. Install Syncthing on your computer or phone
+2. Admin page → the file sync plugin → open Syncthing → add the other device by its Device ID, then accept on the other side
+3. Add a folder in Syncthing. Its path must start with `/shares/<share name>/` (filled in for you), or the files won't be in the share
 
-ลบไฟล์ฝั่งหนึ่ง อีกฝั่งถูกลบด้วย จึงไม่ใช่การสำรองข้อมูล ไฟล์ที่ถูกลบใน NAS ยังกู้จากจุดกู้คืนได้
+Deleting a file on one side deletes it on the other, so this isn't a backup. Files deleted on the NAS can still be restored from restore points.
 
-### Time Machine (สำรอง Mac)
-ใช้ได้ตั้งแต่ 0.13 ทั้งแบบ USB และบน Linux
-1. ติดตั้งปลั๊กอิน "สำรอง Mac (Time Machine)" ตั้งรหัสผ่านและขนาดสูงสุด ควรเป็นสองเท่าของข้อมูลใน Mac แล้วเปิดใช้
-2. ที่ Mac ในวงแลนเดียวกัน: System Settings → General → Time Machine → Add Backup Disk → เลือกดิสก์ `TimeMachine` ชื่อผู้ใช้ `nas` และรหัสผ่านที่ตั้ง เลือก Encrypt Backup ด้วย
+### Time Machine (Mac backup)
+Available since 0.13, both on USB and on Linux.
+1. Install the "Mac backup (Time Machine)" plugin, set a password and a maximum size, ideally twice the data on the Mac, then turn it on
+2. On a Mac on the same network: System Settings → General → Time Machine → Add Backup Disk → choose the `TimeMachine` disk, user name `nas` and the password you set. Choose Encrypt Backup too
 
-- **ยังไม่ได้ลองกับ Mac จริง** ทดสอบกับโปรแกรมทดสอบของ Samba และการค้นหาแบบ Bonjour เท่านั้น ปลั๊กอินใช้พอร์ต 10445 เพราะพอร์ต 445 เป็นของ SMB ปกติ ถ้า Mac ไม่เห็นดิสก์หรือต่อไม่ได้ โปรดเปิด Issue พร้อมรุ่น macOS ครั้งแรกให้ตรวจว่าสำรองจนจบและเปิดดูไฟล์ได้ก่อนพึ่งมัน
-- **ข้อมูลสำรองอยู่ในปลั๊กอิน ถอนปลั๊กอินแล้วข้อมูลสำรองหายหมด** ข้อมูลส่วนนี้ไม่อยู่ในแชร์และไม่มีจุดกู้คืน
-- Mac ทุกเครื่องใช้บัญชี `nas` ร่วมกันและแบ่งพื้นที่ก้อนเดียวกัน การเข้ารหัสในข้อ 2 กันไม่ให้เปิดของกันได้
+- **Not yet tried with a real Mac.** It was only tested with Samba's own test programs and Bonjour discovery. The plugin uses port 10445, because 445 belongs to normal SMB. If the Mac doesn't see the disk or can't connect, please open an issue with your macOS version. The first time, make sure a backup finishes and its files open before you rely on it
+- **Backups are inside the plugin. Removing the plugin deletes them all.** They aren't in a share and have no restore points
+- All Macs share the `nas` account and one space. The encryption in step 2 keeps them from opening each other's backups
 
-## กู้ไฟล์ที่ลบหรือแก้ผิด
-- ระบบสร้างจุดกู้คืนเองทุกชั่วโมงเมื่อมีการเปลี่ยนแปลง เก็บ 24 จุดล่าสุด รายชั่วโมง 24 ชั่วโมง และรายวัน 30 วัน (นับเฉพาะชั่วโมงและวันที่มีการเปลี่ยนแปลง)
-- หน้าเว็บ → "กู้ไฟล์ที่ลบหรือแก้ผิด" → เลือกไฟล์ ไฟล์ที่ลบกลับไปที่เดิม ไฟล์ที่ยังอยู่ได้เป็นสำเนาข้าง ๆ
-- ลบไฟล์แล้วพื้นที่จะยังไม่คืนจนกว่าจุดกู้คืนที่มีไฟล์นั้นจะหมดอายุ ถ้าต้องการพื้นที่ทันทีให้ลบจุดกู้คืน
-- เมื่อว่างต่ำกว่า 10% ระบบจะลบจุดเก่าสุดเอง โดยเหลือ 3 จุดล่าสุดไว้
+## Restore deleted or changed files
+- The NAS makes a restore point every hour when something changed. It keeps the latest 24, one per hour for 24 hours and one per day for 30 days (counting only hours and days with changes)
+- Admin page → "Restore deleted or changed files" → choose files. Deleted files go back to where they were. If the file still exists, you get a copy next to it
+- Deleting files doesn't free space until the restore points that hold them expire. To get the space right away, delete the restore points
+- Below 10% free space, the oldest restore points are deleted automatically, down to the latest 3
 
-## เตือนเมื่อ NAS ดับ
-NAS ที่ดับไปแล้วเตือนเองไม่ได้ จึงต้องให้บริการข้างนอกคอยฟัง NAS เปิดลิงก์ของบริการนั้นทุก 5 นาที ถ้าเงียบไป บริการนั้นจะเตือนคุณ รู้ได้ทั้งตอนเครื่องดับ ไฟดับ และเน็ตบ้านล่ม
-1. สมัคร [healthchecks.io](https://healthchecks.io) (มีแบบฟรี) สร้างรายการใหม่ ตั้งช่วงเวลา 5 นาที ผ่อนผัน 10 นาที และเลือกว่าจะให้เตือนทางไหน
-2. หน้าผู้ดูแล → "แจ้งเตือน" → เตือนเมื่อ NAS ดับ → ตั้งค่า → วางลิงก์
+## Alert when the NAS is down
+A NAS that is off can't warn you, so an outside service has to listen. The NAS opens that service's link every 5 minutes, and if it goes quiet, the service alerts you. This covers a machine that is off, a power cut and a home internet outage.
+1. Sign up at [healthchecks.io](https://healthchecks.io) (there is a free plan), create a check with a period of 5 minutes and a grace time of 10 minutes, and choose how it alerts you
+2. Admin page → "Notifications" → Alert me when the NAS is down → Set up → paste the link
 
-ใช้ Uptime Kuma แบบ Push ได้ด้วย แต่ต้องรันที่อื่น ไม่ใช่ใน NAS เครื่องนี้ ลิงก์เป็นความลับ หน้าผู้ดูแลจึงแสดงแค่ชื่อเซิร์ฟเวอร์
+Uptime Kuma with the Push type works too, but run it somewhere else, not on this NAS. The link is a secret, so the admin page only shows the server's name.
 
 ## UPS
-แบบ USB เสียบสาย USB ของ UPS เข้ากับ NAS แล้วไม่ต้องตั้งอะไร หน้าผู้ดูแล → "เครื่อง" จะแสดงแบตและเวลาที่เหลือ เมื่อไฟดับจะแจ้งเตือน และ NAS ปิดตัวเองก่อนแบตหมด
-- ค่าเริ่มต้นปิดเมื่อแบตเหลือ 30% หรือจ่ายได้อีกไม่ถึง 5 นาที หรือ UPS แจ้งว่าแบตต่ำ ปรับได้ที่ "ตั้งค่า" ถ้า UPS ไม่บอกเปอร์เซ็นต์ จะปิดหลังไฟดับ 5 นาที
-- สาย USB หลุดหรือ UPS เงียบเกินหนึ่งนาทีระหว่างไฟดับ จะปิดเครื่องไว้ก่อน
-- รองรับ UPS ที่ใช้มาตรฐาน HID (เช่น APC, CyberPower และ Eaton หลายรุ่น) และแบบ Megatec ที่ใช้ชิป `0665:5161` ซึ่งพบในหลายยี่ห้อ **ทดสอบกับ UPS จำลองเท่านั้น** หลังเสียบให้ลองถอดปลั๊กจริงสักครั้งแล้วดูว่าหน้าผู้ดูแลขึ้นว่าไฟดับ
-- **ให้เปิดเองเมื่อไฟมา:** ตั้ง "Restore on AC Power Loss" ใน BIOS เป็น Power On ใช้ได้เมื่อ UPS จ่ายจนหมดและไฟที่เข้า NAS ขาดจริง ถ้าไฟกลับมาก่อนนั้น ต้องกดเปิดเอง
-- ถ้าติดตั้งบน Linux ให้ใช้โปรแกรมของ Linux เช่น [NUT](https://networkupstools.org) เพราะการปิดเครื่องเป็นเรื่องของเครื่องนั้น
+With the USB version, plug the UPS's USB cable into the NAS. There is nothing to set up. Admin page → "This NAS" shows the battery and the time left. When the power goes out you get a notification, and the NAS shuts down before the battery is empty.
+- By default it shuts down at 30% battery, with less than 5 minutes left, or when the UPS says the battery is low. Change this under "Settings". If the UPS doesn't report a percentage, it shuts down after 5 minutes without power
+- If the USB cable comes loose or the UPS is silent for more than a minute during a power cut, it shuts down to be safe
+- It supports UPSes that follow the HID standard (such as many APC, CyberPower and Eaton models) and Megatec types with the `0665:5161` chip, found in many brands. **Tested only with a simulated UPS.** After connecting yours, pull its plug once and check that the admin page says the power is out
+- **To start again when the power returns:** set "Restore on AC Power Loss" to Power On in the BIOS. This works when the UPS runs empty and the NAS really loses power. If the power returns before that, press the power button yourself
+- On an existing Linux use a Linux program such as [NUT](https://networkupstools.org), because shutting down is that machine's own business
 
-## แจ้งเตือนผ่าน ntfy
-ทางหลักคือแอป TinyNAS ข้างบน ส่วน ntfy เป็นทางเลือกเมื่อติดตั้งแอปไม่ได้:
-1. หน้าเว็บ → "แจ้งเตือน" → ผ่าน ntfy → เปิดแจ้งเตือน
-2. ติดตั้งแอป ntfy ในมือถือ กด + แล้วใส่ชื่อหัวข้อที่หน้าเว็บแสดง จากนั้นกด "ทดสอบ"
+## Notifications through ntfy
+The main way is the TinyNAS app above. Use ntfy when you can't install the app:
+1. Admin page → "Notifications" → Through ntfy → turn on
+2. Install the ntfy app on your phone, tap + and enter the topic name shown on the page, then press "Test"
 
-เตือนเมื่อดิสก์หายหรือสุขภาพแย่ ข้อมูลเสีย พื้นที่ใกล้เต็ม VPN ใกล้หมดอายุ และเปลี่ยนดิสก์เสร็จ
-ถ้า NAS ดับหรือเน็ตบ้านล่ม จะไม่มีข้อความจากทางนี้ ให้ตั้ง[เตือนเมื่อ NAS ดับ](#เตือนเมื่อ-nas-ดับ)ไว้ด้วย
+You are told when a disk is missing or in bad health, data is damaged, space is running out, the VPN is about to expire, or a disk replacement has finished.
+If the NAS is off or your home internet is down, nothing comes this way, so also set up the [alert when the NAS is down](#alert-when-the-nas-is-down).
 
-## รหัสสองชั้นหน้าผู้ดูแล
-หน้าผู้ดูแล → "เครื่อง" → รหัสสองชั้นของหน้านี้ → เปิดใช้ → สแกน QR ด้วยแอปยืนยันตัวตน (Google Authenticator, Microsoft Authenticator, Aegis) → ใส่เลข 6 หลัก → **จดรหัสกู้คืน 8 ชุดเก็บไว้นอก NAS**
+## Two-step sign-in for the admin page
+Admin page → "This NAS" → Two-step sign-in for this page → turn on → scan the QR code with an authenticator app (Google Authenticator, Microsoft Authenticator, Aegis) → enter the 6-digit code → **write down the 8 recovery codes and keep them outside the NAS**.
 
-- ใช้กับหน้าผู้ดูแลเท่านั้น ผู้ใช้ที่เปิดไฟล์เข้าแบบเดิม
-- ใส่รหัสกู้คืนแทนเลข 6 หลักได้ ชุดละครั้ง
-- โทรศัพท์หายและไม่เหลือรหัสกู้คืน: ปิด NAS เสียบ USB กับคอม สร้างไฟล์ว่างชื่อ `reset-2fa.txt` ไว้ชั้นนอกสุด แล้วบูตใหม่ รหัสสองชั้นจะปิด ส่วนรหัสผ่านยังเหมือนเดิม (บน Linux: `sudo touch /var/lib/tinynas/reset-2fa` แล้ว `sudo systemctl restart tinynas`)
-- เลขผิดตลอดทั้งที่แอปถูก: นาฬิกาของโทรศัพท์หรือ NAS คลาดเกินครึ่งนาที ตั้งเวลาโทรศัพท์เป็นอัตโนมัติ
+- It is only for the admin page. People who open files sign in as before
+- A recovery code works in place of the 6 digits, once each
+- Lost your phone and have no recovery codes: turn the NAS off, plug the USB drive into a computer, make an empty file named `reset-2fa.txt` at the top level and boot again. The second step is then off and the password is the same (on Linux: `sudo touch /var/lib/tinynas/reset-2fa`, then `sudo systemctl restart tinynas`)
+- The code is always wrong although the app is right: the clock on the phone or the NAS is off by more than half a minute. Set the phone's time to automatic
 
-## สำรองและกู้คืนการตั้งค่า
-ไฟล์สำรองมีผู้ใช้ แชร์ สิทธิ์ ลิงก์ ตัวตนใน VPN และการตั้งค่าทั้งหมด **ไม่มีไฟล์ในแชร์** เข้ารหัสด้วยรหัสผู้ดูแล ณ วันที่สำรอง
+## Back up and restore settings
+The backup has the users, shares, access, links, VPN identity and all settings. **It doesn't have the files in shares.** It is encrypted with the admin password on the day it was made.
 
-NAS เก็บสำเนาล่าสุดไว้ในดิสก์ข้อมูลเอง ถ้า USB พัง:
-1. เขียน USB ใหม่แล้วบูตพร้อมดิสก์เดิม
-2. หน้าตั้งรหัสครั้งแรก → "กู้คืนการตั้งค่า" → เลือกสำเนาที่เจอในดิสก์ → ใส่รหัสผู้ดูแลเดิม
-3. เครื่องเริ่มใหม่ ทุกอย่างกลับมารวมทั้ง VPN และรหัสสองชั้น
+The NAS keeps the latest copy on the data disks by itself. If the USB drive fails:
+1. Write a new USB drive and boot with the same disks
+2. On the first page, where you set the password → "Restore settings" → choose the copy found on the disks → enter the old admin password
+3. The NAS restarts with everything back, including VPN and two-step sign-in
 
-ถ้ากลัวดิสก์หายไปพร้อมกัน กด "ดาวน์โหลด" ที่ "เครื่อง" → สำรองการตั้งค่า แล้วเก็บไฟล์ `.tnb` ไว้ที่อื่น
-- **ลืมรหัสผู้ดูแลแล้วเปิดไฟล์นี้ไม่ได้** ไม่มีทางอื่น และใครได้ทั้งไฟล์กับรหัสจะได้กุญแจทั้งหมดของ NAS
-- ห้ามกู้คืนลงเครื่องที่สองขณะเครื่องแรกยังเปิดอยู่ เพราะจะใช้ตัวตน VPN เดียวกัน
-- ย้ายระหว่างแบบ USB กับ Linux ได้ ค่า IP และ Wi-Fi ไม่ตามไป
-- ปลั๊กอินและข้อมูลของมันอยู่ในดิสก์ข้อมูลอยู่แล้ว
+In case the disks are lost too, press "Download" under "This NAS" → Back up settings, and keep the `.tnb` file somewhere else.
+- **Without the admin password this file can't be opened.** There is no other way. Anyone who has both the file and the password has all the keys of the NAS
+- Don't restore to a second machine while the first is still running, because both would use the same VPN identity
+- You can move between USB and Linux. IP and Wi-Fi settings don't come along
+- Plugins and their data are already on the data disks
 
 ## Terminal
-หน้าผู้ดูแล → "เครื่อง" → Terminal → ใส่รหัสผู้ดูแลอีกครั้ง
+Admin page → "This NAS" → Terminal → enter the admin password again
 
-- คำสั่งมีสิทธิ์ครบทุกอย่างและไม่ถามยืนยัน **พิมพ์ผิดอาจลบข้อมูลทั้งหมด** ไฟล์ที่ลบผิดในแชร์กู้จากจุดกู้คืนได้
-- ไฟล์ของแต่ละแชร์อยู่ที่ `/data/<ชื่อแชร์>` ไฟล์ที่สร้างจากที่นี่เปิดและแก้ผ่าน SMB ต่อได้
-- ปิดหน้าระหว่างที่คำสั่งทำงานอยู่ได้ เช่นคัดลอกไฟล์ใหญ่ เปิดใหม่จะกลับมาที่เดิม ถ้าไม่มีคำสั่งทำงานและไม่ได้พิมพ์นาน 15 นาที จะปิดเอง
-- บนมือถือมีแถบปุ่ม Esc, Tab, Ctrl และลูกศร ถ้าแป้นพิมพ์มือถือพิมพ์แล้วเพี้ยน ให้ใช้ปุ่ม "พิมพ์หรือวาง"
-- คัดลอก: เลือกข้อความแล้วกด Ctrl+C ถ้าไม่ได้เลือกอะไร Ctrl+C คือหยุดคำสั่ง
-- ระบบอยู่ในแรม สิ่งที่แก้นอก `/data` หายเมื่อรีบูต และโปรแกรมที่โหลดมาวางใน `/data` รันไม่ได้ (ใช้สคริปต์ได้ด้วย `sh ไฟล์`)
+- Commands have full rights and don't ask for confirmation. **A typing mistake can erase everything.** Files deleted by mistake in shares can be restored from restore points
+- The files of each share are in `/data/<share name>`. Files you create here can be opened and edited over SMB
+- You can close the page while a command runs, such as copying a large file. When you open it again you are back where you were. Without a running command, it closes after 15 minutes without typing
+- On phones there is a bar with Esc, Tab, Ctrl and arrow keys. If your phone keyboard types the wrong thing, use the "Type or paste" button
+- Copy: select text and press Ctrl+C. With nothing selected, Ctrl+C stops the command
+- The system runs from memory. Changes outside `/data` are gone after a reboot, and programs downloaded to `/data` can't run (scripts can, with `sh file`)
 
-| อยากทำ | คำสั่ง |
+| To | Command |
 |---|---|
-| ดูว่าโฟลเดอร์ไหนใหญ่ | `du -sh /data/*` |
-| หาไฟล์ใหญ่กว่า 1 GB | `find /data -xdev -type f -size +1000000k` |
-| ดูพื้นที่และสุขภาพของดิสก์ | `btrfs filesystem usage /data` และ `smartctl -a /dev/sda` |
-| ดูโปรแกรมที่กินเครื่อง | `top` (กด `q` ออก) |
-| ดูข้อความจากเคอร์เนล | `dmesg \| tail -50` |
-| ทดสอบเน็ต | `ping -c 4 1.1.1.1` |
-| แก้ไฟล์ข้อความ | `vi ไฟล์` (กด `i` พิมพ์, `Esc` แล้ว `:wq` บันทึก, `:q!` ไม่บันทึก) |
+| See which folder is large | `du -sh /data/*` |
+| Find files over 1 GB | `find /data -xdev -type f -size +1000000k` |
+| See space and disk health | `btrfs filesystem usage /data` and `smartctl -a /dev/sda` |
+| See what is using the machine | `top` (press `q` to quit) |
+| Read kernel messages | `dmesg \| tail -50` |
+| Test the internet | `ping -c 4 1.1.1.1` |
+| Edit a text file | `vi file` (press `i` to type, `Esc` then `:wq` to save, `:q!` to quit without saving) |
 
-`vi` ที่ให้มานับตัวอักษรไทยผิด เคอร์เซอร์จึงไม่ตรง และการลบอาจเหลือตัวอักษรเสีย ไฟล์ที่มีภาษาไทยให้แก้จากคอมผ่าน SMB
+This `vi` counts Thai letters wrong, so the cursor is off and deleting can leave broken letters. Edit files with Thai text from a computer over SMB.
 
 ## Wi-Fi
-ใช้ได้ตั้งแต่ 0.11 แต่สายแลนเร็วและนิ่งกว่ามาก ใช้ Wi-Fi เมื่อเดินสายไม่ได้
+Available since 0.11. A cable is much faster and steadier, so use Wi-Fi only where you can't run one.
 
-1. ต่อสายแลนไว้ก่อน หน้าผู้ดูแล → "เครือข่าย" → Wi-Fi → เลือกเครือข่าย → ใส่รหัส
-2. ระบบลองต่อจริงก่อนบันทึก ถ้ารหัสผิดหรือต่อไม่ติด จะกลับไปใช้ค่าเดิม
-3. ต่อได้แล้วถอดสายแลน เปิดหน้าเว็บด้วย IP ใหม่ที่หน้านั้นบอก
+1. Start with a cable connected. Admin page → "Network" → Wi-Fi → choose a network → enter the password
+2. The NAS really connects before saving. If the password is wrong or it can't connect, it goes back to the old settings
+3. Once connected, unplug the cable and open the web page at the new IP it shows
 
-**เครื่องที่ไม่มีช่องสายแลน:** เสียบ USB กับคอม สร้างไฟล์ `wifi.txt` ไว้ชั้นนอกสุด บรรทัดแรกเป็นชื่อ Wi-Fi บรรทัดที่สองเป็นรหัส แล้วบูต ระบบอ่านแล้วลบไฟล์นี้เอง
+**A machine without a network port:** plug the USB drive into a computer and make a file named `wifi.txt` at the top level, with the Wi-Fi name on the first line and the password on the second. Then boot. The NAS reads the file and deletes it.
 
-- รองรับการ์ดของ Intel, Realtek, MediaTek และ Qualcomm Atheros รุ่นที่พบบ่อย กับ WPA2, WPA3 และเครือข่ายที่ไม่มีรหัส ไม่รองรับ Wi-Fi องค์กรที่ต้องใส่ชื่อผู้ใช้ และ WEP
-- จำได้หนึ่งเครือข่าย เสียบสายแลนวงเดียวกันเมื่อไร ระบบใช้สายก่อน และสลับกลับไป Wi-Fi เองเมื่อสายหลุด
-- **ยังไม่ได้ลองกับการ์ดจริง** ทดสอบด้วยการ์ดจำลองเท่านั้น ถ้าการ์ดของคุณใช้ไม่ได้ ให้เปิด Issue พร้อมข้อความที่หน้าเว็บบอก
+- It supports common Intel, Realtek, MediaTek and Qualcomm Atheros cards with WPA2, WPA3 and networks without a password. Company Wi-Fi with a user name, and WEP, aren't supported
+- It remembers one network. When a cable to the same network is plugged in, the cable is used first, and it switches back to Wi-Fi when the cable is unplugged
+- **Not yet tried with real cards**, only simulated ones. If yours doesn't work, please open an issue with the message on the page
 
 ## IPv6
-ไม่ต้องตั้งอะไร ถ้าเราเตอร์แจก IPv6 เครื่องจะรับเองและแสดงในหน้า "เครือข่าย" หน้าเว็บ SMB ปลั๊กอิน และแอปใน Docker เปิดผ่าน IPv6 ได้ในบ้าน
+There is nothing to set. If your router gives out IPv6, the NAS takes an address and shows it under "Network". The web page, SMB, plugins and Docker apps open over IPv6 at home.
 
-ที่อยู่ IPv6 มักเป็นที่อยู่สาธารณะ ไฟร์วอลล์จึงรับเฉพาะเครื่องในวงเดียวกันและ VPN คนบนอินเทอร์เน็ตเข้าไม่ได้ และเมื่อผู้ให้บริการเปลี่ยนช่วงที่อยู่ กฎจะเปลี่ยนตามเอง
-หน้าตั้ง IP คงที่ตั้งได้เฉพาะ IPv4 และเครือข่ายที่มีแต่ IPv6 ยังใช้ไม่ได้
+IPv6 addresses are usually public, so the firewall only accepts devices on the same network and VPN. People on the internet can't get in, and when your provider changes the address range, the rules follow.
+Static addresses can only be set for IPv4, and networks with only IPv6 aren't supported yet.
 
-## ตั้ง IP คงที่
-1. หน้าเว็บ → "เครือข่าย" → ตั้งค่า IP → กำหนดเอง เลือกเลขที่อยู่นอกช่วงที่เราเตอร์แจก
-2. เปิดที่อยู่ใหม่แล้วเข้าสู่ระบบภายใน 2 นาทีเพื่อยืนยัน ถ้าไม่ยืนยัน NAS กลับไปใช้ค่าเดิมเอง
+## Set a static IP
+1. Admin page → "Network" → IP settings → set by hand. Choose a number outside the range your router gives out
+2. Open the new address and sign in within 2 minutes to confirm. If you don't, the NAS goes back to the old settings
 
-ระบบไม่รับ IP ที่เครื่องอื่นใช้อยู่ หรือเราเตอร์ที่ไม่ตอบ
-**เข้าไม่ได้ภายหลัง เช่น เปลี่ยนเราเตอร์:** ปิด NAS เสียบ USB กับคอม สร้างไฟล์เปล่าชื่อ `reset-network.txt` ไว้ชั้นนอกสุด แล้วบูตใหม่ เครื่องจะกลับไปรับ IP จากเราเตอร์ ค่าอื่นไม่หาย
+It doesn't accept an IP another device is using, or a router that doesn't answer.
+**If you can't get in later, for example after changing routers:** turn the NAS off, plug the USB drive into a computer, make an empty file named `reset-network.txt` at the top level and boot again. The NAS gets its IP from the router again, and other settings are kept.
 
-## อัปเดต (ตั้งแต่ 0.4.0)
-1. หน้าเว็บ → "รุ่นของระบบ" → ถ้ามีรุ่นใหม่ กด "โหลดรุ่น X" แล้วรีบูตไปรุ่นใหม่ (ตั้งแต่ 0.13) หรือกด "อัปเดตจากไฟล์" แล้วเลือก `tinynas-X.update` เอง
-2. รุ่นใหม่ต้องพิสูจน์ภายใน 5 นาทีว่าเครือข่าย ดิสก์ SMB และ VPN ที่เคยใช้ได้กลับมาครบ ไม่เช่นนั้นเครื่องรีบูตกลับรุ่นเดิมเองและบอกเหตุผล ถ้าเน็ตบ้านล่มพอดีระหว่างที่เปิด VPN ก็จะกลับรุ่นเดิมเช่นกัน ลองใหม่ได้
-3. ถ้าเครื่องค้างนิ่ง ให้ปิดแล้วเปิดใหม่ จะกลับรุ่นเดิม
-4. รุ่นก่อนหน้ายังอยู่บน USB กด "เปลี่ยนไปรุ่นนี้" เพื่อย้อนกลับได้
+## Updating (from 0.4.0)
+1. Admin page → "System version" → if there is a new version, press "Download version X" and reboot into it (since 0.13). Or press "Update from file" and choose `tinynas-X.update` yourself
+2. The new version has 5 minutes to prove that the network, disks, SMB and VPN that worked before are all back. If not, the NAS reboots into the old version and says why. This also happens if your internet is down at that moment while VPN is on, and you can try again
+3. If the machine hangs, turn it off and on. It starts the old version
+4. The previous version stays on the USB drive. Press "Switch to this version" to go back
 
-รุ่นที่ติดตั้งบน Linux อัปเดตและย้อนรุ่นจากหน้าเว็บได้เหมือนกันตั้งแต่ 0.11 ดู [LINUX.md](LINUX.md#อัปเดต)
+On Linux you can update and go back from the web page the same way since 0.11. See [LINUX.md](LINUX.md#updating).
 
-**เรื่องรุ่นใหม่และลายเซ็น (ตั้งแต่ 0.13)**
-- NAS ตรวจหน้า Releases บน GitHub วันละครั้ง ไม่ส่งข้อมูลของ NAS ไป และไม่ติดตั้งเอง เอาติ๊กออกได้ถ้าไม่ต้องการ
-- รุ่นที่โหลดจากปุ่มนี้ต้องมีลายเซ็นของผู้ออกรุ่นและแฮชตรงกัน ไม่เช่นนั้นไม่ติดตั้ง
-- ไฟล์ที่เลือกเองแต่ไม่มีลายเซ็น เช่น รุ่นที่บิลด์เองหรือรุ่น 0.12 และเก่ากว่า ยังใช้ได้ แต่จะมีคำเตือนและต้องใส่รหัสผู้ดูแล ไฟล์ที่ลายเซ็นผิดใช้ไม่ได้
+**New versions and signatures (since 0.13)**
+- The NAS checks the Releases page on GitHub once a day. It sends nothing about your NAS and never installs by itself. Clear the checkbox if you don't want this
+- Versions downloaded with the button must have the publisher's signature and matching hashes, or they aren't installed
+- Unsigned files you choose yourself, such as your own builds or 0.12 and older, still work, but show a warning and need the admin password. Files with a wrong signature are refused
 
-## อัปเกรดจาก 0.1-0.3
-ต้องเขียน USB ใหม่อีกครั้งเดียว เพราะผังใน USB เปลี่ยน
-1. ปิด NAS แล้วคัดลอก `config.json` และ `tailscale.state` (ถ้ามี) จาก USB เก็บไว้ในคอม
-2. เขียนรุ่นใหม่ลง USB แล้วคัดลอกสองไฟล์นั้นกลับไปที่เดิม ดิสก์ข้อมูลไม่ถูกแตะ
-3. ลบสำเนาในคอม เพราะในนั้นมีกุญแจและแฮชรหัสผ่าน
+## Upgrading from 0.1-0.3
+You need to write the USB drive again once, because its layout changed.
+1. Turn the NAS off and copy `config.json` and `tailscale.state` (if there is one) from the USB drive to a computer
+2. Write the new version to the USB drive and copy the two files back to the same place. The data disks aren't touched
+3. Delete the copies on the computer, because they hold keys and password hashes
 
-## เมื่อมีปัญหา
-- **ดิสก์ในชุดที่มีสำเนาพังหนึ่งลูก**: ปิดเครื่อง เปลี่ยนดิสก์ บูตใหม่ แล้วกด "เปลี่ยนดิสก์" ระหว่างขาดสำเนาหลังบูต ระบบจะอ่านได้อย่างเดียว
-- **อัปเดตจากรุ่น 0.10 หรือเก่ากว่าแล้วขึ้น `no space left on device`**: เคยไฟดับระหว่างอัปเดต ปิด NAS เสียบ USB กับ Windows แล้วสั่งตรวจหาข้อผิดพลาดของไดรฟ์ จากนั้นอัปเดตใหม่ ตั้งแต่ 0.11 ระบบแก้ให้เอง
-- **ลืมรหัสผู้ดูแล หรือ USB พัง**: ถ้ายังจำรหัสผู้ดูแลได้ ให้[กู้คืนการตั้งค่า](#สำรองและกู้คืนการตั้งค่า) ถ้าจำไม่ได้ ลบ `config.json*` ใน USB หรือเขียน USB ใหม่ ตั้งรหัสใหม่ แล้วกด "ใช้ข้อมูลเดิม" จากนั้นเพิ่มผู้ใช้ และเพิ่มแชร์ด้วยชื่อเดิม
+## Troubleshooting
+- **The page is in English after updating to 0.14:** choose Thai under [Language](#language)
+- **One disk failed in storage with copies:** turn the machine off, replace the disk, boot and press "Replace disk". After booting without a copy, the storage is read-only until then
+- **`no space left on device` when updating from 0.10 or older:** the power failed during an earlier update. Turn the NAS off, plug the USB drive into Windows and check the drive for errors, then update again. Since 0.11 the NAS fixes this itself
+- **Forgot the admin password, or the USB drive failed:** if you remember the admin password, [restore the settings](#back-up-and-restore-settings). If not, delete `config.json*` on the USB drive or write it again, set a new password and press "Use existing data". Then add the users, and add shares with the same names as before

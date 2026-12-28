@@ -26,12 +26,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ปลั๊กอิน: โปรแกรมเสริมที่ผู้ดูแลติดตั้งจากไฟล์ .tnp ทุกอย่างอยู่ในพูล ไม่กินแรมและไม่แตะ USB
-// การแยกโปรแกรมอยู่ใน plugin_run.go ส่วนหน้าเว็บของปลั๊กอินอยู่ใน plugin_web.go
-// วิธีเขียนปลั๊กอินอยู่ใน docs/PLUGINS.md
+// Plugins: extra programs the admin installs from .tnp files. Everything is in the pool, they use no memory when off and don't touch the USB drive.
+// Keeping them apart is in plugin_run.go, their web pages in plugin_web.go.
+// How to write one is in docs/PLUGINS.md
 
 const (
-	pluginDir      = dataDir + "/.plugins" // เป็น subvolume แยก จุดกู้คืนจึงไม่เก็บฐานข้อมูลของปลั๊กอิน
+	pluginDir      = dataDir + "/.plugins" // a separate subvolume, so restore points don't hold the plugins' databases
 	pluginRunDir   = "/run/plugins"
 	pluginAPI      = 1
 	pluginMaxSize  = 1 << 30
@@ -47,21 +47,44 @@ type Manifest struct {
 	Arch        string          `json:"arch"`
 	Description string          `json:"description"`
 	License     string          `json:"license"`
-	Exec        []string        `json:"exec"` // ตัวแรกเป็นที่อยู่ในแพ็กเกจ
+	Exec        []string        `json:"exec"` // the first is a path in the package
 	MemoryMB    int             `json:"memory_mb"`
-	Network     bool            `json:"network"` // ต่ออินเทอร์เน็ตและวงแลนได้
-	Shares      string          `json:"shares"`  // "" = ไม่ขอ, ro, rw
-	Docker      bool            `json:"docker"`  // สั่ง Docker ได้ เท่ากับสิทธิ์ root ดู docker.go
+	Network     bool            `json:"network"` // may use the internet and the LAN
+	Shares      string          `json:"shares"`  // "" = not asked, ro, rw
+	Docker      bool            `json:"docker"`  // may control Docker, which equals root rights, see docker.go
 	Web         *PluginWeb      `json:"web"`
 	Ports       []PluginPort    `json:"ports"`
 	Settings    []PluginSetting `json:"settings"`
+	// Translations of any text above, of status messages and of the plugin's own pages: language, English text, translated text
+	I18n map[string]map[string]string `json:"i18n,omitempty"`
+}
+
+// in returns the manifest in one language, for showing only
+func (m Manifest) in(lang string) (Manifest, *phrases) {
+	p := pluginPhrases(lang, m.I18n)
+	m.I18n = nil
+	m.Name, m.Description = p.tr(m.Name), p.tr(m.Description)
+	if m.Web != nil {
+		w := *m.Web
+		w.Open = p.tr(w.Open)
+		m.Web = &w
+	}
+	m.Settings = slices.Clone(m.Settings)
+	for i := range m.Settings {
+		s := &m.Settings[i]
+		s.Label, s.Help, s.Options = p.tr(s.Label), p.tr(s.Help), slices.Clone(s.Options)
+		for j := range s.Options {
+			s.Options[j].Label = p.tr(s.Options[j].Label)
+		}
+	}
+	return m, p
 }
 
 type PluginWeb struct {
 	Port uint16 `json:"port"`
 	Auth string `json:"auth"` // none, user, admin
-	Open string `json:"open"` // ข้อความบนปุ่ม ว่าง = แสดงแค่ที่อยู่
-	// ผู้ดูแลเลือกให้คนนอกเปิดดูได้ ดู funnel.go
+	Open string `json:"open"` // text on the button, empty = only show the address
+	// the admin may let outsiders open it, see funnel.go
 	Public bool `json:"public"`
 }
 
@@ -87,14 +110,14 @@ type Option struct {
 	Label string `json:"label"`
 }
 
-// pluginState คือสิ่งที่ผู้ดูแลเลือก แยกจากแพ็กเกจเพื่อให้อัปเดตแล้วค่าไม่หาย
+// pluginState is what the admin chose, apart from the package so an update doesn't lose it
 type pluginState struct {
 	Enabled  bool              `json:"enabled"`
 	VPN      bool              `json:"vpn"`
 	Public   bool              `json:"public,omitempty"`
 	Shares   []string          `json:"shares"`
 	Settings map[string]string `json:"settings"`
-	Approved []string          `json:"approved"` // สิทธิ์ที่ผู้ดูแลเคยเห็นตอนเปิดใช้
+	Approved []string          `json:"approved"` // rights the admin saw when turning it on
 }
 
 var (
@@ -107,41 +130,41 @@ var (
 
 func (m Manifest) check() error {
 	bad := func(f string, a ...any) error {
-		return fmt.Errorf("ปลั๊กอินไม่ถูกต้อง: "+f, a...)
+		return fmt.Errorf("Invalid plugin: "+f, a...)
 	}
 	text := func(s string, n int) bool {
 		return utf8.ValidString(s) && utf8.RuneCountInString(s) <= n && !strings.ContainsFunc(s, func(r rune) bool { return r < 32 && r != '\n' })
 	}
 	switch {
 	case m.API != pluginAPI:
-		return fmt.Errorf("ปลั๊กอินนี้ต้องใช้ TinyNAS รุ่นอื่น (api %d เครื่องนี้รองรับ %d)", m.API, pluginAPI)
+		return fmt.Errorf("This plugin needs a different TinyNAS version (api %d, this NAS supports %d)", m.API, pluginAPI)
 	case !pluginIDRe.MatchString(m.ID):
 		return bad("id")
 	case !pluginVerRe.MatchString(m.Version):
 		return bad("version")
 	case m.Arch != "amd64":
-		return bad("ไม่ใช่ของ x86-64")
+		return bad("not for x86-64")
 	case m.Name == "" || !text(m.Name, 40) || !text(m.Description, 500) || !text(m.License, 100):
-		return bad("name, description หรือ license")
+		return bad("name, description or license")
 	case len(m.Exec) == 0 || !pkgPathRe.MatchString(m.Exec[0]) || strings.Contains(strings.Join(m.Exec, ""), "\x00"):
 		return bad("exec")
 	case m.MemoryMB < 16 || m.MemoryMB > 8192:
-		return bad("memory_mb ต้องอยู่ระหว่าง 16-8192")
+		return bad("memory_mb must be between 16 and 8192")
 	case m.Shares != "" && m.Shares != "ro" && m.Shares != "rw":
 		return bad("shares")
 	case len(m.Ports) > 8 || len(m.Settings) > 40:
-		return bad("ขอมากเกินไป")
+		return bad("asks for too much")
 	case len(m.Ports) > 0 && !m.Network:
-		return bad("ports ต้องขอ network ด้วย")
+		return bad("ports also needs network")
 	}
 	if m.Docker && (!m.Network || m.Web == nil || m.Web.Auth != "admin") {
-		return bad("docker ต้องมีหน้าเว็บสำหรับผู้ดูแลและ network")
+		return bad("docker needs an admin web page and network")
 	}
 	if w := m.Web; w != nil && (w.Port < 1024 || w.Auth != "none" && w.Auth != "user" && w.Auth != "admin" || !text(w.Open, 40)) {
 		return bad("web")
 	}
 	if m.Web != nil && m.Web.Public && !m.canPublic() {
-		return bad("web.public ใช้ได้เมื่อ auth เป็น none")
+		return bad("web.public only works when auth is none")
 	}
 	for _, p := range m.Ports {
 		if p.Port < 1024 || p.Proto != "tcp" && p.Proto != "udp" {
@@ -158,25 +181,25 @@ func (m Manifest) check() error {
 		case "text", "password", "number", "bool", "time":
 		case "select":
 			if len(s.Options) == 0 {
-				return bad("settings %q ไม่มีตัวเลือก", s.Key)
+				return bad("settings %q has no options", s.Key)
 			}
 		case "share":
 			if s.Mode != "ro" && s.Mode != "rw" {
-				return bad("settings %q ต้องมี mode", s.Key)
+				return bad("settings %q needs a mode", s.Key)
 			}
 		default:
 			return bad("settings %q", s.Key)
 		}
 		if s.Default != "" {
 			if _, err := s.clean(s.Default); err != nil {
-				return bad("settings %q ค่าเริ่มต้น", s.Key)
+				return bad("settings %q default value", s.Key)
 			}
 		}
 	}
 	return nil
 }
 
-// clean ตรวจค่าเดียวตามชนิด ค่าว่างแปลว่าไม่ได้ตั้ง
+// clean checks one value by its type. Empty means not set
 func (s PluginSetting) clean(v string) (string, error) {
 	if v == "" {
 		return "", nil
@@ -195,12 +218,12 @@ func (s PluginSetting) clean(v string) (string, error) {
 		ok = slices.ContainsFunc(s.Options, func(o Option) bool { return o.Value == v })
 	}
 	if !ok {
-		return "", fmt.Errorf("“%s” ไม่ถูกต้อง", s.Label)
+		return "", fmt.Errorf("“%s” is not valid", s.Label)
 	}
 	return v, nil
 }
 
-// permissions เป็นรหัสที่หน้าเว็บแปลเป็นข้อความ และใช้เทียบว่ารุ่นใหม่ขอเพิ่มหรือไม่
+// permissions are codes the web page turns into text, also used to see whether a new version asks for more
 func (m Manifest) permissions() (out []string) {
 	if m.Docker {
 		out = append(out, "docker")
@@ -229,7 +252,7 @@ func (m Manifest) usesVPN() bool {
 	return m.Web != nil || slices.ContainsFunc(m.Ports, func(p PluginPort) bool { return p.VPN })
 }
 
-// openPorts คือพอร์ตที่ไฟร์วอลล์ต้องเปิดให้ปลั๊กอินนี้
+// openPorts are the ports the firewall must open for this plugin
 func (m Manifest) openPorts(vpn bool) (out []fwPort) {
 	if m.Web != nil {
 		out = append(out, fwPort{6, m.Web.Port, vpn})
@@ -244,7 +267,7 @@ func (m Manifest) openPorts(vpn bool) (out []fwPort) {
 	return
 }
 
-// ---- ที่เก็บในพูล ----
+// ---- storage in the pool ----
 
 type installed struct {
 	Manifest
@@ -255,7 +278,7 @@ type installed struct {
 func loadPlugin(dir string) (p installed, err error) {
 	p.dir = dir
 	if _, err := os.Stat(dir + "/pkg"); errors.Is(err, fs.ErrNotExist) {
-		os.Rename(dir+"/pkg.old", dir+"/pkg") // ไฟดับระหว่างสลับรุ่น
+		os.Rename(dir+"/pkg.old", dir+"/pkg") // power cut while switching versions
 	}
 	b, err := os.ReadFile(dir + "/pkg/" + manifestName)
 	if err != nil {
@@ -268,7 +291,7 @@ func loadPlugin(dir string) (p installed, err error) {
 		return p, err
 	}
 	if p.ID != filepath.Base(dir) {
-		return p, errors.New("id ไม่ตรงกับที่ติดตั้ง")
+		return p, errors.New("The id doesn't match the installed one")
 	}
 	if b, err := os.ReadFile(dir + "/state.json"); err == nil {
 		err = json.Unmarshal(b, &p.st)
@@ -309,11 +332,11 @@ func listPlugins(root string) (out []installed) {
 	return
 }
 
-// unpackPlugin แตกแพ็กเกจลง dst ไฟล์แรกต้องเป็น plugin.json
+// unpackPlugin unpacks a package into dst. The first file must be plugin.json
 func unpackPlugin(r io.Reader, dst string) (m Manifest, err error) {
 	z, err := gzip.NewReader(r)
 	if err != nil {
-		return m, errors.New("ไม่ใช่ไฟล์ปลั๊กอิน (.tnp)")
+		return m, errors.New("This is not a plugin file (.tnp)")
 	}
 	t := tar.NewReader(z)
 	var total int64
@@ -323,31 +346,31 @@ func unpackPlugin(r io.Reader, dst string) (m Manifest, err error) {
 			break
 		}
 		if err != nil {
-			return m, errors.New("ไฟล์ปลั๊กอินเสียหรือมาไม่ครบ")
+			return m, errors.New("The plugin file is damaged or incomplete")
 		}
 		name := path.Clean(h.Name)
 		if h.Typeflag == tar.TypeDir {
 			if name != "." && !pkgPathRe.MatchString(name) {
-				return m, fmt.Errorf("ชื่อไฟล์ในปลั๊กอินใช้ไม่ได้: %q", h.Name)
+				return m, fmt.Errorf("Invalid file name in the plugin: %q", h.Name)
 			}
 			continue
 		}
 		if h.Typeflag != tar.TypeReg || !pkgPathRe.MatchString(name) || n >= pluginMaxFiles {
-			return m, fmt.Errorf("ไฟล์ในปลั๊กอินใช้ไม่ได้: %q", h.Name)
+			return m, fmt.Errorf("Invalid file in the plugin: %q", h.Name)
 		}
 		if total += h.Size; total > pluginMaxSize {
-			return m, errors.New("ปลั๊กอินใหญ่เกินไป")
+			return m, errors.New("The plugin is too large")
 		}
 		if m.ID == "" {
 			if name != manifestName || h.Size > 64<<10 {
-				return m, errors.New("ไม่ใช่ไฟล์ปลั๊กอิน (.tnp)")
+				return m, errors.New("This is not a plugin file (.tnp)")
 			}
 			b, err := io.ReadAll(t)
 			if err != nil {
-				return m, errors.New("ไฟล์ปลั๊กอินเสียหรือมาไม่ครบ")
+				return m, errors.New("The plugin file is damaged or incomplete")
 			}
 			if err := json.Unmarshal(b, &m); err != nil {
-				return m, errors.New("plugin.json อ่านไม่ได้")
+				return m, errors.New("Can't read plugin.json")
 			}
 			if err := m.check(); err != nil {
 				return m, err
@@ -370,21 +393,21 @@ func unpackPlugin(r io.Reader, dst string) (m Manifest, err error) {
 			err = cerr
 		}
 		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, gzip.ErrChecksum) {
-			return m, errors.New("ไฟล์ปลั๊กอินเสียหรือมาไม่ครบ")
+			return m, errors.New("The plugin file is damaged or incomplete")
 		} else if err != nil {
 			return m, friendly(err)
 		}
 	}
-	if _, err := io.Copy(io.Discard, z); err != nil { // อ่านจนจบเพื่อให้ตรวจ checksum
-		return m, errors.New("ไฟล์ปลั๊กอินเสียหรือมาไม่ครบ")
+	if _, err := io.Copy(io.Discard, z); err != nil { // read to the end so the checksum is checked
+		return m, errors.New("The plugin file is damaged or incomplete")
 	}
 	if m.ID == "" {
-		return m, errors.New("ไม่ใช่ไฟล์ปลั๊กอิน (.tnp)")
+		return m, errors.New("This is not a plugin file (.tnp)")
 	}
 	if fi, err := os.Lstat(filepath.Join(dst, m.Exec[0])); err != nil || !fi.Mode().IsRegular() {
-		return m, errors.New("ปลั๊กอินไม่ถูกต้อง: ไม่มีไฟล์ " + m.Exec[0])
+		return m, errors.New("Invalid plugin: missing file " + m.Exec[0])
 	}
-	// umask ของระบบตัดสิทธิ์อ่านของคนอื่น แต่ปลั๊กอินรันด้วยผู้ใช้ธรรมดา
+	// the system's umask takes away read rights from others, but plugins run as a normal user
 	return m, filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -393,14 +416,14 @@ func unpackPlugin(r io.Reader, dst string) (m Manifest, err error) {
 	})
 }
 
-// clash หาพอร์ตที่ชนกับระบบหรือปลั๊กอินอื่น
+// clash finds ports that clash with the system or another plugin
 func (m Manifest) clash(others []installed) error {
-	used := map[string]string{fmt.Sprintf("6/%d", httpPort()): "ระบบ", fmt.Sprintf("6/%d", httpsPort()): "ระบบ", "6/445": "ระบบ", "17/68": "ระบบ", "17/41641": "ระบบ"}
+	used := map[string]string{fmt.Sprintf("6/%d", httpPort()): " the system", fmt.Sprintf("6/%d", httpsPort()): " the system", "6/445": " the system", "17/68": " the system", "17/41641": " the system"}
 	add := func(name string, ports []fwPort) error {
 		for _, p := range ports {
 			k := fmt.Sprintf("%d/%d", p.Proto, p.Port)
 			if who, dup := used[k]; dup {
-				return fmt.Errorf("พอร์ต %d ถูกใช้โดย%s อยู่แล้ว", p.Port, who)
+				return fmt.Errorf("Port %d is already used by%s", p.Port, who)
 			}
 			used[k] = " " + name
 		}
@@ -411,28 +434,29 @@ func (m Manifest) clash(others []installed) error {
 			continue
 		}
 		if o.Docker && m.Docker {
-			return fmt.Errorf("มีปลั๊กอินที่ใช้ Docker อยู่แล้ว (%s) ใช้ได้ทีละตัว", o.Name)
+			return fmt.Errorf("A plugin that uses Docker is already installed (%s). Only one can be used at a time", o.Name)
 		}
 		add(o.Name, o.openPorts(false))
 	}
 	return add(m.Name, m.openPorts(false))
 }
 
-// ---- ผู้คุมปลั๊กอินที่ทำงานอยู่ ----
+// ---- running plugins ----
 
 type Plugins struct {
 	mu        sync.Mutex
 	run       map[string]*pluginProc
 	receiving bool
-	declared  []fwPort // พอร์ตในแพ็กเกจของตัวที่เปิดอยู่
-	opened    fwSet    // ที่ไฟร์วอลล์เปิดอยู่จริง
+	declared  []fwPort // ports in the packages that are on
+	opened    fwSet    // really open in the firewall
 	stopped   bool
 	public    publicSite
 }
 
 type pluginProc struct {
-	key    string // ค่าที่ใช้เปิด เมื่อเปลี่ยนต้องเปิดใหม่
+	key    string // settings it was started with. When they change it must start again
 	name   string
+	i18n   map[string]map[string]string
 	spec   sandboxSpec
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -442,8 +466,8 @@ type pluginProc struct {
 	detail string
 	fails  int
 
-	vpn   bool     // สองช่องนี้คุมด้วย Plugins.mu
-	ports []string // พอร์ตของคอนเทนเนอร์ที่ปลั๊กอินรายงาน
+	vpn   bool     // these two belong to Plugins.mu
+	ports []string // container ports the plugin reported
 }
 
 func (p *pluginProc) set(state, detail string) {
@@ -458,8 +482,8 @@ func (p *pluginProc) get() (state, detail string, fails int) {
 	return p.state, p.detail, p.fails
 }
 
-// plan แปลงสิ่งที่ผู้ดูแลเลือกเป็นคำสั่งเปิด ถ้ายังเปิดไม่ได้จะคืนเหตุผล
-// แชร์ที่หายไปต้องทำให้ปลั๊กอินหยุด ไม่ใช่เห็นเป็นโฟลเดอร์ว่าง ไม่เช่นนั้นตัวซิงก์หรือสำรองจะคิดว่าไฟล์ถูกลบ
+// plan turns the admin's choices into a start command, or returns why it can't start
+// a missing share must stop the plugin, not look like an empty folder. Otherwise a sync or backup would think the files were deleted
 func (p installed) plan(c Config) (s sandboxSpec, problem string) {
 	type shareInfo struct {
 		Name string `json:"name"`
@@ -474,16 +498,16 @@ func (p installed) plan(c Config) (s sandboxSpec, problem string) {
 			return s, err.Error()
 		}
 		if s.Docker = dockerMode(); s.Docker == dockerHost {
-			s.Binds = append(s.Binds, sandboxBind{p.dir + "/data", p.dockerInfo().Data, true}) // compose กับ dockerd ต้องเห็นที่อยู่เดียวกัน
+			s.Binds = append(s.Binds, sandboxBind{p.dir + "/data", p.dockerInfo().Data, true}) // compose and dockerd must see the same path
 		}
 	}
 	if p.Shares != "" {
 		if len(p.st.Shares) == 0 && !p.Docker {
-			return s, "ยังไม่ได้เลือกแชร์"
+			return s, "No share chosen yet"
 		}
 		for _, n := range p.st.Shares {
 			if !has(n) {
-				return s, "ไม่มีแชร์ “" + n + "” แล้ว เลือกแชร์ใหม่ในการตั้งค่า"
+				return s, "The share “" + n + "” no longer exists. Choose another one in Settings"
 			}
 			s.Binds = append(s.Binds, sandboxBind{dataDir + "/" + n, "/shares/" + n, p.Shares == "rw"})
 			shares = append(shares, shareInfo{n, "/shares/" + n, p.Shares})
@@ -493,11 +517,11 @@ func (p installed) plan(c Config) (s sandboxSpec, problem string) {
 	for _, f := range p.Settings {
 		v := p.st.Settings[f.Key]
 		if v == "" && f.Required {
-			return s, "ยังไม่ได้ตั้ง “" + f.Label + "”"
+			return s, "“" + f.Label + "” is not set yet"
 		}
 		if v != "" && f.Type == "share" {
 			if !has(v) {
-				return s, "ไม่มีแชร์ “" + v + "” แล้ว เลือกแชร์ใหม่ในการตั้งค่า"
+				return s, "The share “" + v + "” no longer exists. Choose another one in Settings"
 			}
 			s.Binds = append(s.Binds, sandboxBind{dataDir + "/" + v, "/share/" + f.Key, f.Mode == "rw"})
 		}
@@ -511,7 +535,7 @@ func (p installed) plan(c Config) (s sandboxSpec, problem string) {
 	return s, ""
 }
 
-// syncPlugins ทำให้สิ่งที่รันอยู่ตรงกับที่ตั้งไว้ เรียกซ้ำได้เสมอ ผู้เรียกต้องถือ a.op
+// syncPlugins makes what runs match what is set. It can always be called again. The caller must hold a.op
 func (a *App) syncPlugins() {
 	pl := &a.plugins
 	c := a.config()
@@ -572,7 +596,7 @@ func (a *App) syncPlugins() {
 		public.h = a.pluginHandler(p, filepath.Join(specs[p.ID].runDir(), "http.sock"))
 	}
 	pl.public = public
-	if err := pl.openPorts(); err != nil { // กฎเดิมยังอยู่ พอร์ตใหม่จึงยังปิด
+	if err := pl.openPorts(); err != nil { // the old rules are still there, so new ports stay closed
 		logf("plugin firewall: %v", err)
 		return
 	}
@@ -581,7 +605,7 @@ func (a *App) syncPlugins() {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		pr := &pluginProc{key: key(id), name: p.Name, spec: specs[id], cancel: cancel, done: make(chan struct{}), state: "starting", log: tailBuffer{max: 32 << 10}, vpn: p.st.VPN}
+		pr := &pluginProc{key: key(id), name: p.Name, i18n: p.I18n, spec: specs[id], cancel: cancel, done: make(chan struct{}), state: "starting", log: tailBuffer{max: 32 << 10}, vpn: p.st.VPN}
 		pl.run[id] = pr
 		if pr.spec.Docker != "" {
 			go pr.followPorts(ctx, pl)
@@ -603,7 +627,7 @@ func (pl *Plugins) stop() {
 	clear(pl.run)
 }
 
-// pause หยุดทุกตัวชั่วคราว syncPlugins จะเปิดกลับ
+// pause stops all for a while, syncPlugins starts them again
 func (pl *Plugins) pause() {
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
@@ -616,7 +640,7 @@ func (pl *Plugins) pause() {
 	clear(pl.run)
 }
 
-// halt หยุดตัวเดียวก่อนเปลี่ยนหรือลบไฟล์ของมัน syncPlugins จะเปิดใหม่เอง
+// halt stops one before its files are changed or deleted. syncPlugins starts it again
 func (pl *Plugins) halt(id string) {
 	pl.mu.Lock()
 	defer pl.mu.Unlock()
@@ -631,10 +655,10 @@ func (p *pluginProc) supervise(ctx context.Context, a *App, in installed) {
 	defer close(p.done)
 	if in.Web != nil {
 		srv, err := a.servePlugin(in, p.spec)
-		for err != nil { // บน Linux ที่มีอยู่แล้ว โปรแกรมอื่นใช้พอร์ตนี้ก่อนได้ และเลิกใช้เมื่อไรก็ได้
-			why := "เปิดพอร์ตไม่ได้: " + err.Error()
+		for err != nil { // on an existing Linux another program may have the port first, and may let it go at any time
+			why := "Can't open the port: " + err.Error()
 			if errors.Is(err, syscall.EADDRINUSE) {
-				why = fmt.Sprintf("พอร์ต %d มีโปรแกรมอื่นใช้อยู่ จะลองใหม่เอง", in.Web.Port)
+				why = fmt.Sprintf("Another program is using port %d. It will try again by itself", in.Web.Port)
 			}
 			p.set("error", why)
 			select {
@@ -658,7 +682,7 @@ func (p *pluginProc) supervise(ctx context.Context, a *App, in installed) {
 		}
 		p.fails++
 		wait := min(time.Second<<min(p.fails, 9), 5*time.Minute)
-		p.state, p.detail = "error", "หยุดทำงานเอง กำลังเปิดใหม่: "+cutRunes(err.Error(), 300)
+		p.state, p.detail = "error", "It stopped by itself and is starting again: "+cutRunes(err.Error(), 300)
 		p.mu.Unlock()
 		logf("plugin %s: %v", p.spec.ID, err)
 		sleepCtx(ctx, wait)
@@ -674,7 +698,7 @@ func (p *pluginProc) once(ctx context.Context, a *App) error {
 		}
 		if err := dockerNet(); err != nil {
 			closeDockerNet()
-			return fmt.Errorf("ตั้งเครือข่ายของคอนเทนเนอร์ไม่ได้: %w", err)
+			return fmt.Errorf("Can't set up the container network: %w", err)
 		}
 		defer closeDockerNet()
 	}
@@ -704,32 +728,32 @@ func (p *pluginProc) once(ctx context.Context, a *App) error {
 		select {
 		case err = <-exited:
 		case <-time.After(grace):
-			cmd.Process.Kill() // เป็น PID 1 ของกลุ่ม ตัวอื่นในนั้นจึงถูกฆ่าไปด้วย
+			cmd.Process.Kill() // it is PID 1 of its group, so the others in it are killed too
 			err = <-exited
 		}
 	}
 	if cgroupOOM(p.spec.cgroup()) {
-		return fmt.Errorf("ใช้แรมเกิน %d MB", p.spec.memory()>>20)
+		return fmt.Errorf("Used more than %d MB of memory", p.spec.memory()>>20)
 	}
 	var ee *exec.ExitError
 	if l := p.log.lastLine(); l != "" && (err == nil || errors.As(err, &ee)) {
 		return errors.New(l)
 	}
 	if err == nil {
-		err = errors.New("จบการทำงาน")
+		err = errors.New("Exited")
 	}
 	return err
 }
 
-// ---- สถานะที่ปลั๊กอินรายงานเอง ----
+// ---- status the plugin reports itself ----
 
 type pluginReport struct {
 	Level string   `json:"level"` // ok, warn, error
 	Text  string   `json:"text"`
-	Ports []string `json:"ports,omitempty"` // เช่น 8096/tcp ใช้ได้เฉพาะปลั๊กอินที่มีสิทธิ์ docker
+	Ports []string `json:"ports,omitempty"` // such as 8096/tcp, only for plugins with the docker right
 }
 
-// readReport อ่านไฟล์ที่ปลั๊กอินเขียนได้ จึงห้ามตาม symlink ห้ามค้างกับ FIFO และจำกัดขนาด
+// readReport reads a file the plugin can write, so it follows no symlinks, never hangs on a FIFO and limits the size
 func readReport(id string) (r pluginReport) {
 	fd, err := unix.Open(filepath.Join(pluginRunDir, id, "run", "status.json"), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -757,10 +781,10 @@ type pluginView struct {
 	Values   map[string]string `json:"values"`
 	Public   bool              `json:"public"`
 	Site     *PublicStatus     `json:"site,omitempty"`
-	Secrets  []string          `json:"secrets"` // รหัสที่ตั้งไว้แล้ว ค่าจริงไม่ถูกส่งออก
+	Secrets  []string          `json:"secrets"` // passwords that are set. The real values are never sent out
 	Perms    []string          `json:"perms"`
 	NewPerms bool              `json:"new_perms"`
-	NeedPass bool              `json:"need_pass"` // เปิดใช้ต้องใส่รหัสผู้ดูแล
+	NeedPass bool              `json:"need_pass"` // turning it on needs the admin password
 	State    string            `json:"state"`     // off, waiting, starting, running, error
 	Detail   string            `json:"detail"`
 	Report   *pluginReport     `json:"report,omitempty"`
@@ -770,7 +794,7 @@ func newPerms(p installed) bool {
 	return len(p.st.Approved) > 0 && slices.ContainsFunc(p.permissions(), func(x string) bool { return !slices.Contains(p.st.Approved, x) })
 }
 
-func (a *App) pluginViews() []pluginView {
+func (a *App) pluginViews(lang string) []pluginView {
 	out := []pluginView{}
 	_, state, mounted := a.pool.get()
 	if !mounted {
@@ -778,11 +802,12 @@ func (a *App) pluginViews() []pluginView {
 	}
 	c := a.config()
 	for _, p := range listPlugins(pluginDir) {
-		v := pluginView{Manifest: p.Manifest, Enabled: p.st.Enabled, VPN: p.st.VPN, Public: p.st.Public && p.canPublic(), UsesVPN: p.usesVPN(), Granted: append([]string{}, p.st.Shares...),
+		shown, say := p.Manifest.in(lang)
+		v := pluginView{Manifest: shown, Enabled: p.st.Enabled, VPN: p.st.VPN, Public: p.st.Public && p.canPublic(), UsesVPN: p.usesVPN(), Granted: append([]string{}, p.st.Shares...),
 			Values: map[string]string{}, Secrets: []string{}, Perms: append([]string{}, p.permissions()...), NewPerms: newPerms(p),
 			NeedPass: p.Docker && !slices.Contains(p.st.Approved, "docker"), State: "off"}
 		if v.Settings == nil {
-			v.Settings = []PluginSetting{} // หน้าเว็บวนรายการนี้เสมอ null ทำให้เปิดหน้าตั้งค่าไม่ได้
+			v.Settings = []PluginSetting{} // the page always loops over this list, and null would break the settings form
 		}
 		for _, s := range p.Settings {
 			if s.Type != "password" {
@@ -800,14 +825,16 @@ func (a *App) pluginViews() []pluginView {
 			if _, problem := p.plan(c); problem != "" {
 				v.Detail = problem
 			} else if state == "degraded" {
-				v.Detail = "ดิสก์หายไปหนึ่งลูก NAS อ่านได้อย่างเดียว"
+				v.Detail = "One disk is missing, so the NAS is read-only"
 			}
 			a.plugins.mu.Lock()
 			pr := a.plugins.run[p.ID]
 			a.plugins.mu.Unlock()
 			if pr != nil {
 				v.State, v.Detail, _ = pr.get()
+				v.Detail = say.tr(v.Detail)
 				if r := readReport(p.ID); v.State == "running" && r.Level != "" {
+					r.Text = say.tr(r.Text)
 					v.Report = &r
 				}
 			}
@@ -818,25 +845,28 @@ func (a *App) pluginViews() []pluginView {
 }
 
 func (a *App) pluginAlerts() (out []Alert) {
+	lang := a.lang(nil)
 	a.plugins.mu.Lock()
 	defer a.plugins.mu.Unlock()
 	for id, p := range a.plugins.run {
 		state, detail, fails := p.get()
+		say := pluginPhrases(lang, p.i18n)
+		name := say.tr(p.name)
 		if r := readReport(id); state == "running" && r.Level == "error" {
-			out = append(out, Alert{"plugin/" + id, "ปลั๊กอิน " + p.name, r.Text, false})
+			out = append(out, Alert{"plugin/" + id, "Plugin " + name, say.tr(r.Text), false})
 		} else if state == "error" && fails >= 5 {
-			out = append(out, Alert{"plugin/" + id, "ปลั๊กอิน " + p.name + " หยุดทำงานซ้ำ ๆ", detail, false})
+			out = append(out, Alert{"plugin/" + id, "Plugin " + name + " keeps stopping", say.tr(detail), false})
 		}
 	}
 	slices.SortFunc(out, func(x, y Alert) int { return strings.Compare(x.Key, y.Key) })
 	return
 }
 
-// ---- คำสั่งของผู้ดูแล ----
+// ---- admin commands ----
 
 func (a *App) poolWritable() error {
 	if _, state, mounted := a.pool.get(); !mounted || state != "ok" {
-		return errors.New("ที่เก็บข้อมูลยังไม่พร้อม")
+		return errors.New("Storage isn't ready yet")
 	}
 	return nil
 }
@@ -846,7 +876,7 @@ func (a *App) receivePlugin(r io.Reader, size int64) (id string, err error) {
 	pl.mu.Lock()
 	if pl.receiving || pl.stopped {
 		pl.mu.Unlock()
-		return "", errors.New("กำลังติดตั้งปลั๊กอินอยู่แล้ว")
+		return "", errors.New("A plugin is already being installed")
 	}
 	pl.receiving = true
 	pl.mu.Unlock()
@@ -855,10 +885,10 @@ func (a *App) receivePlugin(r io.Reader, size int64) (id string, err error) {
 		return "", err
 	}
 	if size <= 0 || size > pluginMaxSize {
-		return "", errors.New("ขนาดไฟล์ปลั๊กอินไม่ถูกต้อง")
+		return "", errors.New("Wrong plugin file size")
 	}
 	if p := a.pool.status(); p.Total > 0 && p.Free < uint64(size)*5+256<<20 {
-		return "", errors.New("พื้นที่ใน NAS ไม่พอ")
+		return "", errors.New("Not enough space on the NAS")
 	}
 	if _, err := os.Lstat(pluginDir); errors.Is(err, fs.ErrNotExist) {
 		if err := run(time.Minute, "/bin/btrfs", "subvolume", "create", pluginDir); err != nil {
@@ -914,14 +944,14 @@ func (a *App) receivePlugin(r io.Reader, size int64) (id string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if p.st.Settings == nil { // ติดตั้งครั้งแรก
+	if p.st.Settings == nil { // first install
 		p.st = pluginState{VPN: true, Settings: map[string]string{}}
 		for _, s := range p.Settings {
 			p.st.Settings[s.Key] = s.Default
 		}
 	}
 	if newPerms(p) {
-		p.st.Enabled = false // รุ่นใหม่ขอสิทธิ์เพิ่ม ต้องให้ผู้ดูแลเห็นก่อน
+		p.st.Enabled = false // the new version asks for more, the admin must see that first
 	}
 	return m.ID, p.saveState()
 }
@@ -931,11 +961,11 @@ func (a *App) savePlugin(q req) error {
 		return err
 	}
 	if !pluginIDRe.MatchString(q.Name) {
-		return errors.New("ไม่พบปลั๊กอินนี้")
+		return errors.New("This plugin can't be found")
 	}
 	p, err := loadPlugin(filepath.Join(pluginDir, q.Name))
 	if err != nil {
-		return errors.New("ไม่พบปลั๊กอินนี้")
+		return errors.New("This plugin can't be found")
 	}
 	old := p.st.Settings
 	p.st = pluginState{Enabled: q.Enabled, VPN: q.VPN && p.usesVPN(), Public: q.Public && p.canPublic(), Settings: map[string]string{}, Approved: p.st.Approved}
@@ -947,7 +977,7 @@ func (a *App) savePlugin(q req) error {
 	for _, s := range p.Settings {
 		v, given := q.Settings[s.Key]
 		if s.Type == "password" && v == "" || !given {
-			v = old[s.Key] // ช่องรหัสที่เว้นว่างคือใช้ค่าเดิม
+			v = old[s.Key] // an empty password field keeps the old one
 		}
 		if v, err = s.clean(v); err != nil {
 			return err
@@ -955,9 +985,9 @@ func (a *App) savePlugin(q req) error {
 		p.st.Settings[s.Key] = v
 	}
 	if p.st.Enabled && p.st.Public {
-		for _, o := range listPlugins(pluginDir) { // มีลิงก์สาธารณะลิงก์เดียว
+		for _, o := range listPlugins(pluginDir) { // there is only one public link
 			if o.ID != p.ID && o.st.Enabled && o.st.Public && o.canPublic() {
-				return errors.New("ปลั๊กอิน " + o.Name + " เปิดให้คนนอกเห็นอยู่แล้ว ใช้ได้ทีละตัว")
+				return errors.New("The plugin " + o.Name + " is already open to outsiders. Only one can be at a time")
 			}
 		}
 	}
@@ -965,9 +995,9 @@ func (a *App) savePlugin(q req) error {
 		if _, problem := p.plan(a.config()); problem != "" {
 			return errors.New(problem)
 		}
-		if p.Docker && !slices.Contains(p.st.Approved, "docker") { // คนที่หยิบเครื่องที่เปิดหน้านี้ค้างไว้ต้องไม่ได้สิทธิ์ root ไปด้วย
+		if p.Docker && !slices.Contains(p.st.Approved, "docker") { // someone who picks up a device with this page open must not get root rights with it
 			if !a.checkAdmin(q.Password) {
-				return errors.New("รหัสผู้ดูแลไม่ถูกต้อง")
+				return errors.New("Wrong admin password")
 			}
 		}
 		p.st.Approved = p.permissions()
@@ -985,7 +1015,7 @@ func (a *App) removePlugin(id string) error {
 	}
 	dir := filepath.Join(pluginDir, id)
 	if _, err := os.Lstat(dir); !pluginIDRe.MatchString(id) || err != nil {
-		return errors.New("ไม่พบปลั๊กอินนี้")
+		return errors.New("This plugin can't be found")
 	}
 	a.plugins.halt(id)
 	defer a.syncPlugins()

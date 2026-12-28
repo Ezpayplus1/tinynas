@@ -18,11 +18,11 @@ import (
 const (
 	smbConfPath = "/etc/ksmbd/ksmbd.conf"
 	smbUserPath = "/etc/ksmbd/ksmbdpwd.db"
-	smbVPNPath  = "/etc/ksmbd/vpn.users"    // อ่านโดยแพตช์ใน build/patches
-	smbAnyPath  = "/etc/ksmbd/unknown.peer" // มีไฟล์นี้ = ยอมรับแม้เคอร์เนลไม่บอก IP เพราะไฟร์วอลล์กันแทนแล้ว
+	smbVPNPath  = "/etc/ksmbd/vpn.users"    // read by the patches in build/patches
+	smbAnyPath  = "/etc/ksmbd/unknown.peer" // if this file exists, accept even when the kernel doesn't tell the IP, because the firewall guards instead
 )
 
-// smbRoot คือที่อยู่ของพูลที่ ksmbd ในเคอร์เนลมองเห็น
+// smbRoot is the pool's path as ksmbd in the kernel sees it
 func smbRoot() string {
 	if hosted != nil {
 		return hostPool
@@ -43,7 +43,7 @@ func smbConf(c Config) string {
 	for _, s := range c.Shares {
 		readOnly := "no"
 		if len(s.Readers) > 0 {
-			readOnly = "yes" // แล้วเปิดเขียนให้ทีละคนด้วย write list
+			readOnly = "yes" // then writing is allowed per person with write list
 		}
 		fmt.Fprintf(&b, `
 [%s]
@@ -94,7 +94,7 @@ func ntHash(pw string) string {
 	return base64.StdEncoding.EncodeToString(h[:])
 }
 
-// md4 ตาม RFC 1320 มีไว้เพราะโปรโตคอล SMB (NTLM) บังคับเท่านั้น
+// md4 as in RFC 1320. It is only here because the SMB protocol (NTLM) requires it
 func md4(msg []byte) (out [16]byte) {
 	n := uint64(len(msg)) * 8
 	msg = append(append([]byte{}, msg...), 0x80)
@@ -135,13 +135,13 @@ func md4(msg []byte) (out [16]byte) {
 	return
 }
 
-// smbServer คุมโปรเซส ksmbd.mountd ซึ่งตอบคำถามเรื่องผู้ใช้และแชร์ให้ ksmbd ในเคอร์เนล
+// smbServer runs ksmbd.mountd, which answers questions about users and shares for ksmbd in the kernel
 type smbServer struct {
 	mu   sync.Mutex
 	cmd  *exec.Cmd
 	done chan struct{}
 	want bool
-	busy string // เหตุที่เปิด SMB บนเครื่องนี้ไม่ได้
+	busy string // why SMB can't open on this machine
 }
 
 func (s *smbServer) blockedBy() string {
@@ -150,17 +150,17 @@ func (s *smbServer) blockedBy() string {
 	return s.busy
 }
 
-// check ใช้บน Linux ที่มีอยู่แล้ว: เครื่องอาจไม่มี ksmbd หรือมี Samba อยู่ก่อน ส่วนอื่นของ NAS ต้องใช้ต่อได้
+// check is for an existing Linux: it may lack ksmbd or already have Samba. The rest of the NAS must still work
 func (s *smbServer) check() string {
 	hostModule("ksmbd")
 	if _, err := os.Stat("/sys/class/ksmbd-control"); err != nil {
-		return "Linux เครื่องนี้ไม่มีโมดูล ksmbd จึงเปิดแชร์แบบ SMB ไม่ได้ ยังใช้หน้าเว็บไฟล์ได้"
+		return "This Linux machine has no ksmbd module, so SMB shares can't be opened. The web file page still works"
 	}
-	if !hostModule("nls_utf8") { // ถ้าไม่มี ksmbd จะอ่านชื่อไฟล์เป็น Latin-1 โดยไม่บอก ชื่อภาษาไทยบนดิสก์จะเพี้ยนหมด
-		return "Linux เครื่องนี้ขาดโมดูล nls_utf8 ชื่อไฟล์ภาษาไทยจะเพี้ยน จึงยังไม่เปิดแชร์แบบ SMB บน Ubuntu ให้สั่ง sudo apt install linux-modules-extra-" + unameRelease() + " แล้วรอครึ่งนาที"
+	if !hostModule("nls_utf8") { // without it ksmbd silently reads file names as Latin-1, and Thai names on the disk would be ruined
+		return "This Linux machine is missing the nls_utf8 module. Non-English file names would be garbled, so SMB shares stay off. On Ubuntu, run sudo apt install linux-modules-extra-" + unameRelease() + " and wait half a minute"
 	}
 	if portTaken(6, 445) {
-		return "พอร์ต 445 มีโปรแกรมอื่นในเครื่องใช้อยู่ เช่น Samba จึงเปิดแชร์แบบ SMB ไม่ได้ ยังใช้หน้าเว็บไฟล์ได้"
+		return "Another program on this machine, such as Samba, is using port 445, so SMB shares can't be opened. The web file page still works"
 	}
 	return ""
 }
@@ -183,7 +183,7 @@ func (s *smbServer) writeFiles(c Config) error {
 	return os.WriteFile(smbUserPath, []byte(smbUsers(c)), 0600)
 }
 
-// apply ใช้ค่าใหม่ drop=true จะตัดการเชื่อมต่อเดิมด้วย (ลบสิทธิ์หรือเปลี่ยนรหัส)
+// apply uses new settings. drop=true also cuts existing connections (rights taken away or password changed)
 func (s *smbServer) apply(c Config, drop bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -205,7 +205,7 @@ func (s *smbServer) apply(c Config, drop bool) error {
 		if err := s.startLocked(); err != nil {
 			return err
 		}
-		for range 50 { // รอให้พอร์ต SMB เปิด
+		for range 50 { // wait for the SMB port to open
 			if c, err := net.DialTimeout("tcp", "127.0.0.1:445", time.Second); err == nil {
 				c.Close()
 				break
@@ -213,7 +213,7 @@ func (s *smbServer) apply(c Config, drop bool) error {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	// mountd อ่านค่าใหม่เบื้องหลังโดยไม่มีสัญญาณบอกว่าเสร็จ (วัดได้ราว 0.1 วินาที)
+	// mountd reads new settings in the background and doesn't tell when it is done (measured about 0.1 second)
 	time.Sleep(500 * time.Millisecond)
 	return nil
 }
@@ -244,7 +244,7 @@ func (s *smbServer) startLocked() error {
 		time.Sleep(3 * time.Second)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.want && s.cmd == cmd { // ตายเอง ไม่ได้ถูกสั่งหยุด
+		if s.want && s.cmd == cmd { // died by itself, wasn't told to stop
 			logf("ksmbd.mountd died, restarting")
 			s.startLocked()
 		}

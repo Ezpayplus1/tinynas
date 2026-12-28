@@ -1,4 +1,4 @@
-"""ตัวช่วยบูต TinyNAS ใน QEMU และเรียก API"""
+"""Helpers to boot TinyNAS in QEMU and call its API"""
 import json, os, shutil, socket, subprocess, time, urllib.request, urllib.error
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -15,10 +15,10 @@ class VM:
         self.usb = os.path.join(work, "usb.img"); shutil.copy(os.path.join(OUT, "tinynas.img"), self.usb)
         self.log = os.path.join(work, "console.log"); open(self.log, "w").close()
         self.cookie = ""
-        self.addr, self.lan, self.fwd, self.ports = "127.0.0.1", None, [], {}  # fwd = พอร์ตเพิ่มของปลั๊กอิน
-        self.extra, self.nic = [], ""  # ตัวเลือกเพิ่มเติมของ QEMU และของการ์ดแลนใบแรก
-        self.hub = ""  # ไม่ว่าง = การ์ดแลนสองใบอยู่วงเดียวกัน ค่าคือ hostfwd ของใบที่สอง
-        self.guest = "10.0.2.15"  # ที่อยู่ที่ web/smb ชี้ไป ส่วน web2/smb2 ชี้อีกที่อยู่
+        self.addr, self.lan, self.fwd, self.ports = "127.0.0.1", None, [], {}  # fwd = more ports for plugins
+        self.extra, self.nic = [], ""  # more options for QEMU and for the first LAN card
+        self.hub = ""  # not empty = two LAN cards in the same network, the value is the hostfwd of the second one
+        self.guest = "10.0.2.15"  # the addresses web/smb point to, web2/smb2 point to the other one
 
     def disk(self, name, mb=600):
         p = os.path.join(self.work, name)
@@ -26,7 +26,7 @@ class VM:
         return p
 
     def windows_disk(self, name, mb=600):
-        """ดิสก์ที่เคยใช้กับ Windows: ตาราง MBR หนึ่งช่องชนิด NTFS ที่เซกเตอร์ 2048"""
+        """a disk that was used with Windows: an MBR table with one NTFS entry at sector 2048"""
         p = self.disk(name, mb)
         with open(p, "r+b") as f:
             f.seek(446); f.write(bytes([0, 0, 0, 0, 7, 0, 0, 0]) + (2048).to_bytes(4, "little") + (200000).to_bytes(4, "little"))
@@ -34,14 +34,14 @@ class VM:
         return p
 
     def tap(self, dev, addr):
-        """ต่อเข้าวงแลนจำลองบนเครื่องทดสอบแทนเครือข่ายในตัวของ QEMU"""
+        """connects to a simulated LAN on the test machine instead of QEMU's own network"""
         self.lan, self.addr = dev, addr
 
     def start(self, disks, slow=None, net="", wait=True, nvme=None, rtc=0, cd=None):
         self.web, self.smb, self.web2, self.smb2 = (free_port() for _ in range(4))
         g2 = "10.0.2.50" if self.guest == "10.0.2.15" else "10.0.2.15"
         f = lambda web, smb, ip: f"hostfwd=tcp:127.0.0.1:{web}-{ip}:80,hostfwd=tcp:127.0.0.1:{smb}-{ip}:445"
-        # วงแลนอื่น: เว้นที่อยู่ว่าง QEMU จะส่งต่อไปยัง IP แรกที่ DHCP แจกในวงนั้น
+        # another LAN: with an empty address QEMU forwards to the first IP its DHCP gives out in that network
         fwd = f(self.web, self.smb, "") if net else f(self.web, self.smb, self.guest) + "," + f(self.web2, self.smb2, g2)
         self.ports = {p: free_port() for p in self.fwd}
         fwd += "".join(f",hostfwd=tcp:127.0.0.1:{h}-{'' if net else self.guest}:{g}" for g, h in self.ports.items())
@@ -64,17 +64,17 @@ class VM:
             a += ["-drive", f"if=none,id=cd,media=cdrom,readonly=on,file={cd}", "-device", "ide-cd,drive=cd,bus=ide.5,bootindex=0"]
         if nvme:
             a += ["-drive", f"if=none,id=nv,format=raw,file={nvme}", "-device", "nvme,id=nv0,drive=nv,serial=NV1"]
-        for i, d in enumerate(disks):  # q35 มี AHCI ในตัว
+        for i, d in enumerate(disks):  # q35 has AHCI built in
             thr = ",throttling.bps-write=3000000" if d == slow else ""
             a += ["-drive", f"if=none,id=d{i},format=raw,file={d}{thr}", "-device", f"ide-hd,drive=d{i},bus=ide.{i},serial=S{os.path.basename(d)}"]
         self.p = subprocess.Popen(a); t = time.time()
         if not wait: return
         while True:
-            if self.p.poll() is not None: raise Exception("QEMU หยุด")
+            if self.p.poll() is not None: raise Exception("QEMU stopped")
             try:
                 if not self.get("state")["fatal"]: break
             except (OSError, ValueError): pass
-            if time.time() - t > 90: raise Exception("บูตไม่ขึ้นใน 90 วินาที: " + open(self.log, errors="replace").read()[-3000:])
+            if time.time() - t > 90: raise Exception("didn't boot within 90 seconds: " + open(self.log, errors="replace").read()[-3000:])
             time.sleep(.5)
         return time.time() - t
 
@@ -97,7 +97,7 @@ class VM:
         except urllib.error.HTTPError as e:
             raise ValueError(e.read().decode())
     def wait_up(self, limit=120):
-        """รอการรีบูต: โปรเซสใหม่ไม่รู้จักการเข้าสู่ระบบเดิม"""
+        """wait for the reboot: a new process doesn't know the old sign-in"""
         t = time.time()
         while time.time() - t < limit:
             try: self.get("status")
@@ -107,7 +107,7 @@ class VM:
                 except (OSError, ValueError): pass
             except OSError: pass
             time.sleep(.5)
-        raise AssertionError("รีบูตแล้วไม่กลับมา: " + open(self.log, errors="replace").read()[-1500:])
+        raise AssertionError("didn't come back after the reboot: " + open(self.log, errors="replace").read()[-1500:])
     def swap(self):
         self.web, self.web2, self.smb, self.smb2 = self.web2, self.web, self.smb2, self.smb
     def usb_cmd(self, cmd, *a, **k):
@@ -122,7 +122,7 @@ class VM:
             p = self.get("status")["pool"]
             if p["state"] in states: return p
             time.sleep(.5)
-        raise Exception(f"พูลค้างที่ {p}")
+        raise Exception(f"the pool is stuck at {p}")
 
     def smbc(self, share, user, pw, cmd, port=None):
         r = subprocess.run(["smbclient", f"//{self.addr}/{share}", "-p", str(port or self.smb), "-U", f"{user}%{pw}", "-m", "SMB3", "-c", cmd],
@@ -131,7 +131,7 @@ class VM:
 
     def monitor(self, cmd):
         with socket.socket(socket.AF_UNIX) as s:
-            for i in range(50):  # QEMU ที่เพิ่งเริ่มอาจยังไม่เปิดช่องนี้
+            for i in range(50):  # a QEMU that just started may not have opened this port yet
                 try: s.connect(self.mon); break
                 except OSError:
                     if i == 49: raise
