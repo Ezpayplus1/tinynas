@@ -1,5 +1,5 @@
-# เมื่อเผยแพร่ Release: เปลี่ยน branch installer ให้เป็นตัวติดตั้งบน Linux ของรุ่นนั้น ใช้ติดตั้งด้วย git clone
-# กดรันเองในแท็บ Actions ได้ ใส่ tag ของ Release ที่ต้องการ (ใส่รุ่นเก่าคือย้อนกลับ)
+# When a Release is published: replaces the installer branch with the Linux installer of that version, for installing with git clone
+# It can also be started by hand in the Actions tab with the tag of a Release (an older one goes back to it)
 name: Update installer branch
 on:
   release:
