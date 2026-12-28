@@ -1,11 +1,23 @@
 {
- "api": 1, "id": "timemachine", "name": "สำรอง Mac (Time Machine)", "version": "1.0.0", "arch": "amd64", "license": "GPL-3.0 (Samba)",
- "description": "ให้ Mac ในบ้านสำรองข้อมูลมาที่ NAS ด้วย Time Machine ข้อมูลสำรองอยู่ในปลั๊กอินนี้ ลบปลั๊กอินแล้วข้อมูลสำรองหายไปด้วย",
+ "api": 1, "id": "timemachine", "name": "Mac backup (Time Machine)", "version": "1.1.0", "arch": "amd64", "license": "GPL-3.0 (Samba)",
+ "description": "Lets Macs at home back up to the NAS with Time Machine. The backups are kept in this plugin, so deleting the plugin deletes them too",
  "exec": ["bin/timemachine"], "memory_mb": 384, "network": true,
  "ports": [{"port": 10445, "proto": "tcp"}, {"port": 5353, "proto": "udp", "vpn": false}],
  "settings": [
-  {"key": "password", "label": "รหัสผ่าน", "type": "password", "required": true, "help": "ใส่ใน Mac คู่กับชื่อผู้ใช้ nas อย่างน้อย 8 ตัวอักษร"},
-  {"key": "size", "label": "ใช้พื้นที่ได้ไม่เกิน (GB)", "type": "number", "default": "500", "min": 50, "max": 100000, "help": "ควรเป็นสองเท่าของข้อมูลใน Mac เมื่อเต็ม Mac จะลบชุดเก่าสุดเอง"},
-  {"key": "name", "label": "ชื่อที่แสดงใน Mac", "type": "text", "default": "TinyNAS"}
- ]
+  {"key": "password", "label": "Password", "type": "password", "required": true, "help": "Enter it on the Mac with the user name nas. At least 8 characters"},
+  {"key": "size", "label": "Space limit (GB)", "type": "number", "default": "500", "min": 50, "max": 100000, "help": "Twice the size of the data on the Mac is best. When it is full, the Mac removes the oldest backups itself"},
+  {"key": "name", "label": "Name shown on the Mac", "type": "text", "default": "TinyNAS"}
+ ],
+ "i18n": {"th": {
+  "Mac backup (Time Machine)": "สำรอง Mac (Time Machine)",
+  "Lets Macs at home back up to the NAS with Time Machine. The backups are kept in this plugin, so deleting the plugin deletes them too": "ให้ Mac ในบ้านสำรองข้อมูลมาที่ NAS ด้วย Time Machine ข้อมูลสำรองอยู่ในปลั๊กอินนี้ ลบปลั๊กอินแล้วข้อมูลสำรองหายไปด้วย",
+  "Password": "รหัสผ่าน",
+  "Enter it on the Mac with the user name nas. At least 8 characters": "ใส่ใน Mac คู่กับชื่อผู้ใช้ nas อย่างน้อย 8 ตัวอักษร",
+  "Space limit (GB)": "ใช้พื้นที่ได้ไม่เกิน (GB)",
+  "Twice the size of the data on the Mac is best. When it is full, the Mac removes the oldest backups itself": "ควรเป็นสองเท่าของข้อมูลใน Mac เมื่อเต็ม Mac จะลบชุดเก่าสุดเอง",
+  "Name shown on the Mac": "ชื่อที่แสดงใน Mac",
+  "The password must be at least 8 characters long": "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร",
+  "On the Mac, choose the disk {0} from “{1}”. Used {2} of {3} GB": "ใน Mac เลือกดิสก์ {0} ของ “{1}” ใช้ไป {2} จาก {3} GB",
+  "smbd stopped: {0}": "smbd หยุดทำงาน: {0}"
+ }}
 }

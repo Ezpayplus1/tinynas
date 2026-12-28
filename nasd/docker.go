@@ -21,20 +21,20 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ปลั๊กอินที่ขอ "docker": true
+// Plugins that ask for "docker": true.
 //
-// ใน TinyNAS OS ปลั๊กอินพา dockerd มาเอง จึงได้กล่องแบบที่มีสิทธิ์ root (enterDocker) คนละแบบกับปลั๊กอินทั่วไป
-// บน Linux ที่มีอยู่แล้ว ใช้ Docker ของเครื่องนั้น nasd แค่ส่งต่อ socket ให้ ปลั๊กอินอยู่ในกล่องปกติ
-// ทั้งสองแบบเท่ากับให้สิทธิ์ root จึงต้องใส่รหัสผู้ดูแลตอนเปิด และเจ้าของเครื่อง Linux ปิดได้ด้วย --no-web-update
+// In TinyNAS OS the plugin brings its own dockerd, so it gets a box with root rights (enterDocker), unlike other plugins.
+// On an existing Linux it uses that machine's Docker. nasd only passes the socket on, and the plugin stays in the normal box.
+// Both amount to root rights, so turning it on needs the admin password, and the owner of a Linux machine can forbid it with --no-web-update.
 //
-// dockerd ถูกสั่งไม่ให้แตะไฟร์วอลล์ พอร์ตของคอนเทนเนอร์เปิดด้วย docker-proxy ซึ่งเป็นโปรแกรมธรรมดาในเครื่อง
-// จึงผ่านกฎชุดเดียวกับปลั๊กอินอื่น: เข้าได้เฉพาะในบ้านและ VPN พอร์ตไหนเปิดอยู่ปลั๊กอินบอกมาในไฟล์สถานะ
+// dockerd is told not to touch the firewall. Container ports are opened by docker-proxy, a normal program on the machine,
+// so they follow the same rules as other plugins: only from home and VPN. The plugin reports the open ports in its status file
 
 const (
-	dockerOwn   = "own"  // dockerd อยู่ในปลั๊กอิน
-	dockerHost  = "host" // ใช้ของเครื่อง
+	dockerOwn   = "own"  // dockerd is in the plugin
+	dockerHost  = "host" // uses the machine's
 	dockerTable = "tinynas-docker"
-	dockerGrace = 30 * time.Second // คอนเทนเนอร์มีเวลา 15 วินาทีให้ปิดฐานข้อมูล
+	dockerGrace = 30 * time.Second // containers get 15 seconds to close their databases
 )
 
 var dockerModules = []string{"overlay", "veth", "bridge", "nft_ct", "nft_chain_nat", "nft_masq", "nft_nat"}
@@ -48,8 +48,8 @@ func dockerMode() string {
 
 type dockerInfo struct {
 	Own    bool   `json:"own"`
-	Data   string `json:"data"`   // ที่เก็บของปลั๊กอิน มองจาก dockerd
-	Shares string `json:"shares"` // โฟลเดอร์ที่มีแชร์ทั้งหมด มองจาก dockerd
+	Data   string `json:"data"`   // the plugin's storage as dockerd sees it
+	Shares string `json:"shares"` // the folder with all shares as dockerd sees it
 	UID    int    `json:"uid"`
 }
 
@@ -60,22 +60,22 @@ func (p installed) dockerInfo() dockerInfo {
 	return dockerInfo{false, hostPool + strings.TrimPrefix(p.dir, dataDir) + "/data", hostPool, nasID}
 }
 
-// dockerAllowed: เจ้าของเครื่องที่ไม่ยอมให้ผู้ดูแล NAS เปลี่ยนโปรแกรมที่รันเป็น root ก็ไม่ยอมเรื่องนี้ด้วย
+// dockerAllowed: an owner who doesn't let NAS admins replace programs running as root doesn't allow this either
 func dockerAllowed() error {
 	if hosted != nil && !hosted.WebUpdate {
-		return errors.New("เจ้าของเครื่องไม่อนุญาตให้ผู้ดูแล NAS รันโปรแกรมด้วยสิทธิ์ root (ติดตั้งด้วย --no-web-update) จึงใช้ปลั๊กอินนี้ไม่ได้")
+		return errors.New("The machine's owner doesn't let NAS admins run programs with root rights (installed with --no-web-update), so this plugin can't be used")
 	}
 	return nil
 }
 
-// ---- เครือข่ายของคอนเทนเนอร์ใน TinyNAS OS ----
+// ---- container networks in TinyNAS OS ----
 
 const (
-	metaIIFKind = expr.MetaKey(26) // ชนิดของการ์ด เช่น "bridge" ไลบรารียังไม่มีชื่อให้
+	metaIIFKind = expr.MetaKey(26) // the kind of interface, such as "bridge". The library has no name for it yet
 	metaOIFKind = expr.MetaKey(27)
 )
 
-// matchBridge ใช้ได้แต่แบบเท่ากับ การ์ดแลนจริงไม่มีชนิดให้อ่าน เคอร์เนลข้ามกฎนั้นไปเลยแม้จะเขียนว่า “ไม่ใช่ bridge”
+// matchBridge only works as "equal". Real LAN cards have no kind to read, and the kernel then skips the rule even if it says "not a bridge"
 func matchBridge(key expr.MetaKey) []expr.Any {
 	b := make([]byte, 16)
 	copy(b, "bridge")
@@ -89,7 +89,7 @@ func matchKnown() []expr.Any { // ct state established,related
 		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: make([]byte, 4)}}
 }
 
-// dockerNet ให้คอนเทนเนอร์ออกไปข้างนอกได้ แต่ NAS ไม่กลายเป็นเราเตอร์ให้เครื่องอื่น และเครือข่ายของแต่ละแอปมองไม่เห็นกัน
+// dockerNet lets containers reach the outside, but the NAS doesn't become a router for others, and the networks of different apps can't see each other
 func dockerNet() error {
 	c, err := nftConn()
 	if err != nil {
@@ -100,7 +100,7 @@ func dockerNet() error {
 	c.FlushTable(t)
 	fwd := c.AddChain(&nftables.Chain{Name: "forward", Table: t, Type: nftables.ChainTypeFilter, Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityFilter, Policy: &drop})
 	nat := c.AddChain(&nftables.Chain{Name: "nat", Table: t, Type: nftables.ChainTypeNAT, Hooknum: nftables.ChainHookPostrouting, Priority: nftables.ChainPriorityNATSource, Policy: &accept})
-	within := slices.Concat(matchBridge(metaIIFKind), matchBridge(metaOIFKind)) // จากเครือข่ายของแอปหนึ่งไปอีกแอป
+	within := slices.Concat(matchBridge(metaIIFKind), matchBridge(metaOIFKind)) // from one app's network to another app
 	for _, r := range []struct {
 		ch *nftables.Chain
 		e  []expr.Any
@@ -119,7 +119,7 @@ func dockerNet() error {
 	return os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0644)
 }
 
-// closeDockerNet เก็บของที่ dockerd ทิ้งไว้ใน network namespace ของระบบ
+// closeDockerNet removes what dockerd left in the system's network namespace
 func closeDockerNet() {
 	os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("0"), 0644)
 	if c, err := nftConn(); err == nil {
@@ -136,7 +136,7 @@ func closeDockerNet() {
 
 // ---- cgroup ----
 
-// removeCgroup ลบทั้งกิ่ง คอนเทนเนอร์สร้างกิ่งย่อยไว้ข้างใน
+// removeCgroup deletes the whole branch. Containers make branches inside it
 func removeCgroup(dir string) {
 	os.WriteFile(dir+"/cgroup.kill", []byte("1"), 0644)
 	for end := time.Now().Add(5 * time.Second); strings.Contains(sysStr(dir, "cgroup.events"), "populated 1") && time.Now().Before(end); {
@@ -155,19 +155,19 @@ func removeCgroup(dir string) {
 	}
 }
 
-// dockerMemory กันแรมไว้ให้การเก็บไฟล์เสมอ
+// dockerMemory always keeps some memory for file storage
 func dockerMemory(total uint64) uint64 {
 	return max(min(total*3/4, total-min(total, 512<<20)), total/2)
 }
 
-// ---- กล่องของปลั๊กอินที่มี dockerd รันในโปรเซสลูก ----
+// ---- the box of a plugin with dockerd, runs in a child process ----
 
-// dockerDevices คืออุปกรณ์ที่คอนเทนเนอร์ขอใช้ได้ ไม่มีดิสก์ของ NAS ในนี้ จะได้ไม่มีใครเผลอเขียนทับ
+// dockerDevices are the devices containers may ask for. The NAS disks are not here, so nobody can overwrite them by accident
 var dockerDevices = []string{"null", "zero", "full", "random", "urandom", "tty", "net/tun", "fuse", "kvm", "dri", "ttyUSB*", "ttyACM*"}
 
 func enterDocker(s sandboxSpec) error {
 	const nosuid, noexec, nodev = unix.MS_NOSUID, unix.MS_NOEXEC, unix.MS_NODEV
-	// ต้องเข้า cgroup namespace หลังจากอยู่ใน cgroup ของปลั๊กอินแล้ว จะได้เห็นเป็นราก
+	// the cgroup namespace must be entered after joining the plugin's cgroup, so that it is seen as the root
 	if err := errors.Join(unix.Unshare(unix.CLONE_NEWCGROUP), unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""),
 		unix.Mount("docker", sandboxRoot, "tmpfs", nosuid, "size=16m,mode=755")); err != nil {
 		return err
@@ -220,9 +220,9 @@ func enterDocker(s sandboxSpec) error {
 	return fmt.Errorf("%s: %w", p, syscall.Exec(p, append([]string{p}, s.Exec[1:]...), os.Environ()))
 }
 
-// ---- Docker ของเครื่อง ----
+// ---- the machine's Docker ----
 
-// relayDocker ส่งต่อ socket ของ Docker ในเครื่องให้ปลั๊กอิน ต่อใหม่ทุกครั้ง จึงใช้ได้ทันทีที่เจ้าของเครื่องติดตั้งหรือเปิด Docker
+// relayDocker passes the machine's Docker socket on to the plugin. It connects anew each time, so it works as soon as the owner installs or starts Docker
 func relayDocker(ctx context.Context, sock, target string, uid int) error {
 	l, err := net.Listen("unix", sock)
 	if err != nil {
@@ -250,7 +250,7 @@ func relayDocker(ctx context.Context, sock, target string, uid int) error {
 				done := make(chan struct{})
 				go func() {
 					io.Copy(d, c)
-					d.(*net.UnixConn).CloseWrite() // attach ปิดฝั่งส่งก่อนแล้วยังรออ่านคำตอบ
+					d.(*net.UnixConn).CloseWrite() // attach closes the sending side first and still waits for the answer
 					close(done)
 				}()
 				io.Copy(c, d)
@@ -262,9 +262,9 @@ func relayDocker(ctx context.Context, sock, target string, uid int) error {
 	return nil
 }
 
-// ---- พอร์ตของคอนเทนเนอร์ ----
+// ---- container ports ----
 
-// containerPorts อ่านพอร์ตที่ปลั๊กอินรายงาน พอร์ตของระบบเองขอไม่ได้
+// containerPorts reads the ports the plugin reports. The system's own ports can't be asked for
 func containerPorts(list []string, vpn bool) (out []fwPort) {
 	for _, s := range list {
 		n, proto, _ := strings.Cut(s, "/")
@@ -283,7 +283,7 @@ func containerPorts(list []string, vpn bool) (out []fwPort) {
 	return
 }
 
-// followPorts เปิดไฟร์วอลล์ตามพอร์ตที่คอนเทนเนอร์เปิดอยู่จริง ปิดคอนเทนเนอร์แล้วพอร์ตก็ปิดตาม
+// followPorts opens the firewall for the ports containers really have open. When a container stops, its port closes too
 func (p *pluginProc) followPorts(ctx context.Context, pl *Plugins) {
 	for ; ctx.Err() == nil; sleepCtx(ctx, 2*time.Second) {
 		ports := readReport(p.spec.ID).Ports
@@ -292,18 +292,18 @@ func (p *pluginProc) followPorts(ctx context.Context, pl *Plugins) {
 			p.ports = ports
 			if err := pl.openPorts(); err != nil {
 				logf("plugin firewall: %v", err)
-				p.ports = nil // ลองใหม่รอบหน้า
+				p.ports = nil // try again next round
 			}
 		}
 		pl.mu.Unlock()
 	}
 }
 
-// fwSet คือพอร์ตทั้งหมดที่ปลั๊กอินต้องการ
+// fwSet is every port the plugins want
 type fwSet struct {
 	Plugins    []fwPort
 	Containers []fwPort
-	Docker     bool // ปลั๊กอิน Docker เปิดอยู่และยอมให้ใช้ผ่าน VPN
+	Docker     bool // the Docker plugin is on and allowed over VPN
 }
 
 func (s fwSet) equal(o fwSet) bool {
@@ -312,7 +312,7 @@ func (s fwSet) equal(o fwSet) bool {
 	return string(a) == string(b)
 }
 
-// openPorts ผู้เรียกต้องถือ pl.mu
+// openPorts: the caller must hold pl.mu
 func (pl *Plugins) openPorts() error {
 	want := fwSet{Plugins: pl.declared}
 	for _, p := range pl.run {

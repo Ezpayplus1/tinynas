@@ -1,4 +1,4 @@
-// ปลั๊กอินซิงก์: ตั้งค่า Syncthing ให้เข้ากับ TinyNAS แล้วส่งต่อให้มันทำงาน
+// The sync plugin: sets up Syncthing to fit TinyNAS, then lets it run
 package main
 
 import (
@@ -21,7 +21,7 @@ const (
 	conf = "/data/config.xml"
 )
 
-// option แก้ค่าเดียวใน <options> ของ config.xml โดยไม่แตะสิ่งที่ผู้ใช้ตั้งในหน้า Syncthing
+// option changes one value in <options> of config.xml without touching what the user set in the Syncthing page
 func option(xml, name, value string) string {
 	re := regexp.MustCompile(`<` + name + `>[^<]*</` + name + `>`)
 	next := "<" + name + ">" + value + "</" + name + ">"
@@ -31,13 +31,13 @@ func option(xml, name, value string) string {
 	return strings.Replace(xml, "</options>", next+"</options>", 1)
 }
 
-// notice คือคำเตือนให้ตั้งรหัสของหน้า Syncthing ซึ่งไม่จำเป็น เพราะ TinyNAS ให้เฉพาะผู้ดูแลเข้าอยู่แล้ว
+// notice is Syncthing's advice to set a password for its page. It isn't needed, because TinyNAS only lets the admin in
 const notice = "<unackedNotificationID>authenticationUserAndPassword</unackedNotificationID>"
 
 var folderRe = regexp.MustCompile(`(<defaults>\s*<folder [^>]*?path=")([^"]*)(")`)
 
-// folderDefault ให้โฟลเดอร์ใหม่เริ่มในแชร์ ค่าเดิมของ Syncthing จะไปอยู่ในที่เก็บของปลั๊กอิน
-// ซึ่งเปิดผ่าน SMB ไม่ได้และหายเมื่อลบปลั๊กอิน
+// folderDefault makes new folders start in a share. Syncthing's own default would put them in the plugin's storage,
+// which can't be opened over SMB and is gone when the plugin is deleted
 func folderDefault(x string, shares []host.Share) string {
 	m := folderRe.FindStringSubmatchIndex(x)
 	if m == nil || len(shares) == 0 {
@@ -70,7 +70,7 @@ func main() {
 	x = strings.Replace(x, notice, "", 1)
 	x = folderDefault(x, c.Shares)
 	if first {
-		x = option(x, "urAccepted", "-1") // ไม่ส่งสถิติการใช้งาน เปิดเองได้ในหน้า Syncthing
+		x = option(x, "urAccepted", "-1") // no usage statistics. They can be turned on in the Syncthing page
 	}
 	public := strconv.FormatBool(!c.Bool("private"))
 	for _, n := range []string{"globalAnnounceEnabled", "relaysEnabled", "natEnabled"} {
@@ -86,7 +86,7 @@ func main() {
 	for _, s := range c.Shares {
 		paths = append(paths, s.Path)
 	}
-	host.Status("ok", "โฟลเดอร์ที่ซิงก์ต้องอยู่ใน %s", strings.Join(paths, " หรือ "))
+	host.Status("ok", "Folders to sync must be inside %s", strings.Join(paths, ", "))
 	os.Remove(os.Getenv("TINYNAS_SOCKET"))
 	env := append(os.Environ(), "STGUIADDRESS=unix://"+os.Getenv("TINYNAS_SOCKET"), "STNOBROWSER=1", "STNOUPGRADE=1")
 	log.Fatal(syscall.Exec(bin, []string{bin, "serve", "--home=/data", "--no-port-probing"}, env))

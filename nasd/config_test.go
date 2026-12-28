@@ -26,16 +26,16 @@ func TestConfigSurvivesTornWrite(t *testing.T) {
 	p := filepath.Join(d, configName)
 	os.WriteFile(p, []byte(`{"pool":`), 0600)
 	if got, err := loadConfig(d); err != nil || got.Pool != "a" {
-		t.Fatal("ต้องกลับไปใช้ไฟล์สำรอง", got, err)
+		t.Fatal("must fall back to the backup file", got, err)
 	}
-	// ไฟล์หลักเสีย ต้องไม่ทับไฟล์สำรองที่ยังดี
+	// the main file is damaged, it must not replace a good spare file
 	os.WriteFile(p+".new", []byte("x"), 0600)
 	if got, _ := loadConfig(d); got.Pool != "a" {
 		t.Fatal(got)
 	}
 	os.WriteFile(p+".bak", nil, 0600)
 	if _, err := loadConfig(d); err == nil {
-		t.Fatal("ไฟล์เสียทั้งหมดต้องเป็น error ไม่ใช่เริ่มตั้งค่าใหม่")
+		t.Fatal("when every file is damaged it must be an error, not a first setup")
 	}
 }
 
@@ -48,7 +48,7 @@ func TestConfigEmptyIsFirstRun(t *testing.T) {
 func TestAdminPassword(t *testing.T) {
 	var c Config
 	if c.adminOK("") || c.setAdmin("short") == nil {
-		t.Fatal("ต้องปฏิเสธ")
+		t.Fatal("must be refused")
 	}
 	if err := c.setAdmin("correct horse"); err != nil || !c.adminOK("correct horse") || c.adminOK("wrong horse!") {
 		t.Fatal(err)
@@ -63,12 +63,12 @@ func TestNames(t *testing.T) {
 	}
 	for _, s := range []string{"", "..", "../etc", "a/b", "a\nb", "x]", "[x", "global", "IPC$", " a", "a.", "-x", "a%u", strings.Repeat("ก", 21)} {
 		if checkShareName(s) == nil {
-			t.Errorf("ต้องปฏิเสธแชร์ %q", s)
+			t.Errorf("must refuse share %q", s)
 		}
 	}
 	for _, s := range []string{"", "Root", "root", "a:b", "a b", "a,b", "a\n", "@x", "nas"} {
 		if checkUserName(s) == nil {
-			t.Errorf("ต้องปฏิเสธผู้ใช้ %q", s)
+			t.Errorf("must refuse user %q", s)
 		}
 	}
 }
@@ -119,7 +119,7 @@ func TestShareAccess(t *testing.T) {
 	}
 }
 
-// รุ่น 0.9 และก่อนหน้าไม่รู้จัก readers และถือว่า users ว่างคือทุกคนแก้ไขได้ การย้อนกลับรุ่นจึงต้องไม่เปิดกว้างขึ้น
+// version 0.9 and older don't know readers and take empty users as everyone can edit, so going back must not open a share further
 func TestReadersSurviveOldVersions(t *testing.T) {
 	type oldShare struct {
 		Name  string   `json:"name"`
@@ -135,12 +135,12 @@ func TestReadersSurviveOldVersions(t *testing.T) {
 		t.Fatal(string(b))
 	}
 	if len(old.Shares[0].Users) == 0 || checkUserName(old.Shares[0].Users[0]) == nil || len(old.Shares[1].Users) != 1 || len(old.Shares[2].Users) != 0 {
-		t.Fatal("รุ่นเก่าเปิดกว้างกว่าที่ตั้งไว้", string(b))
+		t.Fatal("an old version opens more than what was set", string(b))
 	}
 	if s := now.Shares[0]; len(s.Users) != 0 || !s.canRead("bob") || s.canWrite("bob") || s.canRead("ann") {
 		t.Fatal(string(b), now)
 	}
-	// รุ่นเก่าบันทึกทับแล้วกลับมารุ่นนี้: readers หายไป แชร์ต้องปิดอยู่ ไม่ใช่เปิดให้ทุกคน
+	// an old version saved the file, then back to this one: readers is gone. The share must be closed, not open to everyone
 	b, _ = json.Marshal(old)
 	now = Config{}
 	if err := json.Unmarshal(bytes.ReplaceAll(b, []byte(`"Shares"`), []byte(`"shares"`)), &now); err != nil || len(now.Shares) != 3 || now.Shares[0].canRead("bob") || now.Shares[0].canRead("ann") {

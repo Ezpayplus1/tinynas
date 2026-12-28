@@ -1,6 +1,6 @@
 #!/bin/bash
-# mkimage.sh slot-dir out.img : MBR + FAT16 บูตด้วย GRUB ได้ทั้ง UEFI และ BIOS ไม่ต้องใช้ root
-# slot-dir มี info.json, kernel, tailscaled.gz ช่อง /b ว่างไว้ให้อัปเดตครั้งแรก
+# mkimage.sh slot-dir out.img : MBR + FAT16, boots with GRUB on both UEFI and BIOS. No root needed
+# slot-dir has info.json, kernel and tailscaled.gz. Slot /b stays empty for the first update
 set -euo pipefail
 SLOT=$1 IMG=$2 HERE=$(cd "$(dirname "$0")" && pwd) START=2048 SIZE_MIB=80
 P="$IMG.part"; rm -f "$IMG" "$P"
@@ -20,11 +20,11 @@ mcopy -i "$P" "$SLOT/kernel" "$SLOT/tailscaled.gz" "$SLOT/info.json" ::/a/
 truncate -s $((START * 512 + SIZE_MIB * 1048576)) "$IMG"
 le32() { printf '\\x%02x\\x%02x\\x%02x\\x%02x' $(($1 & 255)) $(($1 >> 8 & 255)) $(($1 >> 16 & 255)) $(($1 >> 24 & 255)); }
 put() { dd of="$IMG" bs=1 seek="$1" conv=notrunc status=none; }
-# boot.img ชี้ไปเซกเตอร์ 1 อยู่แล้ว ส่วนสอง NOP ที่ 0x66 คือสิ่งที่ grub-bios-setup ใส่ให้ BIOS ที่ส่งเลขไดรฟ์ผิด
+# boot.img already points at sector 1. The two NOPs at 0x66 are what grub-bios-setup writes for a BIOS that passes a wrong drive number
 dd if=/usr/lib/grub/i386-pc/boot.img of="$IMG" bs=440 count=1 conv=notrunc status=none
 printf '\x90\x90' | put 102
 dd if="$IMG.core" of="$IMG" bs=512 seek=1 conv=notrunc status=none
-# ตาราง MBR: พาร์ทิชันเดียว ชนิด 0xEF (EFI System) ตั้ง active เพราะ BIOS บางรุ่นบังคับ
+# MBR table: one partition of type 0xEF (EFI System), set active because some BIOSes insist on it
 printf "\\x80\\xfe\\xff\\xff\\xef\\xfe\\xff\\xff$(le32 $START)$(le32 $((SIZE_MIB * 2048)))" | put 446
 printf '\x55\xaa' | put 510
 dd if="$P" of="$IMG" bs=1M seek=1 conv=notrunc status=none

@@ -1,10 +1,10 @@
 #!/bin/bash
-# สร้าง nasd/web/xterm.js.gz จาก npm: xterm.js (MIT) + ส่วนปรับขนาด + CSS รวมเป็นโมดูลเดียว รันเฉพาะเมื่อเปลี่ยนรุ่น
+# Builds nasd/web/xterm.js.gz from npm: xterm.js (MIT) + the fit addon + CSS in one module. Only run it when changing versions
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd) T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-get() { # แพ็กเกจ รุ่น sha512
+get() { # package version sha512
   curl -fsSL "https://registry.npmjs.org/@xterm/$1/-/$1-$2.tgz" -o "$T/$1.tgz"
-  [ "$(openssl dgst -sha512 -binary "$T/$1.tgz" | base64 -w0)" = "$3" ] || { echo "แฮชของ $1 ไม่ตรง"; exit 1; }
+  [ "$(openssl dgst -sha512 -binary "$T/$1.tgz" | base64 -w0)" = "$3" ] || { echo "the hash of $1 is wrong"; exit 1; }
   mkdir "$T/$1"; tar xzf "$T/$1.tgz" -C "$T/$1" --strip-components=1
 }
 get xterm 6.0.0 TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==

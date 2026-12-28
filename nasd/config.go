@@ -23,16 +23,16 @@ const pbkdf2Iter = 600000
 
 type User struct {
 	Name   string `json:"name"`
-	NTHash string `json:"nt_hash"` // base64 ของ MD4 ตามรูปแบบที่ SMB ต้องใช้
-	VPN    bool   `json:"vpn"`     // เข้าไฟล์ผ่าน VPN ได้
+	NTHash string `json:"nt_hash"` // base64 of the MD4, as SMB needs it
+	VPN    bool   `json:"vpn"`     // may open files over VPN
 }
 
-// Share ถ้าไม่ระบุใครเลยทั้งสองรายชื่อ ผู้ใช้ทุกคนที่มีรหัสผ่านจะแก้ไขได้
+// Share: when both lists are empty, every user with a password can edit
 type Share struct {
 	Name    string   `json:"name"`
-	Users   []string `json:"users"`             // แก้ไขได้
-	Readers []string `json:"readers,omitempty"` // ดูได้อย่างเดียว
-	Limit   uint64   `json:"limit,omitempty"`   // ไบต์ 0 = ไม่จำกัด ดู quota.go
+	Users   []string `json:"users"`             // can edit
+	Readers []string `json:"readers,omitempty"` // can only view
+	Limit   uint64   `json:"limit,omitempty"`   // bytes, 0 = no limit, see quota.go
 }
 
 func (s Share) open() bool { return len(s.Users)+len(s.Readers) == 0 }
@@ -41,8 +41,8 @@ func (s Share) canWrite(name string) bool { return s.open() || slices.Contains(s
 
 func (s Share) canRead(name string) bool { return s.canWrite(name) || slices.Contains(s.Readers, name) }
 
-// nobodyMark ไม่มีทางเป็นชื่อผู้ใช้ รุ่น 0.9 และก่อนหน้าไม่รู้จัก readers และถือว่า users ว่างคือทุกคนแก้ไขได้
-// จึงใส่ไว้แทนที่ว่างในไฟล์ เมื่อย้อนกลับไปรุ่นเก่าแชร์จะเข้าไม่ได้ แทนที่จะเปิดให้ทุกคน
+// nobodyMark can never be a user name. Version 0.9 and older don't know readers and take an empty users list as everyone can edit.
+// It fills the empty list in the file, so after going back to an old version nobody can open the share, instead of everybody
 const nobodyMark = "-"
 
 func (s Share) MarshalJSON() ([]byte, error) {
@@ -58,7 +58,7 @@ func (s *Share) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, (*plain)(s)); err != nil {
 		return err
 	}
-	if len(s.Readers) > 0 { // ถ้า readers หายไปเพราะรุ่นเก่าบันทึกทับ ต้องคงเครื่องหมายไว้ แชร์จึงยังปิดอยู่
+	if len(s.Readers) > 0 { // if readers is gone because an old version saved the file, keep the mark so the share stays closed
 		s.Users = slices.DeleteFunc(s.Users, func(u string) bool { return u == nobodyMark })
 	}
 	return nil
@@ -66,15 +66,15 @@ func (s *Share) UnmarshalJSON(b []byte) error {
 
 type VPNConfig struct {
 	Enabled bool   `json:"enabled"`
-	Server  string `json:"server,omitempty"` // ว่าง = Tailscale
-	HTTPS   bool   `json:"https,omitempty"`  // ขอใบรับรองให้แอปบนมือถือ
+	Server  string `json:"server,omitempty"` // empty = Tailscale
+	HTTPS   bool   `json:"https,omitempty"`  // get a certificate for the phone app
 }
 
 type Config struct {
 	AdminSalt []byte       `json:"admin_salt,omitempty"`
 	AdminHash []byte       `json:"admin_hash,omitempty"`
-	Pool      string       `json:"pool,omitempty"` // UUID ของ Btrfs
-	File      string       `json:"file,omitempty"` // พูลอยู่ในไฟล์นี้ของ Linux เจ้าบ้าน
+	Pool      string       `json:"pool,omitempty"` // Btrfs UUID
+	File      string       `json:"file,omitempty"` // the pool is in this file on the host Linux
 	Users     []User       `json:"users"`
 	Shares    []Share      `json:"shares"`
 	VPN       VPNConfig    `json:"vpn"`
@@ -83,21 +83,22 @@ type Config struct {
 	Wifi      WifiConfig   `json:"wifi,omitzero"`
 	Backup    BackupKey    `json:"backup,omitzero"`
 	TOTP      TOTPConfig   `json:"totp,omitzero"`
-	Watch     string       `json:"watch,omitempty"` // URL ของบริการที่เฝ้าดูว่า NAS ยังอยู่ ดู heartbeat.go
+	Watch     string       `json:"watch,omitempty"` // URL of the service that watches whether the NAS is alive, see heartbeat.go
 	UPS       UPSConfig    `json:"ups,omitzero"`
 	Links     LinkConfig   `json:"links,omitzero"`
-	NoCheck   bool         `json:"no_check,omitempty"` // ไม่ต้องดูว่ามีรุ่นใหม่
+	Lang      string       `json:"lang,omitempty"`     // empty = English, see i18n.go
+	NoCheck   bool         `json:"no_check,omitempty"` // don't look for new versions
 }
 
-// clone คืนสำเนาที่แก้ได้โดยไม่กระทบของเดิม
+// clone returns a copy that can be edited without touching the original
 func (c Config) clone() Config {
 	c.Users = slices.Clone(c.Users)
 	c.Shares = slices.Clone(c.Shares)
 	return c
 }
 
-// loadConfig อ่านไฟล์หลัก ถ้าหายหรือเสีย (ไฟดับระหว่างเขียน) จะใช้ไฟล์สำรอง
-// คืน error เมื่อมีไฟล์อยู่แต่อ่านไม่ได้เลย เพื่อไม่ให้ระบบเปิดโหมดตั้งค่าครั้งแรกเอง
+// loadConfig reads the main file, or the spare one if it is missing or damaged (power cut while writing).
+// It returns an error when files exist but none can be read, so the system doesn't start the first setup by itself
 func loadConfig(dir string) (Config, error) {
 	var firstErr error
 	for _, name := range []string{configName, configName + ".new", configName + ".bak"} {
@@ -119,7 +120,7 @@ func loadConfig(dir string) (Config, error) {
 	return Config{}, firstErr
 }
 
-// writeSync เขียนไฟล์แล้วรอจนลงดิสก์จริง
+// writeSync writes a file and waits until it is really on the disk
 func writeSync(p string, b []byte) error {
 	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
@@ -135,7 +136,7 @@ func writeSync(p string, b []byte) error {
 	return err
 }
 
-// saveConfig เขียนไฟล์ใหม่ให้ลงดิสก์ก่อน แล้วจึงสลับชื่อ
+// saveConfig gets the new file onto the disk first, then swaps the names
 func saveConfig(dir string, c Config) error {
 	b, err := json.MarshalIndent(c, "", " ")
 	if err != nil {
@@ -193,7 +194,7 @@ func (c Config) adminOK(pw string) bool {
 
 func checkPassword(pw string) error {
 	if n := utf8.RuneCountInString(pw); !utf8.ValidString(pw) || n < 8 || n > 128 {
-		return errors.New("รหัสผ่านต้องยาว 8-128 ตัวอักษร")
+		return errors.New("The password must be 8-128 characters long")
 	}
 	return nil
 }
@@ -202,17 +203,17 @@ var userRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
 
 func checkUserName(s string) error {
 	if !userRe.MatchString(s) {
-		return errors.New("ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 _ - ขึ้นต้นด้วยตัวอักษร ยาวไม่เกิน 31 ตัว")
+		return errors.New("User names can only use a-z 0-9 _ -, must start with a letter, and can be up to 31 characters")
 	}
 	if s == "root" || s == "nas" || s == "nobody" {
-		return errors.New("ชื่อผู้ใช้นี้สงวนไว้")
+		return errors.New("This user name is reserved")
 	}
 	return nil
 }
 
-// checkShareName รับภาษาไทยได้ แต่กันอักขระที่มีความหมายใน path และใน ksmbd.conf
+// checkShareName accepts any script, such as Thai, but not characters with a meaning in paths or in ksmbd.conf
 func checkShareName(s string) error {
-	bad := errors.New("ชื่อแชร์ใช้ได้เฉพาะตัวอักษร ตัวเลข เว้นวรรค _ - ยาวไม่เกิน 60 ไบต์ (ไทยประมาณ 20 ตัว)")
+	bad := errors.New("Share names can only use letters, numbers, spaces, _ and -, up to 60 bytes (about 20 Thai letters)")
 	if s == "" || len(s) > 60 || !utf8.ValidString(s) || s != strings.TrimSpace(s) || s[0] == '-' {
 		return bad
 	}
@@ -223,7 +224,7 @@ func checkShareName(s string) error {
 	}
 	switch strings.ToLower(s) {
 	case "global", "homes", "printers", "ipc":
-		return errors.New("ชื่อแชร์นี้สงวนไว้")
+		return errors.New("This share name is reserved")
 	}
 	return nil
 }

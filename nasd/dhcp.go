@@ -24,13 +24,13 @@ type lease struct {
 	Time                     time.Duration
 }
 
-// dhcpPacket สร้างข้อความ ciaddr ใช้ตอนต่ออายุ, want/server ใช้ตอนขอหลังได้ข้อเสนอ
+// dhcpPacket builds a message. ciaddr is for renewing, want/server for requesting after an offer
 func dhcpPacket(typ byte, xid uint32, mac net.HardwareAddr, ciaddr, want, server net.IP) []byte {
 	b := make([]byte, 240, 320)
 	b[0], b[1], b[2] = 1, 1, 6
 	binary.BigEndian.PutUint32(b[4:], xid)
 	if ciaddr == nil {
-		b[10] = 0x80 // ยังไม่มี IP ขอให้ตอบแบบ broadcast
+		b[10] = 0x80 // no IP yet, ask for a broadcast answer
 	}
 	copy(b[12:16], ciaddr.To4())
 	copy(b[28:34], mac)
@@ -53,7 +53,7 @@ func dhcpPacket(typ byte, xid uint32, mac net.HardwareAddr, ciaddr, want, server
 }
 
 func parseDHCP(b []byte, xid uint32, mac net.HardwareAddr) (typ byte, l lease, err error) {
-	bad := errors.New("ไม่ใช่คำตอบ DHCP ของเรา")
+	bad := errors.New("Not a DHCP reply for us")
 	if len(b) < 240 || b[0] != 2 || binary.BigEndian.Uint32(b[4:]) != xid ||
 		!bytes.Equal(b[28:34], mac) || !bytes.Equal(b[236:240], dhcpCookie) {
 		return 0, l, bad

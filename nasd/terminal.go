@@ -23,29 +23,29 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Terminal ในหน้าผู้ดูแล
+// The terminal in the admin page.
 //
-// ทั้งเครื่องมีได้ทีละหนึ่ง ต้องใส่รหัสผู้ดูแลซ้ำทุกครั้งที่เปิดหน้า ปิดหน้าไปแล้วงานที่รันอยู่ยังทำต่อ เปิดใหม่จะกลับมาที่เดิม
-// ไม่มีงานและไม่ได้พิมพ์นานเกิน termIdle จะปิดเอง
+// There is one per machine, and opening the page always asks for the admin password again. Closing the page leaves the running job going, and opening it returns to the same place.
+// Without a running job or typing for termIdle it closes by itself.
 //
-// shell มีสิทธิ์ครบเหมือน root แต่ใช้ uid ของ NAS ไฟล์ที่สร้างในแชร์จึงเป็นของผู้ใช้ SMB แก้และลบต่อได้
+// The shell has all rights like root but uses the NAS uid, so files made in shares belong to the SMB user and can be edited and deleted there
 
 const (
 	shellArg0  = "tinynas-shell"
 	termCgroup = cgroupRoot + "/terminal"
 	termIdle   = 15 * time.Minute
-	termKeep   = 128 << 10 // ข้อความล่าสุดที่ส่งให้ใหม่เมื่อกลับมาต่อ
-	termWindow = 512 << 10 // ส่งล่วงหน้าได้เท่านี้ก่อนเบราว์เซอร์แสดงผลทัน กด Ctrl+C จึงหยุดได้ทันที
+	termKeep   = 128 << 10 // the latest text, sent again when coming back
+	termWindow = 512 << 10 // only this much is sent ahead before the browser has shown it, so Ctrl+C works at once
 	termStall  = 30 * time.Second
 )
 
-// เหตุผลที่บอกหน้าเว็บตอนปิดการเชื่อมต่อ
+// reasons told to the page when closing the connection
 const (
-	termEnded  = "ended"  // shell จบแล้ว
-	termUnused = "idle"   // ปิดเองเพราะไม่ได้ใช้
-	termMoved  = "moved"  // เปิดจากอีกหน้าต่าง
-	termBehind = "behind" // หน้าเว็บรับไม่ทัน ต่อใหม่ได้
-	termLogin  = "login"  // หมดเวลาเข้าสู่ระบบ
+	termEnded  = "ended"  // the shell ended
+	termUnused = "idle"   // closed after no use
+	termMoved  = "moved"  // opened in another window
+	termBehind = "behind" // the page can't keep up, it may connect again
+	termLogin  = "login"  // the sign-in expired
 )
 
 //go:embed web/terminal.html
@@ -63,16 +63,16 @@ type termConn interface {
 type termSession struct {
 	ticket string
 	pty    *os.File
-	done   chan struct{} // ปิดเมื่อทุกโปรเซสในนั้นจบ
-	busy   func() bool   // มีงานรันอยู่นอกจาก shell
+	done   chan struct{} // closed when every process in it has ended
+	busy   func() bool   // something besides the shell is running
 	stop   func()
 
-	out   sync.Mutex // ลำดับของข้อความที่ส่ง: ถือไว้ตลอดการส่งหนึ่งก้อน
+	out   sync.Mutex // order of sent text: held while one chunk is sent
 	mu    sync.Mutex
 	cond  *sync.Cond
 	buf   []byte
 	conn  termConn
-	ahead int // ส่งไปแล้วแต่เบราว์เซอร์ยังไม่บอกว่าแสดงแล้ว
+	ahead int // sent, but the browser hasn't said it is shown
 	why   string
 	used  time.Time
 }
@@ -80,7 +80,7 @@ type termSession struct {
 type Terminal struct {
 	mu  sync.Mutex
 	cur *termSession
-	off bool // กำลังปิดเครื่อง
+	off bool // shutting down
 }
 
 func newTermSession(pty *os.File, busy func() bool, stop func()) *termSession {
@@ -89,7 +89,7 @@ func newTermSession(pty *os.File, busy func() bool, stop func()) *termSession {
 	return s
 }
 
-// keepTail เก็บเฉพาะท้ายของข้อความ ตัดที่ต้นบรรทัดเพื่อไม่ให้เริ่มกลางตัวอักษรหรือกลางรหัสสี
+// keepTail keeps only the end of the text, cut at the start of a line so it doesn't begin inside a character or a color code
 func keepTail(buf, b []byte, limit int) []byte {
 	buf = append(buf, b...)
 	if len(buf) <= limit {
@@ -105,7 +105,7 @@ func keepTail(buf, b []byte, limit int) []byte {
 	return append(make([]byte, 0, limit), buf[cut:]...)
 }
 
-// pump ส่งข้อความจาก shell ไปที่หน้าเว็บ ถ้าไม่มีใครเปิดหน้าอยู่ก็เก็บท้ายไว้ งานจึงไม่ค้าง
+// pump sends the shell's text to the page. If nobody has the page open it keeps the end, so jobs don't hang
 func (s *termSession) pump() {
 	b := make([]byte, 16<<10)
 	for {
@@ -127,7 +127,7 @@ func (s *termSession) pump() {
 	}
 }
 
-// waitWindow รอจนหน้าเว็บแสดงของเก่าทัน ถ้าช้าเกินไปจะตัดการเชื่อมต่อแล้วให้มันต่อใหม่ เรียกขณะถือ mu
+// waitWindow waits until the page has shown the old text. If it is too slow the connection is cut and it connects again. Call it holding mu
 func (s *termSession) waitWindow(n int) termConn {
 	c := s.conn
 	if c != nil && s.ahead > termWindow {
@@ -137,7 +137,7 @@ func (s *termSession) waitWindow(n int) termConn {
 		}
 		t.Stop()
 	}
-	if s.conn != c { // หน้าใหม่ได้ข้อความก้อนนี้จาก buf แล้ว
+	if s.conn != c { // the new page already got this chunk from buf
 		return nil
 	}
 	s.ahead += n
@@ -165,9 +165,9 @@ func (s *termSession) detach(c termConn, why string) {
 	}
 }
 
-// attach ให้หน้าเว็บใหม่เห็นข้อความล่าสุดแล้วรับต่อ โดยไม่ขาดและไม่ซ้ำ
+// attach shows the latest text to a new page and goes on from there, with nothing lost or repeated
 func (s *termSession) attach(c termConn) {
-	s.kick(termMoved) // ก่อนรอ out เพราะหน้าเดิมอาจค้างอยู่ระหว่างส่ง
+	s.kick(termMoved) // before waiting for out, because the old page may hang while sending
 	s.out.Lock()
 	defer s.out.Unlock()
 	s.kick(termMoved)
@@ -234,7 +234,7 @@ func (s *termSession) watch() {
 	}
 }
 
-// ---- เปิดและปิด ----
+// ---- opening and closing ----
 
 func openPTY() (pty, tty *os.File, err error) {
 	if _, err := os.Stat("/dev/pts/ptmx"); err != nil {
@@ -274,7 +274,7 @@ func startShell() (*termSession, error) {
 		return nil, err
 	}
 	_, total := memory()
-	for f, v := range map[string]string{"memory.max": strconv.FormatUint(total/2, 10), "pids.max": "1024"} { // คำสั่งที่กินแรมล้มเอง ไม่ลาก NAS ไปด้วย
+	for f, v := range map[string]string{"memory.max": strconv.FormatUint(total/2, 10), "pids.max": "1024"} { // a command that eats memory falls alone and doesn't take the NAS with it
 		if err := os.WriteFile(termCgroup+"/"+f, []byte(v), 0644); err != nil {
 			return nil, err
 		}
@@ -309,7 +309,7 @@ func startShell() (*termSession, error) {
 	go s.watch()
 	go func() {
 		cmd.Wait()
-		time.Sleep(100 * time.Millisecond) // ให้ pump ส่งบรรทัดสุดท้ายออกไปก่อน
+		time.Sleep(100 * time.Millisecond) // let pump send the last line first
 		pty.Close()
 		os.Remove(termCgroup)
 		close(s.done)
@@ -317,14 +317,14 @@ func startShell() (*termSession, error) {
 	return s, nil
 }
 
-// shellMain คุม shell อยู่ระหว่าง nasd กับ shell: รับซากโปรเซสที่ shell ทิ้งไว้ และปิดทุกอย่างเมื่อ shell จบ
+// shellMain sits between nasd and the shell: it collects processes the shell leaves behind and closes everything when the shell ends
 func shellMain() {
 	const tty, cg = 3, 4
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
-	os.WriteFile("/proc/self/oom_score_adj", []byte("800"), 0644) // แรมไม่พอเมื่อไร ไปก่อนปลั๊กอินและ NAS
-	syscall.Umask(0007)                                           // แบบเดียวกับไฟล์ที่ SMB สร้าง
+	os.WriteFile("/proc/self/oom_score_adj", []byte("800"), 0644) // when memory runs out, it goes before plugins and the NAS
+	syscall.Umask(0007)                                           // the same as files made by SMB
 	dir := dataDir
 	if !mounted(dataDir) {
 		dir = "/"
@@ -339,9 +339,9 @@ func shellMain() {
 	for i := range caps {
 		caps[i] = uintptr(i)
 	}
-	if len(os.Args) == 2 { // บน Linux ที่มีอยู่แล้ว
+	if len(os.Args) == 2 { // on an existing Linux
 		nasID, _ = strconv.Atoi(os.Args[1])
-		runtime.LockOSThread() // ตัวกรองเป็นของเธรด ต้องเปิด shell จากเธรดเดียวกัน
+		runtime.LockOSThread() // the filter belongs to the thread, so start the shell from the same one
 		if err := errors.Join(confineShell(), filterSyscalls()); err != nil {
 			logf("terminal: %v", err)
 			os.Exit(1)
@@ -361,7 +361,7 @@ func shellMain() {
 	for {
 		switch p, err := syscall.Wait4(-1, nil, 0, nil); {
 		case err == syscall.EINTR:
-		case err != nil: // ไม่เหลือลูกแล้ว
+		case err != nil: // no children left
 			os.Exit(0)
 		case p == pid:
 			kill()
@@ -369,18 +369,18 @@ func shellMain() {
 	}
 }
 
-// mounted บอกว่ามี Btrfs เปิดอยู่ตรงนั้น (รากของ Btrfs เป็นเลข 256 เสมอ)
+// mounted tells whether a Btrfs is mounted there (its root is always number 256)
 func mounted(dir string) bool {
 	var a, b unix.Stat_t
 	return unix.Stat(dir, &a) == nil && unix.Stat("/", &b) == nil && a.Dev != b.Dev && a.Ino == 256
 }
 
-// open คืนตั๋วสำหรับต่อเข้า terminal ที่เปิดอยู่ หรือเปิดใหม่ถ้ายังไม่มี ตั๋วเก่าใช้ไม่ได้อีก
+// open returns a ticket for connecting to the open terminal, or starts one. Old tickets stop working
 func (t *Terminal) open() (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.off {
-		return "", errors.New("กำลังปิดเครื่อง")
+		return "", errors.New("Shutting down")
 	}
 	if t.cur != nil {
 		t.cur.touch()
@@ -390,7 +390,7 @@ func (t *Terminal) open() (string, error) {
 	s, err := startShell()
 	if err != nil {
 		logf("terminal: %v", err)
-		return "", errors.New("เปิด terminal ไม่ได้: " + err.Error())
+		return "", errors.New("Can't open the terminal: " + err.Error())
 	}
 	t.cur = s
 	go func() {
@@ -417,7 +417,7 @@ func (t *Terminal) find(ticket string) *termSession {
 	return t.cur
 }
 
-// lock ตัดหน้าที่เปิดอยู่ ต้องใส่รหัสใหม่จึงกลับเข้ามาได้ งานที่รันอยู่ทำต่อ
+// lock cuts off the open page. The password is needed to come back. Running jobs go on
 func (t *Terminal) lock() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -427,7 +427,7 @@ func (t *Terminal) lock() {
 	}
 }
 
-// close หยุดทุกอย่างใน terminal แล้วรอจนจบ final คือห้ามเปิดใหม่ เพราะกำลังถอดดิสก์
+// close stops everything in the terminal and waits for it. final means it can't open again, because the disks are being unmounted
 func (t *Terminal) close(final bool) {
 	t.mu.Lock()
 	s := t.cur
@@ -440,7 +440,7 @@ func (t *Terminal) close(final bool) {
 	select {
 	case <-s.done:
 	case <-time.After(5 * time.Second):
-		logf("terminal: หยุดไม่ได้")
+		logf("terminal: could not stop")
 	}
 }
 
@@ -462,20 +462,19 @@ func (a *App) terminalRoutes(m *http.ServeMux) {
 			http.Redirect(w, r, "/admin", http.StatusFound)
 			return
 		}
-		// Safari รุ่นเก่าไม่นับ WebSocket เป็น 'self' ชื่อโฮสต์ผ่านการตรวจใน guard แล้ว
+		// old Safari doesn't count WebSocket as 'self'. The host name was checked in guard
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws://"+
 			r.Host+" wss://"+r.Host+"; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
-		page := terminalHTML
+		warn := "Commands here have full rights on this machine. Nothing asks for confirmation, and a typing mistake can erase all data"
 		if hosted != nil {
-			page = bytes.Replace(page, []byte("มีสิทธิ์ครบทุกอย่างในเครื่อง ไม่มีการถามยืนยัน พิมพ์ผิดอาจลบข้อมูลทั้งหมดได้"),
-				[]byte("แก้และลบได้ทุกไฟล์ในแชร์โดยไม่ถามยืนยัน แต่ยุ่งกับส่วนอื่นของ Linux เครื่องนี้ไม่ได้"), 1)
+			warn = "Commands here can change and delete every file in the shares without asking, but can't touch the rest of this Linux machine"
 		}
-		w.Write(page)
+		w.Write(bytes.Replace(webPage("terminal", terminalHTML, pageLang(w)), []byte("{{warn}}"), []byte(tr(pageLang(w), warn)), 1))
 	})
 	m.HandleFunc("GET /admin/xterm.js", func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
-			http.Error(w, "ต้องรับ gzip", http.StatusNotAcceptable)
+			fail(w, "gzip is required", http.StatusNotAcceptable)
 			return
 		}
 		h := w.Header()
@@ -490,7 +489,7 @@ func (a *App) terminalRoutes(m *http.ServeMux) {
 			return
 		}
 		if !a.checkAdmin(q.Password) {
-			reply(w, nil, errors.New("รหัสผ่านไม่ถูกต้อง"))
+			reply(w, nil, errors.New("Wrong password"))
 			return
 		}
 		ticket, err := a.terminal.open()
@@ -508,13 +507,13 @@ func (a *App) terminalRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/terminal", a.terminalSocket)
 }
 
-// terminalSocket: ข้อความตัวอักษรคือคำสั่งควบคุม (JSON) ข้อความไบนารีคือสิ่งที่พิมพ์ ข้อความแรกต้องมีตั๋ว
+// terminalSocket: text messages are control commands (JSON), binary ones are typed keys. The first message must have a ticket
 func (a *App) terminalSocket(w http.ResponseWriter, r *http.Request) {
 	if !a.authed(r) {
-		http.Error(w, "กรุณาเข้าสู่ระบบ", http.StatusUnauthorized)
+		fail(w, "Please sign in", http.StatusUnauthorized)
 		return
 	}
-	c, err := websocket.Accept(w, r, nil) // ปฏิเสธ Origin ของเว็บอื่นเอง
+	c, err := websocket.Accept(w, r, nil) // refuses the Origin of other websites itself
 	if err != nil {
 		return
 	}
@@ -538,12 +537,12 @@ func (a *App) terminalSocket(w http.ResponseWriter, r *http.Request) {
 	s.resize(q.Cols, q.Rows)
 	s.attach(c)
 	defer s.detach(c, termEnded)
-	if q.Rows > 1 && s.busy() { // เปลี่ยนขนาดชั่วครู่ โปรแกรมเต็มจอเช่น vi และ top จะวาดใหม่
+	if q.Rows > 1 && s.busy() { // change the size for a moment, so full-screen programs such as vi and top draw again
 		s.resize(q.Cols, q.Rows-1)
 		time.AfterFunc(100*time.Millisecond, func() { s.resize(q.Cols, q.Rows) })
 	}
 
-	go func() { // มือถือที่หลุดไปเงียบ ๆ และเซสชันที่หมดอายุ
+	go func() { // phones that dropped silently and expired sessions
 		for {
 			select {
 			case <-ctx.Done():

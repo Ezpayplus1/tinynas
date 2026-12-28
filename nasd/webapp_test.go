@@ -54,7 +54,7 @@ func TestCheckEndpoint(t *testing.T) {
 	}
 	for _, s := range []string{"", "http://fcm.googleapis.com/x", "https://192.168.1.1/", "https://fcm.googleapis.com.evil.com/", "https://evilpush.apple.com/", "https://fcm.googleapis.com:8443/", "https://a@fcm.googleapis.com/", "https://evil.com/fcm.googleapis.com", "file:///etc/passwd"} {
 		if checkEndpoint(s) == nil {
-			t.Error("ต้องไม่รับ", s)
+			t.Error("must be refused", s)
 		}
 	}
 }
@@ -125,20 +125,20 @@ func TestPushToPhones(t *testing.T) {
 	}
 	ann, bob := login("ann", "password1"), login("bob", "password2")
 	if strings.Contains(string(disk), strings.TrimPrefix(ann, "u=")) || strings.Contains(string(disk), a.cfg.Users[0].NTHash) {
-		t.Fatal("ห้ามเก็บคุกกี้หรือแฮชรหัสลงไฟล์")
+		t.Fatal("must not store cookies or password hashes in the file")
 	}
 	p1, p2 := newPhone(), newPhone()
 	do := func(path, body, cookie string) int {
 		return filesReq(a, "POST", "/api/app/"+path, body, js, cookie, lan).Code
 	}
 	if do("subscribe", p1.sub(srv.URL+"/ok"), "") != 401 || do("subscribe", p1.sub("https://192.168.1.1/"), ann) != 400 {
-		t.Fatal("ต้องเข้าสู่ระบบ และรับเฉพาะบริการจริง")
+		t.Fatal("must be signed in, and only real services are accepted")
 	}
 	if do("subscribe", p1.sub(srv.URL+"/ok"), ann) != 200 || do("subscribe", p2.sub(srv.URL+"/flaky"), bob) != 200 || len(got) != 2 {
-		t.Fatal("ลงทะเบียนแล้วต้องได้ข้อความยืนยันทันที", len(got))
+		t.Fatal("must get a confirmation right after registering", len(got))
 	}
 	if do("subscribe", p1.sub(srv.URL+"/ok"), ann) != 200 || len(got) != 2 || len(a.app.devices()) != 2 {
-		t.Fatal("เปิดแอปซ้ำต้องไม่ได้ข้อความซ้ำ")
+		t.Fatal("opening the app again must not send it again")
 	}
 	// VAPID: ลายเซ็นตรงกับกุญแจที่ให้แอปไป
 	parts := strings.Split(strings.TrimPrefix(strings.Split(lastAuth, ", k=")[0], "vapid t="), ".")
@@ -148,25 +148,25 @@ func TestPushToPhones(t *testing.T) {
 		t.Fatal("VAPID", string(b64(parts[1])))
 	}
 	if do("test", p1.sub(srv.URL+"/flaky"), ann) != 400 {
-		t.Fatal("ใช้เครื่องของคนอื่นไม่ได้")
+		t.Fatal("can't use someone else's device")
 	}
 
 	// เครื่องหนึ่งส่งไม่ได้ อีกเครื่องต้องได้ทันที และเครื่องที่ค้างได้ครั้งเดียวเมื่อกลับมา
 	got = nil
 	code.Store(503)
-	a.app.announce([]Alert{{Title: "ดิสก์หาย", Text: strings.Repeat("ก", 3000), Urgent: true}}, time.Now())
-	a.app.flush(time.Now())
-	a.app.flush(time.Now())
+	a.app.announce([]Alert{{Title: "disk missing", Text: strings.Repeat("ก", 3000), Urgent: true}}, time.Now())
+	a.app.flush(time.Now(), "en")
+	a.app.flush(time.Now(), "en")
 	if len(got) != 1 {
 		t.Fatal(len(got))
 	}
-	if x := p1.open(t, got[0]); x.Title != "ดิสก์หาย" || !x.Urgent || len(got[0]) > 4096 {
+	if x := p1.open(t, got[0]); x.Title != "disk missing" || !x.Urgent || len(got[0]) > 4096 {
 		t.Fatal(x, len(got[0]))
 	}
 	code.Store(201)
-	a.app.flush(time.Now())
-	a.app.flush(time.Now())
-	if len(got) != 2 || p2.open(t, got[1]).Title != "ดิสก์หาย" {
+	a.app.flush(time.Now(), "en")
+	a.app.flush(time.Now(), "en")
+	if len(got) != 2 || p2.open(t, got[1]).Title != "disk missing" {
 		t.Fatal(len(got))
 	}
 
@@ -177,26 +177,26 @@ func TestPushToPhones(t *testing.T) {
 	b.cfg = a.cfg
 	b.app.load(dir)
 	if filesReq(b, "GET", "/api/files/me", "", "", ann, lan).Code != 200 || len(b.app.devices()) != 2 {
-		t.Fatal("รีบูตแล้วต้องไม่หลุด")
+		t.Fatal("must stay signed in after a reboot")
 	}
 	if k2, _ := b.app.key(); !k2.Equal(k) {
-		t.Fatal("กุญแจเปลี่ยน")
+		t.Fatal("key changed")
 	}
-	if w := filesReq(b, "GET", "/api/app/alerts", "", "", ann, lan); !strings.Contains(w.Body.String(), "ดิสก์หาย") {
+	if w := filesReq(b, "GET", "/api/app/alerts", "", "", ann, lan); !strings.Contains(w.Body.String(), "disk missing") {
 		t.Fatal(w.Body)
 	}
 
 	// ถอนแอป = เลิกส่ง, เปลี่ยนรหัส = บอกลาแล้วเลิกส่ง, ลบผู้ใช้ = เลิกส่ง
 	code.Store(410)
 	a.app.announce([]Alert{{Title: "x"}}, time.Now())
-	a.app.flush(time.Now())
+	a.app.flush(time.Now(), "en")
 	if d := a.app.devices(); len(d) != 1 || d[0].User != "ann" {
 		t.Fatal(d)
 	}
 	got = nil
 	a.cfg.putUser("ann", "password9")
 	a.pruneDevices()
-	if len(a.app.devices()) != 0 || len(got) != 1 || !strings.Contains(p1.open(t, got[0]).Title, "เข้าสู่ระบบ") {
+	if len(a.app.devices()) != 0 || len(got) != 1 || !strings.Contains(p1.open(t, got[0]).Title, "sign in") {
 		t.Fatal(len(got))
 	}
 	code.Store(201)
@@ -206,7 +206,7 @@ func TestPushToPhones(t *testing.T) {
 		t.Fatal()
 	}
 	if a.pruneDevices(); len(a.app.devices()) != 0 || len(got) != 0 {
-		t.Fatal("ผู้ใช้ที่ถูกลบ")
+		t.Fatal("deleted user")
 	}
 }
 
@@ -234,18 +234,18 @@ func TestSessionLimits(t *testing.T) {
 	}
 	tok := w.newSession(u)
 	if w.extend(tok) {
-		t.Fatal("ยังไม่ถึงเวลาต่ออายุ ห้ามเขียน USB")
+		t.Fatal("too early to renew, must not write the USB drive")
 	}
 	s := w.st.Sessions[hash64(tok)]
 	s.Exp = time.Now().Add(24 * time.Hour)
 	w.st.Sessions[hash64(tok)] = s
 	if !w.extend(tok) || time.Until(w.st.Sessions[hash64(tok)].Exp) < userLife-time.Hour {
-		t.Fatal("ต้องต่ออายุ")
+		t.Fatal("must renew")
 	}
 	s.Exp = time.Now().Add(-time.Second)
 	w.st.Sessions[hash64(tok)] = s
 	if _, ok := w.session(tok); ok || w.extend(tok) {
-		t.Fatal("หมดอายุแล้ว")
+		t.Fatal("expired")
 	}
 }
 
@@ -265,7 +265,7 @@ func TestHTTPSRedirectAndCookies(t *testing.T) {
 		return w
 	}
 	if get("tinynas.tail1.ts.net", "100.64.0.9", false).Code != 200 || a.httpsStatus().State != "off" {
-		t.Fatal("ยังไม่มีใบ ห้ามพาไป HTTPS")
+		t.Fatal("no certificate yet, must not send people to HTTPS")
 	}
 	a.cfg.VPN.HTTPS = true
 	if s := a.httpsStatus().State; s != "issuing" {
@@ -285,11 +285,11 @@ func TestHTTPSRedirectAndCookies(t *testing.T) {
 		}
 	}
 	if get("tinynas.tail1.ts.net", "100.64.0.9", true).Code != 200 || get("100.64.0.1", "100.64.0.9", false).Code != 200 || get("tinynas", "192.168.1.9", false).Code != 200 {
-		t.Fatal("HTTPS, IP และในบ้านต้องเปิดได้ตรง ๆ")
+		t.Fatal("HTTPS, IP and home must open directly")
 	}
 	a.https.set(&tls.Certificate{Leaf: &x509.Certificate{NotAfter: time.Now().Add(-time.Hour)}}, "tinynas.tail1.ts.net", "")
 	if get("tinynas.tail1.ts.net", "100.64.0.9", false).Code != 200 {
-		t.Fatal("ใบหมดอายุ ต้องยังเข้าด้วย HTTP ได้")
+		t.Fatal("with an expired certificate HTTP must still work")
 	}
 	r := httptest.NewRequest("POST", "/api/files/login", strings.NewReader(`{"name":"ann","password":"password1"}`))
 	r.Host, r.RemoteAddr, r.TLS = "tinynas.tail1.ts.net", "100.64.0.9:9", &tls.ConnectionState{}
@@ -310,7 +310,7 @@ func TestRestoreCerts(t *testing.T) {
 		t.Fatal(ents)
 	}
 	if _, err := os.Stat(to + "/evil"); err == nil {
-		t.Fatal("เขียนนอกโฟลเดอร์")
+		t.Fatal("wrote out of the folder")
 	}
 }
 
@@ -321,9 +321,9 @@ func TestNotifierFeedsAppOnce(t *testing.T) {
 	if len(n.take()) != 1 || len(n.take()) != 0 || len(n.current()) != 1 {
 		t.Fatal()
 	}
-	n.flush(NotifyConfig{})
+	n.flush(NotifyConfig{}, "en")
 	n.resend()
 	if len(n.queue) != 1 || len(n.take()) != 0 {
-		t.Fatal("เปิด ntfy ต้องส่งเรื่องค้างเข้า ntfy เท่านั้น")
+		t.Fatal("turning on ntfy must send what is pending to ntfy only")
 	}
 }

@@ -1,49 +1,51 @@
 # TinyNAS
 
-NAS ขนาดเล็กสำหรับ PC และ mini PC แบบ x86-64 จัดการทุกอย่างผ่านหน้าเว็บ และเพิ่มความสามารถด้วยปลั๊กอิน จะบูตจาก USB เป็น NAS ทั้งเครื่อง หรือติดตั้งบน Linux ที่ใช้อยู่แล้วก็ได้
+English | [ภาษาไทย](docs/th/README.md)
 
-*A very small NAS operating system for x86-64: a Linux kernel and one Go program as PID 1, with Btrfs, SMB (ksmbd) and Tailscale. It boots from a USB stick and runs from RAM, or installs as one service on an existing Linux PC. Extra features are sandboxed plugins. The interface and documentation are in Thai.*
+A small NAS for x86-64 PCs and mini PCs. You manage everything on a web page and add features with plugins. It can boot from a USB drive and turn a whole machine into a NAS, or install as one service on a Linux machine you already use.
 
-![หน้าผู้ดูแล ส่วนปลั๊กอิน](docs/images/plugins.png)
+It is a Linux kernel and one Go program running as PID 1, with Btrfs, SMB (ksmbd) and Tailscale. The interface is in English and Thai, and [other languages can be added](docs/BUILD.md#translations).
 
-## มีอะไรบ้าง
+![The plugins section of the admin page](docs/images/plugins.png)
 
-**ในระบบหลัก**
-- แชร์ไฟล์แบบ SMB ให้ Windows, Mac และมือถือ ตั้งสิทธิ์รายคนได้ว่าแก้ไขได้ ดูอย่างเดียว หรือเข้าไม่ได้
-- ดิสก์เดียว หรือเลือก RAID ได้ห้าแบบ (Btrfs) เปลี่ยนทีหลังได้โดยไฟล์อยู่ครบ ตรวจข้อมูลเสียและสุขภาพดิสก์เอง
-- จุดกู้คืนทุกชั่วโมง กู้ไฟล์ที่ลบหรือแก้ผิดได้จากหน้าเว็บ
-- เข้าจากนอกบ้านผ่าน Tailscale โดยไม่ต้องเปิดพอร์ตที่เราเตอร์
-- ส่งไฟล์ให้คนอื่นด้วยลิงก์ชั่วคราวที่หมดอายุเอง จำกัดพื้นที่ของแต่ละแชร์ได้
-- โฮสต์เว็บจาก NAS แล้วแจกลิงก์ให้คนทั่วไปเปิดได้ (เลือกเปิดเอง)
-- หน้าเว็บไฟล์สำหรับคอมและมือถือ ภาพตัวอย่าง ลากย้ายไฟล์ อัปโหลด ติดตั้งเป็นแอป (PWA) และรับแจ้งเตือนได้
-- Terminal ในหน้าผู้ดูแล มีคำสั่งดูแลไฟล์ ดิสก์ และเครือข่ายกว่า 100 คำสั่ง
-- บอกเมื่อมีรุ่นใหม่ อัปเดตด้วยปุ่มเดียวจากไฟล์ที่มีลายเซ็น ถ้ารุ่นใหม่ทำงานไม่ครบ ระบบกลับรุ่นเดิมเอง
-- สำรองการตั้งค่าแบบเข้ารหัสไว้ในดิสก์เอง USB พังก็กู้กลับมาได้ครบ
-- เตือนเมื่อ NAS ดับ ปิดเครื่องเองเมื่อ UPS ใกล้หมด และเปิดรหัสสองชั้นให้หน้าผู้ดูแลได้
-- ใช้ IPv6 ได้ และแบบ USB ต่อ Wi-Fi ได้
+## What it does
 
-**เป็นปลั๊กอิน** ติดตั้งเฉพาะที่ใช้
+**In the main system**
+- Shares files over SMB with Windows, Mac and phones. Each person can edit, only view, or have no access
+- Uses one disk or one of five RAID types (Btrfs). You can change the type later and keep your files. It checks for damaged data and watches disk health by itself
+- Makes a restore point every hour, so you can bring back deleted or changed files on the web page
+- Works from anywhere through Tailscale without opening ports on your router
+- Sends files to others with temporary links that expire by themselves. Each share can have a space limit
+- Hosts a website from the NAS and gives you a link anyone can open (off by default)
+- Has a file page for computers and phones with previews, drag to move and uploads. It installs as an app (PWA) and sends notifications
+- Has a terminal on the admin page with more than 100 commands for files, disks and the network
+- Tells you about new versions and updates with one button from signed files. If a new version doesn't work fully, the old one comes back by itself
+- Keeps an encrypted backup of its settings on the data disks, so you can restore everything if the USB drive fails
+- Alerts you when the NAS goes down, shuts down before the UPS battery runs out, and can ask for a second code on the admin page
+- Supports IPv6, and Wi-Fi when booted from USB
 
-| ไฟล์ | ทำอะไร |
+**As plugins.** Install only what you use
+
+| File | What it does |
 |---|---|
-| `docker-*.tnp` | รันแอปจากอิมเมจ Docker ด้วยแบบฟอร์มหรือไฟล์ compose |
-| `web-*.tnp` | โฮสต์เว็บสำเร็จรูปจากแชร์ |
-| `webdav-*.tnp` | ต่อ NAS เป็นไดรฟ์ และให้แอปมือถือสำรองรูปเข้ามาเอง |
-| `backup-*.tnp` | สำรองแบบเข้ารหัสไปคลาวด์หรือเครื่องอื่นทุกวัน (restic) |
-| `media-*.tnp` | เปิดหนัง เพลง และรูปบนทีวี (DLNA) |
-| `sync-*.tnp` | ซิงก์โฟลเดอร์กับคอมและมือถือ (Syncthing) |
-| `timemachine-*.tnp` | สำรอง Mac ด้วย Time Machine |
+| `docker-*.tnp` | Runs apps from Docker images with a form or a compose file |
+| `web-*.tnp` | Hosts a static website from a share |
+| `webdav-*.tnp` | Connects the NAS as a drive and lets phone apps back up photos by themselves |
+| `backup-*.tnp` | Sends an encrypted backup to the cloud or another machine every day (restic) |
+| `media-*.tnp` | Plays movies, music and pictures on TVs (DLNA) |
+| `sync-*.tnp` | Keeps folders in sync with computers and phones (Syncthing) |
+| `timemachine-*.tnp` | Backs up Macs with Time Machine |
 
-ปลั๊กอินทำงานในกล่องแยก เห็นเฉพาะแชร์ที่คุณเลือกให้ มีเพดานแรม และต้องได้รับอนุญาตก่อนใช้เครือข่าย ยกเว้น Docker ซึ่งมีสิทธิ์สูงสุดของเครื่องและต้องใส่รหัสผู้ดูแลตอนเปิดใช้
+Plugins run in a sandbox. They only see the shares you choose, have a memory limit, and need permission to use the network. Docker is the exception: it has full rights over the machine, so turning it on asks for the admin password.
 
-## ติดตั้ง
+## Install
 
-| แบบ | เหมาะกับ | ไฟล์ |
+| Way | Good for | File |
 |---|---|---|
-| [บูตจาก USB](#บูตจาก-usb) | เครื่องที่ใช้เป็น NAS อย่างเดียว | `tinynas-*.img.gz` |
-| [บน Linux ที่มีอยู่แล้ว](#บน-linux-ที่มีอยู่แล้ว) | เครื่องที่ใช้งานอย่างอื่นด้วย | `git clone` หรือ `tinynas-*-linux.run` |
+| [Boot from USB](#boot-from-usb) | A machine that is only a NAS | `tinynas-*.img.gz` |
+| [On an existing Linux](#on-an-existing-linux) | A machine that also does other things | `git clone` or `tinynas-*-linux.run` |
 
-### บน Linux ที่มีอยู่แล้ว
+### On an existing Linux
 
 ```bash
 git clone --depth 1 -b installer https://github.com/Ezpayplus1/tinynas
@@ -52,44 +54,48 @@ git clone --depth 1 -b installer https://github.com/Ezpayplus1/tinynas
 sudo sh tinynas/tinynas-linux.run
 ```
 
-หรือโหลด `tinynas-*-linux.run` จากหน้า [Releases](../../releases) แล้วรันด้วย `sudo sh` เหมือนกัน
+You can also download `tinynas-*-linux.run` from [Releases](../../releases) and run it with `sudo sh`.
 
-แล้วเปิดที่อยู่ที่ตัวติดตั้งบอก ใช้ดิสก์ว่างทั้งลูก หรือจองพื้นที่ว่างในเครื่องก็ได้ ไม่แตะ IP, ไฟร์วอลล์, Samba หรือไฟล์เดิม และถอนออกได้หมด ทดสอบกับ Ubuntu 24.04 และ 26.04 รายละเอียดอยู่ใน [คู่มือสำหรับ Linux](docs/LINUX.md)
+Then open the address the installer prints. Use whole empty disks, or set aside free space on the machine. It doesn't touch your IP settings, firewall, Samba or files, and it can be removed completely. Tested with Ubuntu 24.04 and 26.04. See the [Linux guide](docs/LINUX.md).
 
-### บูตจาก USB
+### Boot from USB
 
-ต้องมี: PC แบบ x86-64, USB 128 MB ขึ้นไป, ดิสก์เก็บข้อมูลอย่างน้อยหนึ่งลูก และสายแลน ([ไม่มีสายแลน ใช้ Wi-Fi](docs/GUIDE.md#wi-fi))
+You need an x86-64 PC, a USB drive of 128 MB or more, at least one data disk and a network cable ([no cable? use Wi-Fi](docs/GUIDE.md#wi-fi)).
 
-1. โหลด `tinynas-*.img.gz` จากหน้า [Releases](../../releases) แล้วเขียนลง USB ด้วย [balenaEtcher](https://etcher.balena.io/) (**ข้อมูลใน USB จะหายหมด**)
-2. ปิด Secure Boot ใน BIOS/UEFI ต่อสายแลน แล้วบูตจาก USB เสียบ USB ค้างไว้ตลอด เพราะเก็บการตั้งค่าอยู่ในนั้น
-3. เปิด `http://<IP>/admin` จากเครื่องอื่น ดู IP ได้ที่จอของ NAS หรือหน้าเราเตอร์ (ชื่อเครื่อง `tinynas`)
-4. ตั้งรหัสผู้ดูแลทันที เพราะใครในวงแลนที่เปิดหน้านี้ก่อนจะเป็นคนตั้ง
-5. สร้างที่เก็บข้อมูล (**ข้อมูลในดิสก์ที่เลือกจะหายหมด**) → เพิ่มผู้ใช้ → เพิ่มแชร์
-6. เปิดไฟล์: เบราว์เซอร์เปิด `http://<IP>`, Windows เปิด `\\<IP>\ชื่อแชร์`, Mac เปิด `smb://<IP>/ชื่อแชร์`
+1. Download `tinynas-*.img.gz` from [Releases](../../releases) and write it to the USB drive with [balenaEtcher](https://etcher.balena.io/) (**everything on the USB drive is erased**)
+2. Turn off Secure Boot in BIOS/UEFI, plug in the network cable and boot from the USB drive. Leave the drive plugged in, because the settings live on it
+3. Open `http://<IP>/admin` from another device. The IP is on the NAS screen and in your router's list (the name is `tinynas`)
+4. Set the admin password right away. Until you do, the first person on your network to open this page can set it
+5. Create storage (**everything on the chosen disks is erased**), then add a user, then add a share
+6. Open your files: `http://<IP>` in a browser, `\\<IP>\share-name` on Windows, or `smb://<IP>/share-name` on a Mac
 
-**ลองใน VMware ก่อน:** โหลด `tinynas-*-vmware.zip` แตกไฟล์ แล้วเปิด `TinyNAS.vmx`
+To switch to Thai, use the 🌐 menu on the first page.
 
-**มี TinyNAS 0.13 ขึ้นไปอยู่แล้ว:** กด "โหลดรุ่น" ในหน้าผู้ดูแล ส่วน **0.4 ถึง 0.12:** หน้าผู้ดูแล → รุ่นของระบบ → อัปเดตจากไฟล์ → เลือก `tinynas-*.update`
+**Try it in VMware first:** download `tinynas-*-vmware.zip`, unzip it and open `TinyNAS.vmx`.
 
-## เอกสาร
-- [คู่มือใช้งาน](docs/GUIDE.md): แอปมือถือ, ลิงก์แชร์, RAID, Wi-Fi, VPN, ปลั๊กอินแต่ละตัว, UPS, รหัสสองชั้น, สำรองการตั้งค่า, อัปเดต, แก้ปัญหา
-- [ติดตั้งบน Linux ที่มีอยู่แล้ว](docs/LINUX.md): สิ่งที่เปลี่ยนในเครื่อง, อัปเดต, ถอน, แก้ปัญหา
-- [เขียนปลั๊กอินเอง](docs/PLUGINS.md)
-- [บิลด์และทดสอบ](docs/BUILD.md)
-- [บันทึกการเปลี่ยนแปลง](CHANGELOG.md) และ [บันทึกการออกแบบ](docs/design)
+**Already on TinyNAS 0.13 or later:** press "Download version" on the admin page. **From 0.4 to 0.12:** admin page → System version → Update from file → choose `tinynas-*.update`.
 
-## ข้อจำกัด
-- โปรเจกต์นี้ยังใหม่ ทดสอบอัตโนมัติใน QEMU แต่ยังผ่านเครื่องจริงมาน้อย **เก็บสำเนาข้อมูลสำคัญไว้ที่อื่นเสมอ**
-- RAID และจุดกู้คืนไม่ใช่การสำรองข้อมูล ถ้าดิสก์พังหมด เครื่องถูกขโมย หรือไฟไหม้ ข้อมูลจะหายหมด ใช้ปลั๊กอินสำรองนอกบ้านร่วมด้วย
-- ใช้ในวงแลนที่ไว้ใจเท่านั้น **ห้ามเปิดพอร์ตออกอินเทอร์เน็ต** หน้าเว็บในแลนเป็น HTTP ไม่เข้ารหัส (ผ่าน VPN เข้ารหัสแล้ว) ไฟร์วอลล์รับเฉพาะ IP ในบ้านและ VPN แต่ถ้าเราเตอร์แปลง IP ต้นทาง จะกันไม่ได้
-- ใครรู้รหัสผู้ดูแลจะสั่งเครื่องได้ทุกอย่างผ่าน terminal และบน Linux ที่มีอยู่แล้ว จะเปลี่ยนโปรแกรมที่รันเป็น root ได้ผ่านการอัปเดตจากหน้าเว็บ ([ปิดได้](docs/LINUX.md#อัปเดต)) ตั้งรหัสให้ยาวและไม่ซ้ำกับที่อื่น เปิด[รหัสสองชั้น](docs/GUIDE.md#รหัสสองชั้นหน้าผู้ดูแล) และถ้าไม่ไว้ใจทุกเครื่องในแลน ให้เปิดหน้าผู้ดูแลผ่าน VPN
-- เก็บ USB (หรือ `/var/lib/tinynas` บน Linux) ให้ดี ในนั้นมีกุญแจ VPN กุญแจใบรับรอง และแฮชรหัสผ่าน SMB ซึ่งรูปแบบที่ SMB บังคับใช้เดาย้อนได้ง่าย ถ้า USB หาย ให้ลบเครื่อง `tinynas` ในหน้า Machines ของ Tailscale และเปลี่ยนรหัสทุกคน
-- ไฟล์ที่ติดตั้งจากปุ่มในหน้าผู้ดูแลผ่านการตรวจลายเซ็น แต่ไฟล์อัปเดตที่ไม่มีลายเซ็นและไฟล์ `.tnp` ที่เลือกเองยังติดตั้งได้ ใช้จากแหล่งที่เชื่อถือเท่านั้น
-- ยังไม่ได้ลองกับ Mac จริง (Time Machine) และ UPS จริง ทดสอบกับตัวจำลองเท่านั้น
-- แบบบูตจาก USB ครั้งแรกต้องมี DHCP ส่วน Wi-Fi ทดสอบกับการ์ดจำลองเท่านั้น ยังไม่ได้ลองการ์ดจริง
-- ไม่มี RAID 5/6 เพราะแบบของ Btrfs อาจทำข้อมูลเสียเมื่อไฟดับ และใช้ในเครือข่ายที่มีแต่ IPv6 ไม่ได้
-- มีเฟิร์มแวร์การ์ดแลน Realtek และ Broadcom แล้ว ถ้าการ์ดแลนยังไม่รองรับ จอจะแสดงรหัสเช่น `10ec:8125` ให้เปิด Issue พร้อมรหัสนั้น
+## Documentation
+- [User guide](docs/GUIDE.md): phone app, share links, RAID, Wi-Fi, VPN, each plugin, UPS, two-step sign-in, settings backup, updates, troubleshooting
+- [Install on an existing Linux](docs/LINUX.md): what changes on the machine, updating, removing, troubleshooting
+- [Write a plugin](docs/PLUGINS.md)
+- [Build, test and translate](docs/BUILD.md)
+- [Changelog](CHANGELOG.md) and [design notes](docs/design)
 
-## ใบอนุญาต
-โค้ดของโปรเจกต์นี้ใช้ [MIT](LICENSE) ส่วนแพตช์ใน `build/patches/` เป็น GPL ตามโปรแกรมต้นทาง
-ไฟล์ที่บิลด์แล้วมีโปรแกรมของคนอื่นอยู่ด้วย ดู [THIRD_PARTY.md](THIRD_PARTY.md)
+Every document is also in [Thai](docs/th/README.md).
+
+## Limits
+- This project is new. It is tested automatically in QEMU but has run on few real machines. **Always keep a copy of important data somewhere else**
+- RAID and restore points are not backups. If every disk fails, the machine is stolen or there is a fire, the data is gone. Use the offsite backup plugin too
+- Use it only on a network you trust. **Never open its ports to the internet.** On the local network the web page is plain HTTP (over VPN it is encrypted). The firewall only accepts home and VPN addresses, but it can't help if your router rewrites source addresses
+- Anyone with the admin password can do anything to the machine through the terminal. On an existing Linux they can also replace a program that runs as root through web updates ([you can turn this off](docs/LINUX.md#updating)). Use a long password you don't use elsewhere, turn on [two-step sign-in](docs/GUIDE.md#two-step-sign-in-for-the-admin-page), and open the admin page over VPN if you don't trust every device on your network
+- Keep the USB drive (or `/var/lib/tinynas` on Linux) safe. It holds the VPN key, the certificate key and SMB password hashes in a format that SMB requires and that is easy to guess back. If you lose the drive, remove the `tinynas` machine on the Tailscale Machines page and change everyone's password
+- Files installed with the button on the admin page have their signature checked. Unsigned update files and `.tnp` files you choose yourself can still be installed, so only use sources you trust
+- Not yet tried with a real Mac (Time Machine) or a real UPS, only with simulators
+- The USB version needs DHCP the first time. Wi-Fi has only been tested with simulated cards
+- There is no RAID 5/6, because the Btrfs version can lose data when the power fails. Networks with only IPv6 aren't supported
+- Firmware for Realtek and Broadcom network cards is included. If your card isn't supported, the screen shows a code such as `10ec:8125`. Please open an issue with that code
+
+## License
+The code of this project is under [MIT](LICENSE). The patches in `build/patches/` are GPL like the programs they change.
+Built files also contain other people's programs. See [THIRD_PARTY.md](THIRD_PARTY.md).

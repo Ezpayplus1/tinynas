@@ -1,7 +1,7 @@
 #!/bin/bash
-# testca.sh ซอร์สtailscale โฟลเดอร์ผลลัพธ์ : พิมพ์ที่อยู่ไฟล์ overlay ของ go build สำหรับชุดทดสอบ "app" และ "funnel"
-# Headscale ไม่ได้ออกชื่อใบรับรองหรือเขียน DNS ให้ จึงแทนที่สามจุด: CA เป็น Pebble, ชื่อใบ = ชื่อเครื่อง, ข้ามการเขียน DNS
-# และไม่รองรับ Funnel จึงแทนที่อีกสองจุด: ให้สิทธิ์ Funnel เมื่อเครื่องได้ attribute randomize-client-port และยอมให้ทุกเครื่องเป็นรีเลย์ขาเข้า
+# testca.sh TAILSCALE_SOURCE OUTPUT_FOLDER : prints the path of a go build overlay file for the test suites "app" and "funnel"
+# Headscale doesn't issue certificate names or write DNS, so three places are replaced: the CA is Pebble, the certificate name = the machine name, and writing DNS is skipped
+# It doesn't support Funnel either, so two more places are replaced: Funnel is allowed when the machine has the randomize-client-port attribute, and any machine may act as an ingress relay
 set -euo pipefail
 S=$1 D=$2; mkdir -p "$D"
 CA='"https://10.0.2.2:14000/dir"'

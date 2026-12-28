@@ -17,16 +17,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// การแยกปลั๊กอินออกจากระบบ
+// Keeping plugins apart from the system.
 //
-// nasd เปิดตัวเองซ้ำใน namespace ใหม่ จัดโฟลเดอร์ให้เหลือเฉพาะที่อนุญาต ทิ้งสิทธิ์ root แล้วจึงกลายเป็นโปรแกรมของปลั๊กอิน
-//   - เห็นไฟล์แค่ /app (แพ็กเกจ อ่านอย่างเดียว), /data (ของตัวเอง), /shares และ /share ที่ได้รับ
-//   - เห็นโปรเซสแค่ของตัวเอง และไม่มีเครือข่ายเลยถ้าไม่ได้ขอ
-//   - แรมและจำนวนโปรเซสมีเพดาน เกินแล้วตัวมันเองถูกฆ่า ไม่กระทบการเก็บไฟล์
+// nasd starts itself again in new namespaces, leaves only the allowed folders, drops root rights, then becomes the plugin's program
+//   - sees only /app (the package, read-only), /data (its own), and the /shares and /share it was given
+//   - sees only its own processes, and has no network at all unless it asked
+//   - memory and process count are limited. Going over kills only the plugin, never file storage
 
 const (
 	sandboxArg0 = "tinynas-plugin"
-	sandboxRoot = "/tmp" // ใน mount namespace ของปลั๊กอินเท่านั้น
+	sandboxRoot = "/tmp" // only in the plugin's mount namespace
 	cgroupRoot  = "/sys/fs/cgroup"
 )
 
@@ -37,21 +37,21 @@ type sandboxBind struct {
 
 type sandboxSpec struct {
 	ID       string
-	Dir      string // ในพูล: pkg, data, tmp
+	Dir      string // in the pool: pkg, data, tmp
 	Exec     []string
 	Network  bool
 	UID      int
-	Filter   bool // เคอร์เนลของคนอื่น: ปิด syscall ที่ TinyNAS OS ตัดออกจากเคอร์เนลไปแล้ว
+	Filter   bool // someone else's kernel: block the syscalls that TinyNAS OS leaves out of its kernel
 	MemoryMB int
 	Binds    []sandboxBind
 	Config   json.RawMessage
-	Docker   string // ว่าง, own หรือ host ดู docker.go
+	Docker   string // empty, own or host, see docker.go
 }
 
 func (s sandboxSpec) cgroup() string { return cgroupRoot + "/plugin." + s.ID }
 func (s sandboxSpec) runDir() string { return filepath.Join(pluginRunDir, s.ID, "run") }
 
-// memory ไม่ให้ปลั๊กอินตัวเดียวกินเกินครึ่งเครื่อง แม้แพ็กเกจจะขอมากกว่านั้น
+// memory never lets one plugin use more than half the machine, even if the package asks for more
 func (s sandboxSpec) memory() uint64 {
 	want := uint64(s.MemoryMB) << 20
 	if _, total := memory(); total > 0 {
@@ -82,12 +82,12 @@ func cgroupOOM(dir string) bool {
 	return false
 }
 
-// command เตรียมทุกอย่างฝั่งระบบ ถ้าตั้งเพดานแรมไม่ได้จะไม่เปิดปลั๊กอิน
+// command prepares everything on the system's side. If the memory limit can't be set, the plugin isn't started
 func (s sandboxSpec) command() (cmd *exec.Cmd, cleanup func(), err error) {
 	cg := s.cgroup()
 	removeCgroup(cg)
 	limits := map[string]string{"memory.max": strconv.FormatUint(s.memory(), 10), "memory.oom.group": "1", "pids.max": "512"}
-	if s.Docker == dockerOwn { // แรมเต็มแล้วฆ่าแค่คอนเทนเนอร์ที่กินมากที่สุด และให้ซีพียูกับการเก็บไฟล์ก่อน
+	if s.Docker == dockerOwn { // when memory is full only kill the container that uses most, and give file storage the CPU first
 		if err := os.WriteFile(cgroupRoot+"/cgroup.subtree_control", []byte("+cpu +cpuset +io"), 0644); err != nil {
 			return nil, nil, err
 		}
@@ -145,10 +145,10 @@ func (s sandboxSpec) command() (cmd *exec.Cmd, cleanup func(), err error) {
 	}, nil
 }
 
-// ---- ส่วนที่รันในโปรเซสลูก ----
+// ---- this part runs in the child process ----
 
 func sandboxMain() {
-	runtime.LockOSThread() // สิทธิ์เป็นของเธรด ต้องทิ้งและ exec จากเธรดเดียวกัน
+	runtime.LockOSThread() // rights belong to a thread, so drop them and exec from the same one
 	fmt.Fprintln(os.Stderr, "sandbox:", enterSandbox())
 	os.Exit(70)
 }
@@ -167,7 +167,7 @@ func bindInto(src, dst string, flags uintptr) error {
 	case unix.S_IFDIR:
 		err = os.MkdirAll(dst, 0755)
 	case unix.S_IFLNK:
-		return fmt.Errorf("%s: เป็นลิงก์", src)
+		return fmt.Errorf("%s: is a link", src)
 	default:
 		err = os.WriteFile(dst, nil, 0644)
 	}
@@ -192,7 +192,7 @@ func mountPoints(info string) (out []string) {
 	return
 }
 
-// layout สร้างโฟลเดอร์และไฟล์ที่กล่องทุกแบบมีเหมือนกัน
+// layout makes the folders and files every kind of box has
 func (s sandboxSpec) layout(more ...string) error {
 	for _, d := range append([]string{"/etc/ssl/certs", "/proc", "/shares", "/share"}, more...) {
 		if err := os.MkdirAll(sandboxRoot+d, 0755); err != nil {
@@ -215,7 +215,7 @@ func (s sandboxSpec) common() (err error) {
 	return
 }
 
-// switchRoot ถอดทุกอย่างของระบบออกจากมุมมองนี้ แล้วสลับราก (pivot_root ใช้กับ initramfs ไม่ได้)
+// switchRoot takes everything of the system out of this view, then swaps the root (pivot_root doesn't work with an initramfs)
 func switchRoot() error {
 	info, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
@@ -280,7 +280,7 @@ func enterSandbox() error {
 		return fmt.Errorf("root: %w", err)
 	}
 
-	os.WriteFile("/proc/self/oom_score_adj", []byte("500"), 0644) // แรมไม่พอเมื่อไร ปลั๊กอินไปก่อน
+	os.WriteFile("/proc/self/oom_score_adj", []byte("500"), 0644) // when memory runs out, plugins go first
 	unix.Setpriority(unix.PRIO_PROCESS, 0, 5)
 	unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{})
 	for c := uintptr(0); c < 64; c++ {
@@ -289,7 +289,7 @@ func enterSandbox() error {
 	if err := errors.Join(unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), syscall.Setgroups([]int{}), syscall.Setgid(s.UID), syscall.Setuid(s.UID)); err != nil {
 		return err
 	}
-	syscall.Umask(0007) // ไฟล์ในแชร์ต้องมีสิทธิ์แบบเดียวกับที่ SMB สร้าง
+	syscall.Umask(0007) // files in shares must have the same mode as those made by SMB
 	if s.Filter {
 		if err := filterSyscalls(); err != nil {
 			return fmt.Errorf("seccomp: %w", err)
@@ -299,7 +299,7 @@ func enterSandbox() error {
 	return fmt.Errorf("%s: %w", p, syscall.Exec(p, append([]string{p}, s.Exec[1:]...), os.Environ()))
 }
 
-// denied คือ syscall ที่ปลั๊กอินและ terminal ไม่มีเหตุให้ใช้ และเป็นทางเข้าช่องโหว่ของเคอร์เนลบ่อยที่สุด
+// denied are syscalls plugins and the terminal have no reason to use, and the most common way into kernel holes
 var denied = []uint32{
 	unix.SYS_IO_URING_SETUP, unix.SYS_IO_URING_ENTER, unix.SYS_IO_URING_REGISTER, unix.SYS_BPF, unix.SYS_USERFAULTFD, unix.SYS_PERF_EVENT_OPEN,
 	unix.SYS_KEYCTL, unix.SYS_ADD_KEY, unix.SYS_REQUEST_KEY, unix.SYS_PTRACE, unix.SYS_PROCESS_VM_READV, unix.SYS_PROCESS_VM_WRITEV,
@@ -309,13 +309,13 @@ var denied = []uint32{
 	unix.SYS_SWAPON, unix.SYS_SWAPOFF, unix.SYS_ACCT, unix.SYS_QUOTACTL,
 }
 
-// seccompFilter สร้างโปรแกรม BPF: ข้อห้ามข้างบน, ABI อื่น (32 บิต และ x32) และ socket นอกจาก unix, IP และ netlink
+// seccompFilter builds the BPF program: the list above, other ABIs (32-bit and x32), and sockets other than unix, IP and netlink
 func seccompFilter() []unix.SockFilter {
 	const (
 		load, jeq, jge, ret = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, unix.BPF_RET | unix.BPF_K
 		no                  = unix.SECCOMP_RET_ERRNO
 	)
-	// เลขที่อยู่ใน struct seccomp_data: nr = 0, arch = 4, args[0] = 16
+	// offsets in struct seccomp_data: nr = 0, arch = 4, args[0] = 16
 	f := []unix.SockFilter{
 		{Code: load, K: 4}, {Code: jeq, K: unix.AUDIT_ARCH_X86_64, Jt: 1}, {Code: ret, K: no | uint32(unix.EPERM)},
 		{Code: load, K: 0}, {Code: jge, K: 0x40000000, Jf: 1}, {Code: ret, K: no | uint32(unix.EPERM)},
@@ -330,7 +330,7 @@ func seccompFilter() []unix.SockFilter {
 	return append(f, unix.SockFilter{Code: ret, K: no | uint32(unix.EAFNOSUPPORT)})
 }
 
-// filterSyscalls มีผลกับเธรดนี้และโปรแกรมที่ exec ต่อจากเธรดนี้ ถอดออกไม่ได้
+// filterSyscalls works on this thread and on programs it runs. It can't be taken off
 func filterSyscalls() error {
 	f := seccompFilter()
 	prog := unix.SockFprog{Len: uint16(len(f)), Filter: &f[0]}

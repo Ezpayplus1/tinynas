@@ -55,7 +55,7 @@ type rtentry struct {
 	mtu, window, irtt uint64
 }
 
-func dropLease(name string) { ifAddr(name, syscall.SIOCSIFADDR, net.IPv4zero) } // ลบที่อยู่พร้อมเส้นทาง
+func dropLease(name string) { ifAddr(name, syscall.SIOCSIFADDR, net.IPv4zero) } // remove the address and its routes
 
 func setLease(name string, l lease, first bool) error {
 	dropLease(name)
@@ -70,10 +70,10 @@ func setLease(name string, l lease, first bool) error {
 	}
 	dev := append([]byte(name), 0)
 	r := rtentry{flags: syscall.RTF_UP | syscall.RTF_GATEWAY, dev: &dev[0], metric: 2}
-	if first { // เส้นทางของ IP คงที่มาก่อนพอร์ตที่ใช้ DHCP
+	if first { // routes of static IPs come before ports with DHCP
 		r.metric = 1
 	}
-	if isWifi(name) { // มีสายแลนก็ออกทางสายก่อน
+	if isWifi(name) { // if a cable is connected, use it first
 		r.metric += 2
 	}
 	r.dst[0], r.gw[0], r.mask[0] = syscall.AF_INET, syscall.AF_INET, syscall.AF_INET
@@ -81,7 +81,7 @@ func setLease(name string, l lease, first bool) error {
 	return ioctl(syscall.SIOCADDRT, unsafe.Pointer(&r))
 }
 
-// writeResolv ตั้ง DNS จากเราเตอร์ ถ้าไม่ได้ให้มาจะถามเราเตอร์เอง
+// writeResolv sets the router's DNS servers. If it gave none, the router itself is asked
 func writeResolv(l lease) error {
 	dns := l.DNS
 	if len(dns) == 0 && l.Router != nil {
@@ -94,7 +94,7 @@ func writeResolv(l lease) error {
 	return os.WriteFile("/etc/resolv.conf", []byte(b.String()), 0644)
 }
 
-// carrier บอกว่าพอร์ตพร้อมส่งข้อมูล Wi-Fi ขึ้น carrier ก่อนรหัสผ่าน จึงดูสถานะที่ wpa_supplicant ตั้งให้
+// carrier tells whether a port can send data. Wi-Fi reports carrier before the password is checked, so look at the state set by wpa_supplicant
 func carrier(name string) bool {
 	if isWifi(name) {
 		return sysStr("/sys/class/net", name, "operstate") == "up"
@@ -102,7 +102,7 @@ func carrier(name string) bool {
 	return sysStr("/sys/class/net", name, "carrier") == "1"
 }
 
-// wiredTo หาสายแลนที่ต่ออยู่และอยู่วงเดียวกับ ip สองพอร์ตในวงเดียวกันทำให้คำตอบออกผิดทาง Wi-Fi จึงหลีกให้สาย
+// wiredTo finds a connected cable port in the same network as ip. Two ports in one network make answers leave the wrong way, so Wi-Fi gives way to the cable
 func wiredTo(ip net.IP, all []Port) string {
 	for _, p := range all {
 		if _, n, err := net.ParseCIDR(p.IP); err == nil && !p.Wifi && p.Up && n.Contains(ip) {
@@ -123,7 +123,7 @@ func setIPv6(name string, on bool) {
 	}
 }
 
-// dhcpExchange ส่งแล้วรอคำตอบที่ต้องการ ลองซ้ำ 3 ครั้ง
+// dhcpExchange sends and waits for the wanted answer, up to 3 times
 func dhcpExchange(name string, pkt []byte, xid uint32, mac net.HardwareAddr, ok byte) (lease, error) {
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_DGRAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -163,10 +163,10 @@ func dhcpExchange(name string, pkt []byte, xid uint32, mac net.HardwareAddr, ok 
 			}
 		}
 	}
-	return lease{}, errors.New("ไม่มีคำตอบจาก DHCP")
+	return lease{}, errors.New("No answer from DHCP")
 }
 
-var errNak = errors.New("เราเตอร์ปฏิเสธ IP เดิม")
+var errNak = errors.New("The router refused the previous IP address")
 
 func acquire(name string, mac net.HardwareAddr) (lease, error) {
 	xid := rand.Uint32()
@@ -177,19 +177,19 @@ func acquire(name string, mac net.HardwareAddr) (lease, error) {
 	return dhcpExchange(name, dhcpPacket(dhcpRequest, xid, mac, nil, o.IP, o.Server), xid, mac, dhcpAck)
 }
 
-// serve ดูแลพอร์ตแลนหนึ่งพอร์ตตลอดอายุเครื่อง ทั้งแบบ DHCP และ IP คงที่
+// serve takes care of one LAN port for as long as the machine runs, with DHCP or a static IP
 func (n *Network) serve(name string, changed func()) {
 	wifi := isWifi(name)
 	if wifi {
-		setIPv6(name, false) // จนกว่าจะรู้ว่าไม่ชนกับสายแลน
+		setIPv6(name, false) // until we know it doesn't clash with the cable
 	} else {
-		ifUp(name) // ส่วน Wi-Fi นั้น wpa_supplicant เปิดเอง
+		ifUp(name) // Wi-Fi is brought up by wpa_supplicant itself
 	}
 	n.setStandby(name, "")
 	for {
 		ifc, err := net.InterfaceByName(name)
 		if err != nil {
-			return // USB LAN ถูกถอด
+			return // the USB LAN adapter was unplugged
 		}
 		if !carrier(name) {
 			time.Sleep(time.Second)
@@ -229,7 +229,7 @@ func (n *Network) serve(name string, changed func()) {
 			time.Sleep(3 * time.Second)
 			continue
 		}
-		if fixed || cfg.IP == "" || !hasMAC(cfg.MAC) { // DNS ที่ผู้ใช้ตั้งเองสำคัญกว่าของพอร์ตอื่น
+		if fixed || cfg.IP == "" || !hasMAC(cfg.MAC) { // DNS servers set by the user win over those of other ports
 			if err := writeResolv(l); err != nil {
 				logf("resolv.conf: %v", err)
 			}
@@ -243,7 +243,7 @@ func (n *Network) serve(name string, changed func()) {
 		renew := time.Now().Add(l.Time / 2)
 		for !stale() && (fixed || time.Now().Before(expire)) {
 			time.Sleep(time.Second)
-			if wired() != "" { // เพิ่งเสียบสายแลน
+			if wired() != "" { // a cable was just connected
 				dropLease(name)
 				setIPv6(name, false)
 				break
@@ -275,7 +275,7 @@ func (n *Network) watch(changed func()) {
 	ifUp("lo")
 	ifAddr("lo", syscall.SIOCSIFADDR, net.IPv4(127, 0, 0, 1))
 	began := time.Now()
-	for time.Since(began) < 16*time.Second { // รอค่าจาก USB ก่อน ไม่ให้ขอ DHCP แล้วสลับทีหลัง
+	for time.Since(began) < 16*time.Second { // wait for the settings from the USB drive, so it doesn't start with DHCP and switch later
 		if _, gen := n.current(); gen > 0 {
 			break
 		}
@@ -292,7 +292,7 @@ func (n *Network) watch(changed func()) {
 			if !ownPort(name) {
 				continue
 			}
-			key := name + sysStr("/sys/class/net", name, "ifindex") // ถอดเสียบใหม่ได้เลขใหม่
+			key := name + sysStr("/sys/class/net", name, "ifindex") // plugging in again gives a new number
 			now[key] = true
 			if !seen[key] {
 				go n.serve(name, changed)
@@ -306,9 +306,9 @@ func (n *Network) watch(changed func()) {
 	}
 }
 
-// resetNet คือทางออกเมื่อตั้ง IP แล้วเข้าไม่ได้: วางไฟล์ reset-network บน USB แล้วบูต
+// resetNet is the way out when a wrong IP locks you out: put a file named reset-network on the USB drive and boot
 func resetNet(c *Config) {
-	files, _ := filepath.Glob(bootDir + "/[rR][eE][sS][eE][tT]-[nN][eE][tT][wW][oO][rR][kK]*") // Windows มักเติม .txt ให้เอง
+	files, _ := filepath.Glob(bootDir + "/[rR][eE][sS][eE][tT]-[nN][eE][tT][wW][oO][rR][kK]*") // Windows likes to add .txt by itself
 	if len(files) == 0 {
 		return
 	}
@@ -334,7 +334,7 @@ func myIPs() (out []string) {
 	}
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if !ownPort(i.Name) { // เช่นเครือข่ายภายในของ Docker
+		if !ownPort(i.Name) { // such as Docker's inner networks
 			continue
 		}
 		addrs, _ := i.Addrs()

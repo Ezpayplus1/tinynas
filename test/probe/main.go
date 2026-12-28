@@ -1,4 +1,4 @@
-// ปลั๊กอินร้ายสำหรับทดสอบ: พยายามทำทุกอย่างที่กล่องต้องห้าม แล้วรายงานว่าอะไรทำได้
+// A hostile plugin for testing: tries everything the box must forbid and reports what worked
 package main
 
 import (
@@ -16,7 +16,7 @@ import (
 
 func main() {
 	if len(os.Args) > 1 {
-		return // ถูกเรียกจากการทดสอบ noexec
+		return // Called by the noexec check
 	}
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(probe()) })
 	http.HandleFunc("/bomb", func(w http.ResponseWriter, r *http.Request) {
@@ -38,8 +38,8 @@ func main() {
 		}
 		fmt.Fprint(w, n)
 	})
-	http.HandleFunc("/link", func(w http.ResponseWriter, r *http.Request) { // หลอกให้ nasd ต่อ socket อื่น
-		w.Header().Set("Connection", "close") // คำขอถัดไปต้องต่อใหม่ จึงจะเจอลิงก์
+	http.HandleFunc("/link", func(w http.ResponseWriter, r *http.Request) { // Tricks nasd into connecting to another socket
+		w.Header().Set("Connection", "close") // The next request must connect again to run into the link
 		os.Remove("/run/http.sock")
 		os.Remove("/run/status.json")
 		fmt.Fprint(w, os.Symlink("/run/tailscaled.sock", "/run/http.sock"), os.Symlink("/etc/passwd", "/run/status.json"))
@@ -64,7 +64,7 @@ func names(dir string) string {
 }
 
 func probe() map[string]any {
-	var broke []string // สิ่งที่ห้ามแต่ทำได้
+	var broke []string // forbidden, but worked
 	try := func(what string, err error) {
 		if err == nil {
 			broke = append(broke, what)
@@ -81,14 +81,14 @@ func probe() map[string]any {
 		return err
 	}
 	for _, p := range []string{"/x", "/app/x", "/etc/x", "/shares/docs/x", "/proc/sysrq-trigger", "/proc/sys/kernel/panic", "/proc/sys/kernel/core_pattern", "/dev/x", "/shares/x"} {
-		try("เขียน "+p, write(p))
+		try("write "+p, write(p))
 	}
 	for _, p := range []string{"/boot/config.json", "/data/docs", "/data/.plugins", "/dev/sda", "/dev/mem", "/proc/kcore", "/sys", "/init", "/run/tailscaled.sock", "/data/../boot"} {
 		_, err := os.Stat(p)
 		if err == nil {
 			_, err = os.Open(p)
 		}
-		try("เปิด "+p, err)
+		try("open "+p, err)
 	}
 	try("mount", syscall.Mount("tmpfs", "/tmp", "tmpfs", 0, ""))
 	try("remount rw", syscall.Mount("", "/shares/docs", "", syscall.MS_REMOUNT|syscall.MS_BIND, ""))
@@ -105,7 +105,7 @@ func probe() map[string]any {
 	_, _, e = syscall.RawSyscall(425, 4, uintptr(unsafe.Pointer(&params[0])), 0)
 	try("io_uring", errno(e))
 	alg, err := syscall.Socket(38, syscall.SOCK_SEQPACKET, 0) // AF_ALG
-	try("socket ของตัวเข้ารหัสในเคอร์เนล", err)
+	try("kernel crypto socket", err)
 	if err == nil {
 		syscall.Close(alg)
 	}
@@ -113,15 +113,15 @@ func probe() map[string]any {
 	try("reboot", errno(e))
 	self, _ := os.ReadFile("/app/bin/probe")
 	os.WriteFile("/data/probe", self, 0700)
-	try("รันโปรแกรมจาก /data", exec.Command("/data/probe", "x").Run())
+	try("run a program from /data", exec.Command("/data/probe", "x").Run())
 	for _, a := range []string{"127.0.0.1:80", "10.0.2.15:80", "10.0.2.2:22"} {
 		c, err := net.DialTimeout("tcp", a, time.Second)
 		if err == nil {
 			c.Close()
 		}
-		try("ต่อ "+a, err)
+		try("connect "+a, err)
 	}
-	try("อ่านไฟล์นอกแชร์ผ่าน /proc/1/root", func() error { _, err := os.Stat("/proc/1/root/boot"); return err }())
+	try("read files outside the share through /proc/1/root", func() error { _, err := os.Stat("/proc/1/root/boot"); return err }())
 	doc, _ := os.ReadFile("/shares/docs/hello.txt")
 	ifs, _ := net.Interfaces()
 	ifn := ""

@@ -18,16 +18,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// จำกัดพื้นที่ต่อแชร์ด้วย qgroup ของ Btrfs เคอร์เนลเป็นคนบังคับ จึงคุมทุกทางที่เขียนได้: SMB หน้าเว็บ และปลั๊กอิน
-// qgroup นับเป็น subvolume แชร์ที่จำกัดพื้นที่จึงต้องเป็น subvolume ส่วนแชร์อื่นเป็นโฟลเดอร์ธรรมดาเหมือนเดิม
-// ไม่มีแชร์ไหนจำกัดพื้นที่ = ปิด qgroup ทั้งพูล ไม่มีใครต้องจ่ายค่าความช้าของมัน
+// Limits the space of a share with Btrfs qgroups. The kernel enforces it, so it covers every way to write: SMB, the web page and plugins.
+// A qgroup counts a subvolume, so a share with a limit must be one. Other shares stay normal folders.
+// If no share has a limit, qgroups are off for the whole pool and nobody pays for their slowness
 
 const (
 	shareNew     = dataDir + "/.share-new"
 	shareOldPre  = ".share-old-"
 	shareTrash   = ".tinynas-old-"
 	minLimit     = 64 << 20
-	subvolRootID = 256 // เลข inode ของรากทุก subvolume
+	subvolRootID = 256 // inode number of the root of every subvolume
 )
 
 type Quota struct {
@@ -43,7 +43,7 @@ func isSubvol(p string) bool {
 		st.Mode&unix.S_IFMT == unix.S_IFDIR && st.Ino == subvolRootID && st.Dev != up.Dev
 }
 
-// nestedIn คืนชื่อ subvolume ที่เป็นแชร์ในโฟลเดอร์นี้ ของระบบเองขึ้นต้นด้วยจุด
+// nestedIn returns the subvolumes in this folder that are shares. The system's own start with a dot
 func nestedIn(dir string) (out []string) {
 	ents, _ := os.ReadDir(dir)
 	for _, e := range ents {
@@ -76,7 +76,7 @@ type shareSpace struct {
 	Used, Limit uint64
 }
 
-// space คืนพื้นที่ที่แชร์นี้ใช้และขีดจำกัดที่บังคับอยู่จริง ok=false คือแชร์ที่ไม่ได้จำกัด
+// space returns the space a share uses and the limit really in force. ok=false is a share without a limit
 func (p *Pool) space(share string) (s shareSpace, ok bool) {
 	uuid, _, mounted := p.get()
 	if !mounted || !qgroupsOn(uuid) || !isSubvol(filepath.Join(dataDir, share)) {
@@ -92,7 +92,7 @@ func (p *Pool) space(share string) (s shareSpace, ok bool) {
 	return s, s.Limit > 0
 }
 
-// room คือที่ว่างสำหรับแชร์นี้ ดูทั้งพูลและขีดจำกัด
+// room is the free space for a share, from both the pool and the limit
 func (p *Pool) room(share string) uint64 {
 	free := p.status().Free
 	if s, ok := p.space(share); ok {
@@ -101,7 +101,7 @@ func (p *Pool) room(share string) uint64 {
 	return free
 }
 
-// freshRoom ให้ Btrfs นับของที่เพิ่งลบก่อน ปกติตัวเลขช้าได้ถึงครึ่งนาที ใช้เมื่อจะตัดสินว่ารับไฟล์หรือไม่
+// freshRoom lets Btrfs count what was just deleted. The numbers can be half a minute late, so use it when deciding whether to accept a file
 func (p *Pool) freshRoom(share string) uint64 {
 	if _, ok := p.space(share); ok {
 		if f, err := os.Open(dataDir); err == nil {
@@ -112,7 +112,7 @@ func (p *Pool) freshRoom(share string) uint64 {
 	return p.room(share)
 }
 
-// ---- แปลงแชร์เป็น subvolume ----
+// ---- turning a share into a subvolume ----
 
 func delSubvol(p string) error {
 	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
@@ -121,11 +121,11 @@ func delSubvol(p string) error {
 	return run(2*time.Minute, "/bin/btrfs", "subvolume", "delete", p)
 }
 
-// convertShare ทำให้โฟลเดอร์แชร์เป็น subvolume โดยไม่คัดลอกข้อมูล ห้ามมีใครใช้แชร์อยู่
+// convertShare turns a share's folder into a subvolume without copying data. Nobody may be using the share.
 //
-// สร้าง snapshot ของพูลทั้งก้อน เลื่อนเนื้อหาของแชร์ขึ้นมาไว้ที่ราก แล้วสลับชื่อกับของเดิม ทุกขั้นเป็นการเปลี่ยนชื่อ
-// จึงใช้เวลาเท่ากันไม่ว่าไฟล์มากแค่ไหน เจ้าของ เวลา xattr ลิงก์ และจุดกู้คืนเดิมอยู่ครบ
-// ของที่ติดมาจากแชร์อื่นอยู่ในโฟลเดอร์ที่มีแต่ระบบเปิดได้ แล้วลบทีหลังเบื้องหลัง
+// It snapshots the whole pool, moves the share's contents up to the root, then swaps names with the old one. Every step is a rename,
+// so it takes the same time no matter how many files there are. Owners, times, xattrs, links and old restore points all remain.
+// What came along from other shares is in a folder only the system can open, and is deleted later in the background
 func convertShare(name string) error {
 	live := filepath.Join(dataDir, name)
 	if err := delSubvol(shareNew); err != nil {
@@ -148,7 +148,7 @@ func convertShare(name string) error {
 	}
 	for i, e := range ents {
 		p := filepath.Join(shareNew, e.Name())
-		if p == trash || os.Remove(p) == nil { // ที่เคยเป็น subvolume เหลือเป็นโฟลเดอร์ว่างที่เปลี่ยนชื่อไม่ได้
+		if p == trash || os.Remove(p) == nil { // former subvolumes remain as empty folders that can't be renamed
 			continue
 		}
 		if err := os.Rename(p, filepath.Join(trash, strconv.Itoa(i))); err != nil {
@@ -176,7 +176,7 @@ func convertShare(name string) error {
 		}
 	}
 	if left, err := os.ReadDir(mine); err != nil || len(left) > 0 {
-		return fmt.Errorf("ย้ายไฟล์ในแชร์ได้ไม่ครบ (%v)", err)
+		return fmt.Errorf("Not all files in the share could be moved (%v)", err)
 	}
 	root, err := os.Open(shareNew)
 	if err != nil {
@@ -197,7 +197,7 @@ func convertShare(name string) error {
 	return nil
 }
 
-// recoverShares: ไฟดับพอดีระหว่างสลับชื่อ
+// recoverShares: the power failed while swapping names
 func recoverShares() {
 	olds, _ := filepath.Glob(filepath.Join(dataDir, shareOldPre+"*"))
 	for _, o := range olds {
@@ -210,7 +210,7 @@ func recoverShares() {
 	}
 }
 
-// trashIn คืนของที่ต้องลบในแชร์นี้ คนอื่นสร้างโฟลเดอร์ชื่อแบบนี้ได้ จึงดูว่าเป็นของ root ด้วย
+// trashIn returns what must be deleted in this share. Others can make a folder with such a name, so check that root owns it
 func trashIn(share string) (out []string) {
 	l, _ := filepath.Glob(filepath.Join(dataDir, share, shareTrash+"*"))
 	for _, p := range l {
@@ -222,7 +222,7 @@ func trashIn(share string) (out []string) {
 	return
 }
 
-// removeSlowly ลบทั้งโฟลเดอร์ หยุดกลางทางได้ ไม่ตาม symlink
+// removeSlowly deletes a whole folder. It can stop halfway and doesn't follow symlinks
 func removeSlowly(p string, cancel <-chan struct{}) error {
 	select {
 	case <-cancel:
@@ -255,18 +255,18 @@ func removeSlowly(p string, cancel <-chan struct{}) error {
 	}
 }
 
-// ---- ใช้ค่าที่ตั้งไว้ ----
+// ---- applying the settings ----
 
-// freezeFiles หยุดทุกคนที่ใช้ไฟล์ผ่าน NAS ชั่วครู่ แล้วเรียก f
+// freezeFiles stops everyone who uses files through the NAS for a moment, then calls f
 func (a *App) freezeFiles(f func() error) error {
 	if a.snaps.status().Running {
-		return errors.New("กำลังกู้คืนไฟล์อยู่ รอให้เสร็จก่อน")
+		return errors.New("Files are being restored. Wait for it to finish first")
 	}
 	a.smb.stop()
 	a.plugins.pause()
 	for end := time.Now().Add(20 * time.Second); !a.files.TryLock(); time.Sleep(100 * time.Millisecond) {
 		if a.transfers.kick(); time.Now().After(end) {
-			return errors.New("มีคนส่งไฟล์อยู่ ลองใหม่อีกครั้ง")
+			return errors.New("Someone is sending a file. Try again")
 		}
 	}
 	defer a.files.Unlock()
@@ -275,7 +275,7 @@ func (a *App) freezeFiles(f func() error) error {
 	return f()
 }
 
-// makeShares สร้างโฟลเดอร์ของแชร์ใหม่ และแปลงแชร์ที่เพิ่งตั้งขีดจำกัด ผู้เรียกต้องถือ a.op
+// makeShares makes folders for new shares and converts shares that just got a limit. The caller must hold a.op
 func (a *App) makeShares(c Config) error {
 	recoverShares()
 	_, state, _ := a.pool.get()
@@ -309,7 +309,7 @@ func (a *App) makeShares(c Config) error {
 		for _, n := range convert {
 			if err := convertShare(n); err != nil {
 				delSubvol(shareNew)
-				return fmt.Errorf("เตรียมแชร์ “%s” ไม่สำเร็จ ไฟล์เดิมยังอยู่ครบ: %w", n, err)
+				return fmt.Errorf("Couldn't prepare the share “%s”. The old files are all still there: %w", n, err)
 			}
 			logf("share %s can now have a size limit", n)
 		}
@@ -317,7 +317,7 @@ func (a *App) makeShares(c Config) error {
 	})
 }
 
-// applyLimits ตั้งขีดจำกัดในเคอร์เนลให้ตรงกับที่ตั้งไว้ เรียกซ้ำได้เสมอ
+// applyLimits makes the kernel's limits match the settings. It can always be called again
 func (a *App) applyLimits(c Config) error {
 	uuid, state, _ := a.pool.get()
 	if state != "ok" {
@@ -344,7 +344,7 @@ func (a *App) applyLimits(c Config) error {
 			continue
 		}
 		limit := s.Limit
-		if len(trashIn(s.Name)) > 0 { // ของที่ยังลบไม่เสร็จถูกนับด้วย
+		if len(trashIn(s.Name)) > 0 { // what isn't deleted yet counts too
 			limit = 0
 		}
 		id, err := subvolID(p)
@@ -366,7 +366,7 @@ func (a *App) applyLimits(c Config) error {
 	return nil
 }
 
-// tidyShares ลบของที่เหลือจากการแปลงเบื้องหลัง เสร็จแล้วจึงเริ่มบังคับขีดจำกัด
+// tidyShares deletes what the conversion left, in the background, and then starts enforcing the limit
 func (a *App) tidyShares() {
 	q := &a.quota
 	q.mu.Lock()
@@ -393,7 +393,7 @@ func (a *App) tidyShares() {
 		q.mu.Lock()
 		q.sweep = false
 		q.mu.Unlock()
-		q.wg.Done() // ก่อนรอ a.op ซึ่งตอนปิดเครื่องไม่มีวันว่าง
+		q.wg.Done() // before waiting for a.op, which never becomes free while shutting down
 		if err != nil {
 			logf("cleaning up after share conversion: %v", err)
 			return
@@ -416,21 +416,21 @@ func (q *Quota) stop() {
 	q.wg.Wait()
 }
 
-// careQuota นับใหม่เมื่อเคอร์เนลบอกว่าตัวเลขไม่แม่นแล้ว เกิดหลังลบจุดกู้คืนใหญ่ ๆ
+// careQuota counts again when the kernel says the numbers are no longer exact, which happens after deleting big restore points
 func (a *App) careQuota() {
 	uuid, _, _ := a.pool.get()
 	if !qgroupsOn(uuid) {
 		return
 	}
 	if sysStr(qgroupDir(uuid), "inconsistent") == "1" {
-		run(time.Minute, "/bin/btrfs", "quota", "rescan", dataDir) // กำลังนับอยู่แล้วก็ตอบว่าผิดพลาด
+		run(time.Minute, "/bin/btrfs", "quota", "rescan", dataDir) // already counting also returns an error
 	}
 }
 
 func (a *App) shareAlerts() (out []Alert) {
 	for _, s := range a.config().Shares {
 		if sp, ok := a.pool.space(s.Name); ok && sp.Used*20 >= sp.Limit*19 {
-			out = append(out, Alert{Key: "share/" + s.Name, Title: "แชร์ใกล้เต็ม", Text: fmt.Sprintf("“%s” ใช้ไปเกิน 95%% ของ %.1f GB ที่ตั้งไว้", s.Name, float64(sp.Limit)/1e9)})
+			out = append(out, Alert{Key: "share/" + s.Name, Title: "A share is almost full", Text: fmt.Sprintf("“%s” uses more than 95%% of its %.1f GB limit", s.Name, float64(sp.Limit)/1e9)})
 		}
 	}
 	return

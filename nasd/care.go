@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// care คือรอบดูแลประจำ: จุดกู้คืน, SMART, ตรวจข้อมูล, แจ้งเตือน
+// care is the regular round: restore points, SMART, data checks, notifications.
 func (a *App) care() {
 	const smartEvery = 6 * time.Hour
-	var smartAt time.Time // ใช้นาฬิกา monotonic จึงไม่สะดุดเมื่อตั้งเวลาใหม่
+	var smartAt time.Time // It uses the monotonic clock, so setting the time doesn't disturb it
 	var kept keptBackup
 	time.Sleep(20 * time.Second)
 	for ; ; time.Sleep(time.Minute) {
@@ -32,7 +32,7 @@ func (a *App) care() {
 				logf("settings copy: %v", err)
 			}
 		}
-		if a.op.TryLock() { // สถานะพูลเปลี่ยนได้เอง เช่นเพิ่งคัดลอกไปดิสก์ใหม่เสร็จ
+		if a.op.TryLock() { // the pool state can change by itself, such as when copying to a new disk ends
 			a.syncPlugins()
 			a.op.Unlock()
 		}
@@ -43,10 +43,10 @@ func (a *App) care() {
 func (a *App) carePool(p PoolStatus, now time.Time) {
 	a.scrub.load(now)
 	if a.snaps.status().Running {
-		return // ห้ามลบจุดที่กำลังใช้กู้คืน
+		return // never delete the restore point being restored from
 	}
 	snaps := listSnapshots()
-	if len(snaps) == 0 || now.Sub(snaps[0]).Abs() >= time.Hour { // Abs: นาฬิกาที่ถอยหลังต้องไม่หยุดการสร้างจุด
+	if len(snaps) == 0 || now.Sub(snaps[0]).Abs() >= time.Hour { // Abs: a clock that goes back must not stop new restore points
 		if err := a.snaps.create(now, false); err != nil {
 			logf("snapshot: %v", err)
 		}
@@ -76,15 +76,15 @@ func (a *App) checkAlerts() {
 	a.pruneDevices()
 	a.notifier.update(time.Now(), a.alerts())
 	a.app.announce(a.notifier.take(), time.Now())
-	a.app.flush(time.Now())
-	a.notifier.flush(a.config().Notify)
+	a.app.flush(time.Now(), a.lang(nil))
+	a.notifier.flush(a.config().Notify, a.lang(nil))
 }
 
 func (a *App) careRoutes(m *http.ServeMux, post func(string, bool, func(http.ResponseWriter, req) error), locked func(func(req) error) func(http.ResponseWriter, req) error) {
 	get := func(path string, h func(*http.Request) (any, error)) {
 		m.HandleFunc("GET /api/"+path, func(w http.ResponseWriter, r *http.Request) {
 			if !a.authed(r) {
-				http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+				deny(w)
 				return
 			}
 			v, err := h(r)
@@ -94,7 +94,7 @@ func (a *App) careRoutes(m *http.ServeMux, post func(string, bool, func(http.Res
 	needPool := func(h func(req) error) func(http.ResponseWriter, req) error {
 		return locked(func(q req) error {
 			if _, state, _ := a.pool.get(); state != "ok" {
-				return errors.New("ที่เก็บข้อมูลยังไม่พร้อม")
+				return errors.New("Storage isn't ready yet")
 			}
 			return h(q)
 		})
@@ -170,8 +170,8 @@ func (a *App) careRoutes(m *http.ServeMux, post func(string, bool, func(http.Res
 	post("notify/test", false, func(http.ResponseWriter, req) error {
 		c := a.config().Notify
 		if !c.Enabled {
-			return errors.New("ยังไม่ได้เปิดแจ้งเตือน")
+			return errors.New("Notifications are not turned on yet")
 		}
-		return c.send(Alert{Title: "TinyNAS", Text: "แจ้งเตือนใช้งานได้แล้ว"})
+		return c.send(Alert{Title: "TinyNAS", Text: "Notifications work"}.in(a.lang(nil)))
 	})
 }

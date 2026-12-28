@@ -1,16 +1,16 @@
-# ติดตั้งบน Linux ที่มีอยู่แล้ว
+# Install on an existing Linux
 
-ใช้เมื่อมีเครื่อง Linux อยู่แล้วและไม่อยากยกทั้งเครื่องให้ NAS TinyNAS จะเป็นบริการหนึ่งในเครื่อง หน้าผู้ดูแล แอปมือถือ VPN ปลั๊กอิน และจุดกู้คืนใช้ได้เหมือนรุ่นที่บูตจาก USB
+For when you already have a Linux machine and don't want to give all of it to a NAS. TinyNAS runs as one service on it. The admin page, phone app, VPN, plugins and restore points work like in the version that boots from USB.
 
-## ต้องมีอะไร
-- เครื่อง x86-64 ที่ใช้ systemd และเคอร์เนล 5.15 ขึ้นไป
-- โมดูล `ksmbd` ในเคอร์เนล ถ้าจะเปิดเป็นไดรฟ์เครือข่าย (SMB) Ubuntu มีมาให้แล้ว ถ้าไม่มี หน้าเว็บไฟล์และปลั๊กอินยังใช้ได้ และตัวติดตั้งจะบอก
-- ดิสก์ว่างหนึ่งลูก หรือที่ว่างในเครื่องอย่างน้อย 6 GB
+## What you need
+- An x86-64 machine with systemd and kernel 5.15 or later
+- The `ksmbd` kernel module, if you want network drives (SMB). Ubuntu includes it. Without it the file page and plugins still work, and the installer tells you
+- One empty disk, or at least 6 GB of free space on the machine
 
-ทดสอบแล้วกับ Ubuntu 24.04 และ 26.04 ใน VM ดิสโทรอื่นที่ตรงตามนี้น่าจะใช้ได้ แต่ยังไม่ได้ลอง ใช้ใน Docker, LXC หรือ WSL ไม่ได้
+Tested with Ubuntu 24.04 and 26.04 in VMs. Other distributions that match this list should work but haven't been tried. Docker, LXC and WSL don't work.
 
-## ติดตั้ง
-ใช้ `git` (ถ้ายังไม่มี: `sudo apt update && sudo apt install git`)
+## Install
+With `git` (if you don't have it: `sudo apt update && sudo apt install git`)
 
 ```bash
 git clone --depth 1 -b installer https://github.com/Ezpayplus1/tinynas
@@ -19,60 +19,62 @@ git clone --depth 1 -b installer https://github.com/Ezpayplus1/tinynas
 sudo sh tinynas/tinynas-linux.run
 ```
 
-branch `installer` มีแค่ตัวติดตั้งสำเร็จรูปราว 15 MB ของรุ่นล่าสุด ไม่ต้องบิลด์เอง ถ้า repo เป็นแบบส่วนตัว ต้องล็อกอิน GitHub ในเครื่องนั้นก่อน เช่นด้วย `gh auth login`
+The `installer` branch only holds the ready-made installer of the latest version, about 15 MB, so there is nothing to build. If the repository is private, sign in to GitHub on that machine first, for example with `gh auth login`.
 
-ไม่ใช้ git ก็ได้: โหลด `tinynas-*-linux.run` จากหน้า [Releases](../../../releases) แล้วรันในโฟลเดอร์ที่โหลดมา
+Without git: download `tinynas-*-linux.run` from [Releases](../../../releases) and run it in the folder where you saved it.
 
 ```bash
-sudo sh tinynas-0.12.0-linux.run
+sudo sh tinynas-0.14.0-linux.run
 ```
 
-เมื่อติดตั้งเสร็จ
+After installing
 
-1. เปิดที่อยู่ที่ตัวติดตั้งบอก เช่น `http://192.168.1.20/admin` แล้ว**ตั้งรหัสผู้ดูแลทันที** เพราะใครในวงแลนที่เปิดหน้านี้ก่อนจะเป็นคนตั้ง
-2. เลือกที่เก็บข้อมูลแบบใดแบบหนึ่ง
-   - **ใช้ดิสก์ว่างทั้งลูก**: **ข้อมูลในดิสก์นั้นจะหายหมด** ดิสก์ที่ Linux ใช้อยู่เลือกไม่ได้ แต่ดิสก์ที่ไม่ได้เปิดใช้อยู่ เช่นดิสก์ของ Windows ในเครื่องที่ลงสองระบบ ยังเลือกได้ และจะขึ้นว่า “มีข้อมูลเดิม … รวมถึง Windows” **ถ้าไม่แน่ใจอย่าเลือก**
-   - **ใช้พื้นที่ว่างในเครื่องนี้**: จองพื้นที่เป็นไฟล์เดียว ไฟล์เดิมในเครื่องไม่ถูกแตะ ขยายทีหลังได้ แต่ย่อไม่ได้ และเหลือที่ไว้ให้เครื่องอย่างน้อย 5 GB
-3. เพิ่มผู้ใช้ แล้วเพิ่มแชร์
+1. Open the address the installer prints, such as `http://192.168.1.20/admin`, and **set the admin password right away**. Until you do, the first person on your network to open this page can set it
+2. Choose one kind of storage
+   - **Use whole empty disks**: **everything on those disks is erased**. You can't choose disks that Linux is using, but you can choose disks that aren't open, such as the Windows disk of a dual-boot machine. Those show what is on them, including Windows. **If you aren't sure, don't choose it**
+   - **Use free space on this machine**: sets aside space as one file. Your existing files aren't touched. You can add space later but not shrink it, and at least 5 GB is left for the machine
+3. Add a user, then add a share
 
-ถ้าพอร์ต 80 ไม่ว่าง ตัวติดตั้งจะเลือก 8080 ให้เอง หรือกำหนดเองได้
+If port 80 is taken, the installer picks 8080. You can also choose the port yourself.
 
 ```bash
 sudo sh tinynas/tinynas-linux.run --port 8090
 ```
 
-ถ้าเปิดไฟร์วอลล์ของเครื่องไว้ (ufw หรือ firewalld) ตัวติดตั้งจะบอกคำสั่งเปิดพอร์ตให้สั่งเอง ปลั๊กอินที่มีหน้าเว็บของตัวเองต้องเปิดพอร์ตเพิ่ม เช่น 8080-8084
+If the machine has a firewall (ufw or firewalld), the installer prints the commands that open the ports, for you to run. Plugins with their own page need more ports, such as 8080-8084.
 
-## เปิดไฟล์จากเครื่องนี้เอง
-เปิด `smb://localhost/ชื่อแชร์` ในโปรแกรมจัดการไฟล์ หรือเปิดหน้าเว็บ `http://localhost`
+The installer speaks English, or Thai if the machine is set to Thai (`LANG=th_TH.UTF-8`).
 
-ไฟล์จริงอยู่ที่ `/srv/tinynas` เป็นของผู้ใช้ระบบชื่อ `tinynas` ผู้ใช้อื่นอ่านตรง ๆ ไม่ได้ ถ้าจะคัดลอกของจำนวนมากเข้า NAS ให้สั่งสองบรรทัดนี้ (เปลี่ยน `รูป` และ `docs` เป็นของคุณ)
+## Open files on the machine itself
+Open `smb://localhost/share-name` in the file manager, or the web page at `http://localhost`.
+
+The files are in `/srv/tinynas` and belong to a system user named `tinynas`. Other users can't read them directly. To copy a lot into the NAS, run these two lines (change `photos` and `docs` to yours).
 
 ```bash
-sudo cp -r ~/รูป /srv/tinynas/docs/
+sudo cp -r ~/photos /srv/tinynas/docs/
 ```
 
 ```bash
-sudo chown -R tinynas:tinynas /srv/tinynas/docs/รูป
+sudo chown -R tinynas:tinynas /srv/tinynas/docs/photos
 ```
 
-## อัปเดต
-**จากหน้าเว็บ (ตั้งแต่ 0.11)** ไม่ต้องอยู่ที่เครื่อง ใช้ผ่าน VPN ได้
-1. หน้าผู้ดูแล → "รุ่นของระบบ" → "โหลดรุ่น X" ถ้ามีรุ่นใหม่ (ตั้งแต่ 0.13) หรือ "อัปเดตจากไฟล์" แล้วเลือก `tinynas-X-linux.run`
-2. ใส่รหัสผู้ดูแล แล้วกดเปลี่ยนรุ่น TinyNAS เริ่มใหม่ในไม่ถึงนาที Linux ไม่รีบูต
-3. ถ้ารุ่นใหม่ทำงานไม่ครบ ระบบกลับรุ่นเดิมเองและบอกเหตุผล
-4. รุ่นก่อนหน้ายังอยู่ในเครื่อง กด "เปลี่ยนไปรุ่นนี้" เพื่อย้อนกลับได้
+## Updating
+**From the web page (since 0.11).** You don't have to be at the machine, and it works over VPN
+1. Admin page → "System version" → "Download version X" if there is a new one (since 0.13), or "Update from file" and choose `tinynas-X-linux.run`
+2. Enter the admin password and switch. TinyNAS restarts in under a minute. Linux doesn't reboot
+3. If the new version doesn't work fully, the old one comes back by itself and you see why
+4. The previous version stays on the machine. Press "Switch to this version" to go back
 
-**ข้อควรรู้:** ไฟล์อัปเดตทำงานด้วยสิทธิ์ root ดังนั้น**คนที่รู้รหัสผู้ดูแล NAS จะเปลี่ยนโปรแกรมที่รันเป็น root ใน Linux เครื่องนี้ได้** ถ้าไม่ต้องการ ให้ปิดทางนี้ แล้วอัปเดตด้วยคำสั่งแทน (ปลั๊กอิน Docker จะใช้ไม่ได้ด้วยเหตุผลเดียวกัน) เปิดกลับด้วย `--web-update`
+**Good to know:** an update runs as root, so **someone who knows the NAS admin password can replace a program that runs as root on this Linux machine**. If you don't want that, turn it off and update with the command instead (the Docker plugin then stops working for the same reason). Turn it on again with `--web-update`.
 
 ```bash
 sudo sh tinynas/tinynas-linux.run --no-web-update
 ```
 
-**ด้วยคำสั่ง:** รันตัวติดตั้งของรุ่นใหม่ทับ การตั้งค่าและข้อมูลอยู่ครบ ถ้ารุ่นใหม่เปิดไม่ขึ้น ตัวติดตั้งจะกลับไปใช้รุ่นเดิมให้
-การขึ้นจาก 0.10 หรือเก่ากว่ามา 0.11 ครั้งแรกต้องใช้วิธีนี้
+**With a command:** run the new version's installer over the old one. Settings and data are kept. If the new version doesn't start, the installer goes back to the old one.
+Moving from 0.10 or older to 0.11 needs this the first time.
 
-ถ้าติดตั้งด้วย git ให้สั่งในโฟลเดอร์เดิมที่ clone ไว้ (ใช้ `git pull` ไม่ได้ เพราะ branch นี้เก็บเฉพาะรุ่นล่าสุด)
+If you installed with git, run this where you cloned it (`git pull` doesn't work, because the branch only keeps the latest version).
 
 ```bash
 git -C tinynas fetch --depth 1 && git -C tinynas reset --hard origin/installer
@@ -81,65 +83,65 @@ git -C tinynas fetch --depth 1 && git -C tinynas reset --hard origin/installer
 sudo sh tinynas/tinynas-linux.run
 ```
 
-## ถอนการติดตั้ง
+## Uninstall
 
 ```bash
 sudo sh /opt/tinynas/app/uninstall.sh
 ```
 
-ข้อมูลและการตั้งค่ายังอยู่ ลงใหม่แล้วใช้ต่อได้ทันที ถ้าจะลบถาวร ให้ลบ `/var/lib/tinynas` เอง (**ถ้าใช้พื้นที่ว่างในเครื่อง ไฟล์ข้อมูลอยู่ในนั้นด้วย**)
+Data and settings stay, and work again as soon as you reinstall. To delete them for good, delete `/var/lib/tinynas` yourself (**if you used free space on the machine, the data file is in there too**).
 
-## สั่งงานบริการ
+## Control the service
 
-| ต้องการ | คำสั่ง |
+| To | Command |
 |---|---|
-| ดูสถานะ | `systemctl status tinynas` |
-| ดูบันทึก | `journalctl -u tinynas -n 50` |
-| หยุด / เปิด | `sudo systemctl stop tinynas` / `sudo systemctl start tinynas` |
-| เปลี่ยนพอร์ต | รันไฟล์ติดตั้งเดิมอีกครั้งพร้อม `--port` |
+| See its state | `systemctl status tinynas` |
+| Read the log | `journalctl -u tinynas -n 50` |
+| Stop / start | `sudo systemctl stop tinynas` / `sudo systemctl start tinynas` |
+| Change the port | Run the same installer again with `--port` |
 
-## อะไรในเครื่องที่เปลี่ยน และอะไรที่ไม่แตะ
+## What changes on the machine, and what doesn't
 
-| เพิ่มเข้ามา | ใช้ทำอะไร |
+| Added | For |
 |---|---|
-| `/opt/tinynas` | โปรแกรม |
-| `/var/lib/tinynas` | การตั้งค่า และไฟล์พื้นที่เก็บข้อมูลถ้าเลือกแบบนั้น |
-| `/srv/tinynas` | จุดเปิดที่เก็บข้อมูล |
-| `tinynas.service`, ผู้ใช้ระบบ `tinynas` | รันโปรแกรม |
-| `/etc/udev/rules.d/61-tinynas.rules` | ไม่ให้หน้าจอ Linux ถามเรื่องดิสก์ของ NAS |
-| ตาราง nftables ชื่อ `tinynas` | ให้พอร์ตของ NAS รับเฉพาะคนในบ้านและ VPN |
+| `/opt/tinynas` | The program |
+| `/var/lib/tinynas` | Settings, and the storage file if you chose free space |
+| `/srv/tinynas` | Where the storage is mounted |
+| `tinynas.service` and the system user `tinynas` | Running the program |
+| `/etc/udev/rules.d/61-tinynas.rules` | Keeps the Linux desktop from asking about the NAS disks |
+| An nftables table named `tinynas` | Lets only home and VPN reach the NAS ports |
 
-**ไม่แตะ:** IP, DNS, เวลา, ชื่อเครื่อง, กฎไฟร์วอลล์เดิม, Samba และเว็บเซิร์ฟเวอร์เดิม, ดิสก์ที่ใช้อยู่ และไม่มีปุ่มปิดหรือรีบูตเครื่อง
+**Not touched:** IP, DNS, the clock, the machine's name, your firewall rules, your Samba and web servers, and disks in use. There are no buttons to shut down or reboot the machine.
 
-## ปลั๊กอิน Docker บน Linux
-ใช้ Docker ที่ติดตั้งในเครื่อง ไม่ได้พา Docker มาเอง ถ้ายังไม่มี หน้าของปลั๊กอินจะบอกคำสั่งติดตั้ง
+## The Docker plugin on Linux
+It uses the Docker installed on the machine and doesn't bring its own. If there is none, the plugin's page shows the command to install it.
 
-- คอนเทนเนอร์เดิมของเครื่องแสดงในหน้านั้นด้วย สั่งหยุดหรือลบได้ แต่ TinyNAS ไม่แตะเอง และไม่ทับโปรเจกต์ที่ชื่อซ้ำ
-- ปิดหรือถอนปลั๊กอินแล้ว แอปที่สร้างไว้ยังทำงานต่อ เพราะเป็นของ Docker ในเครื่อง ถ้าไม่ใช้แล้วให้ลบแอปในหน้านั้นก่อนถอน ไฟล์ของแอปหายไปพร้อมปลั๊กอิน
-- พอร์ตของคอนเทนเนอร์ขึ้นกับไฟร์วอลล์และ Docker ของเครื่อง TinyNAS คุมแค่ทาง VPN ของตัวเอง ถ้าเครื่องนี้มี IP สาธารณะ พอร์ตเหล่านั้นอาจเปิดออกอินเทอร์เน็ต
+- Containers you already have show on that page too. You can stop or delete them, but TinyNAS doesn't touch them by itself and never overwrites a project with the same name
+- Apps you created keep running after you turn off or remove the plugin, because they belong to the machine's Docker. If you no longer need them, delete them on that page before removing the plugin. Their files go away with the plugin
+- Container ports depend on the machine's firewall and Docker. TinyNAS only controls its own VPN. If the machine has a public IP, those ports may be open to the internet
 
-การใช้งานอื่นเหมือนใน[คู่มือ](GUIDE.md#docker)
+Everything else is as in the [guide](GUIDE.md#docker).
 
-## ต่างจากรุ่นที่บูตจาก USB
-- **Terminal** ในหน้าผู้ดูแลเห็นแค่ NAS และเขียนได้เฉพาะในแชร์ คนที่รู้รหัส NAS จึงไม่ได้เป็นผู้ดูแลของทั้งเครื่องจากทางนี้ (แต่ดูเรื่อง[อัปเดตจากหน้าเว็บ](#อัปเดต)) งานระดับดิสก์ให้ใช้เทอร์มินัลของ Linux เช่น `sudo btrfs filesystem usage /srv/tinynas`
-- **Samba เดิม:** ใช้พอร์ต 445 พร้อมกันไม่ได้ ถ้ามี Samba ทำงานอยู่ ไดรฟ์เครือข่ายของ TinyNAS จะรอ และเปิดเองภายในครึ่งนาทีเมื่อ Samba หยุด
-- **Tailscale เดิม:** ถ้าลงไว้ในเครื่องแล้ว TinyNAS ใช้ตัวนั้นเลย ไม่ต้องกดเปิด VPN ในหน้าผู้ดูแล ถ้าลงทีหลัง TinyNAS จะเริ่มตัวเองใหม่แล้วเปลี่ยนไปใช้ภายในครึ่งนาที เปิดปิดและออกจากบัญชีด้วยคำสั่ง `tailscale` ตามเดิม ส่วนสิทธิ์ว่าผู้ใช้คนไหนเปิดไฟล์ผ่าน VPN ได้ ยังตั้งในหน้าผู้ดูแลของ TinyNAS
-- **SMB ผ่าน VPN บนเคอร์เนล 6.18 ขึ้นไป** (Ubuntu 26.04): เคอร์เนลไม่บอกว่าใครต่อมาจากไหน จึงแยกสิทธิ์รายคนไม่ได้ จะเปิดต่อเมื่อผู้ใช้ทุกคนได้สิทธิ์ VPN ส่วนหน้าเว็บไฟล์แยกรายคนได้ตามปกติ
-- **เครื่องหลับ NAS ก็หยุด** ถ้าเป็นเครื่องตั้งโต๊ะ ให้ปิดการพักเครื่องอัตโนมัติ
-- **ปลั๊กอินที่ได้สิทธิ์ใช้เครือข่าย** ต่อไปยังบริการในเครื่องที่เปิดเฉพาะ `localhost` ได้ ให้สิทธิ์เฉพาะตัวที่ไว้ใจ
-- **เครือข่าย:** IP, Wi-Fi และ IPv6 ใช้ตามที่ Linux ตั้งไว้ หน้าผู้ดูแลจึงไม่มีส่วนนี้
-- **UPS:** TinyNAS ไม่ปิดเครื่องของคุณ ให้ใช้โปรแกรมของ Linux เช่น NUT ซึ่งปิด TinyNAS ให้เรียบร้อยไปพร้อมกัน
-- **แชร์ที่จำกัดพื้นที่:** เมื่อเต็ม ไดรฟ์เครือข่ายจะแจ้งข้อผิดพลาดแบบกว้าง ๆ แทนคำว่าดิสก์เต็ม เพราะเคอร์เนลของ Linux ทั่วไปไม่แยกสองอย่างนี้ หน้าเว็บบอกตรง
-- **ลืมรหัสสองชั้น:** `sudo touch /var/lib/tinynas/reset-2fa` แล้ว `sudo systemctl restart tinynas`
-- **RAID** เลือกได้เหมือนกันเมื่อใช้ดิสก์ทั้งลูก ถ้าใช้พื้นที่ว่างในเครื่องจะไม่มีสำเนา
-- **ย้ายดิสก์ไปมาได้:** ดิสก์ที่ใช้ทั้งลูกเป็นรูปแบบเดียวกับรุ่น USB เสียบอีกฝั่งแล้วกด “ใช้ข้อมูลเดิม”
+## Differences from the version that boots from USB
+- **The terminal** on the admin page only sees the NAS and can only write in shares, so knowing the NAS password doesn't make someone an admin of the whole machine this way (but see [updating from the web page](#updating)). For disk-level work use the Linux terminal, for example `sudo btrfs filesystem usage /srv/tinynas`
+- **Existing Samba:** port 445 can't be shared. If Samba is running, TinyNAS network drives wait and open by themselves within half a minute after Samba stops
+- **Existing Tailscale:** if it is installed, TinyNAS uses it, and there is no VPN to turn on in the admin page. If you install it later, TinyNAS restarts itself and switches to it within half a minute. Turn it on and off and sign out with the `tailscale` command as usual. Who can open files over VPN is still set on the TinyNAS admin page
+- **SMB over VPN on kernel 6.18 or later** (Ubuntu 26.04): the kernel doesn't say where a connection came from, so access can't be set per person. It opens only when every user has VPN access. The file page still works per person
+- **When the machine sleeps, the NAS stops.** On a desktop, turn off automatic suspend
+- **Plugins with network access** can reach services on the machine that only listen on `localhost`. Only give it to plugins you trust
+- **Network:** IP, Wi-Fi and IPv6 follow the Linux settings, so the admin page has no section for them
+- **UPS:** TinyNAS doesn't shut your machine down. Use a Linux program such as NUT, which also stops TinyNAS cleanly
+- **Shares with a space limit:** when full, network drives show a general error instead of saying the disk is full, because normal Linux kernels don't tell the two apart. The web page says it correctly
+- **Lost your second code:** `sudo touch /var/lib/tinynas/reset-2fa`, then `sudo systemctl restart tinynas`
+- **RAID** can be chosen the same way with whole disks. Free space on the machine has no copies
+- **Disks can move both ways:** whole disks use the same format as the USB version. Plug them into the other one and press "Use existing data"
 
-## เมื่อมีปัญหา
+## Troubleshooting
 
-| อาการ | ลองทำ |
+| Problem | Try this |
 |---|---|
-| เครื่องอื่นเข้าหน้าเว็บไม่ได้ แต่เครื่องนี้เข้าได้ | เปิดพอร์ตในไฟร์วอลล์ของเครื่องตามที่ตัวติดตั้งบอก |
-| หน้าผู้ดูแลบอกว่าเปิดแชร์แบบ SMB ไม่ได้ เพราะพอร์ต 445 | มีโปรแกรมอื่นใช้พอร์ตนี้ ดูชื่อด้วย `sudo ss -ltnp 'sport = :445'` |
-| หน้าผู้ดูแลบอกว่าขาดโมดูล `nls_utf8` | Ubuntu แบบย่อไม่มีโมดูลนี้ ซึ่งใช้อ่านชื่อไฟล์ภาษาไทย สั่ง `sudo apt install linux-modules-extra-$(uname -r)` แล้วรอครึ่งนาที |
-| ไม่เห็นดิสก์ให้เลือก | ดิสก์ถูกเปิดใช้อยู่ ถอดในโปรแกรมจัดการไฟล์ของ Linux ก่อน |
-| บริการไม่ขึ้น | `journalctl -u tinynas -n 50` |
+| Other devices can't open the web page, but this machine can | Open the ports in the machine's firewall as the installer said |
+| The admin page says SMB shares can't open because of port 445 | Another program uses it. See which with `sudo ss -ltnp 'sport = :445'` |
+| The admin page says the `nls_utf8` module is missing | Minimal Ubuntu leaves it out. It is needed for file names that aren't English. Run `sudo apt install linux-modules-extra-$(uname -r)` and wait half a minute |
+| A disk doesn't show in the list | It is in use. Unmount it in the Linux file manager first |
+| The service doesn't start | `journalctl -u tinynas -n 50` |

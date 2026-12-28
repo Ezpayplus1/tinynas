@@ -1,4 +1,4 @@
-// ปลั๊กอินสำรองนอกบ้าน: ตั้งเวลา แสดงผล และกู้ไฟล์ โดยใช้ restic
+// The offsite backup plugin: schedules, shows results and restores files, using restic
 package main
 
 import (
@@ -21,6 +21,9 @@ import (
 
 //go:embed ui.html
 var page []byte
+
+//go:embed plugin.json
+var manifest []byte
 
 const (
 	stateFile  = "/data/state.json"
@@ -49,14 +52,14 @@ type saved struct {
 
 type server struct {
 	r     restic
-	bad   error // ตั้งค่าไม่ครบ
+	bad   error // settings incomplete
 	cfg   host.Config
 	ctx   context.Context
 	mu    sync.Mutex
 	st    saved
-	job   string // ว่าง = ไม่มีงาน
+	job   string // empty = no job
 	done  float64
-	path  string // stateFile เปลี่ยนได้ตอนทดสอบ
+	path  string // stateFile can be changed in tests
 	begun time.Time
 }
 
@@ -79,16 +82,16 @@ func size(n uint64) string {
 	return fmt.Sprintf("%.3g %s", f, []string{"B", "KB", "MB", "GB", "TB"}[u])
 }
 
-// due บอกว่าถึงเวลาสำรองหรือยัง: ครั้งแรกทำทันที พลาดเวลาเพราะเครื่องปิดก็ทำทันทีที่เปิด ล้มเหลวลองใหม่ทุกชั่วโมง
+// due tells whether it is time to back up: the first one at once, at once after start if the machine was off, and every hour after a failure
 func due(now time.Time, at string, st saved) bool {
-	if now.Year() < 2026 { // นาฬิกายังไม่ได้ตั้ง
+	if now.Year() < 2026 { // the clock isn't set yet
 		return false
 	}
 	if st.LastTry == 0 {
 		return true
 	}
 	last := time.Unix(st.LastTry, 0)
-	if last.After(now.Add(time.Hour)) { // เคยจดเวลาไว้ผิดไปในอนาคต
+	if last.After(now.Add(time.Hour)) { // a time noted wrongly in the future
 		return true
 	}
 	if st.Error != "" && now.Sub(last) >= retryAfter {
@@ -106,7 +109,7 @@ func due(now time.Time, at string, st saved) bool {
 	return last.Before(slot)
 }
 
-// begin จองให้มีงานเดียวในเวลาเดียวกัน
+// begin takes the place for the only job at a time
 func (s *server) begin(kind string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -114,7 +117,7 @@ func (s *server) begin(kind string) error {
 		return s.bad
 	}
 	if s.job != "" {
-		return errors.New("มีงานอื่นทำอยู่ รอให้เสร็จก่อน")
+		return errors.New("Another job is running. Wait for it to finish first")
 	}
 	s.job, s.done, s.begun = kind, 0, time.Now()
 	return nil
@@ -137,22 +140,22 @@ func (s *server) finish(kind, text string, err error) {
 	s.report()
 }
 
-// report ต้องถือ s.mu ล้มเหลวครั้งเดียวอาจแค่เน็ตหลุด จึงแจ้งเตือนมือถือเมื่อพลาดสามครั้งติดหรือไม่ได้สำรองเกินสามวัน
+// report needs s.mu held. One failure may only be the internet, so the phone is warned after three in a row or more than three days without a backup
 func (s *server) report() {
 	ago := time.Since(time.Unix(s.st.LastOK, 0))
-	last := "ยังไม่เคยสำรองสำเร็จ"
+	last := "No successful backup yet"
 	if s.st.LastOK > 0 {
-		last = "สำรองล่าสุด " + since(ago)
+		last = "Last backup " + since(ago)
 	}
 	switch {
 	case s.bad != nil:
 		host.Status("error", "%v", s.bad)
 	case s.st.Error != "" && (s.st.Fails >= 3 || s.st.LastOK > 0 && ago > staleAfter):
-		host.Status("error", "สำรองไม่สำเร็จ: %s (%s)", s.st.Error, last)
+		host.Status("error", "Backup failed: %s (%s)", s.st.Error, last)
 	case s.st.Error != "":
-		host.Status("warn", "สำรองไม่สำเร็จ จะลองใหม่เอง: %s (%s)", s.st.Error, last)
+		host.Status("warn", "Backup failed and will be tried again: %s (%s)", s.st.Error, last)
 	case s.job == "backup":
-		host.Status("ok", "กำลังสำรอง… (%s)", last)
+		host.Status("ok", "Backing up… (%s)", last)
 	default:
 		host.Status("ok", "%s", last)
 	}
@@ -161,11 +164,11 @@ func (s *server) report() {
 func since(d time.Duration) string {
 	switch {
 	case d < 2*time.Hour:
-		return "เมื่อไม่นานนี้"
+		return "a short time ago"
 	case d < 48*time.Hour:
-		return fmt.Sprintf("%d ชั่วโมงก่อน", int(d.Hours()))
+		return fmt.Sprintf("%d hour(s) ago", int(d.Hours()))
 	}
-	return fmt.Sprintf("%d วันก่อน", int(d.Hours()/24))
+	return fmt.Sprintf("%d day(s) ago", int(d.Hours()/24))
 }
 
 func (s *server) backup() {
@@ -173,30 +176,30 @@ func (s *server) backup() {
 	s.report()
 	s.mu.Unlock()
 	sum, partial, err := s.r.backup(s.ctx, func(p float64) { s.mu.Lock(); s.done = p; s.mu.Unlock() })
-	text := fmt.Sprintf("ไฟล์ใหม่ %d แก้ไข %d ส่งเพิ่ม %s จากทั้งหมด %d ไฟล์ %s", sum.New, sum.Changed, size(sum.Added), sum.Files, size(sum.Bytes))
+	text := fmt.Sprintf("%d new, %d changed, %s sent, out of %d file(s), %s", sum.New, sum.Changed, size(sum.Added), sum.Files, size(sum.Bytes))
 	now := time.Now()
 	if err == nil {
 		if partial {
-			text += " · มีบางไฟล์อ่านไม่ได้และไม่ถูกสำรอง ดูในบันทึกของปลั๊กอิน"
+			text += " · Some files could not be read and were not backed up. See the plugin's log"
 		}
 		s.mu.Lock()
 		s.st.LastOK = now.Unix()
 		prune := now.Sub(time.Unix(s.st.LastPrune, 0)) > pruneEvery
 		s.mu.Unlock()
-		if ferr := s.r.forget(s.ctx, prune); ferr != nil { // ปลายทางแบบเพิ่มได้อย่างเดียวจะปฏิเสธ ข้อมูลที่เพิ่งสำรองยังใช้ได้
-			text += " · ลบชุดเก่าไม่ได้: " + ferr.Error()
+		if ferr := s.r.forget(s.ctx, prune); ferr != nil { // append-only destinations refuse this. The backup just made is still good
+			text += " · Old backups could not be removed: " + ferr.Error()
 		} else if prune {
 			if err = s.r.check(s.ctx); err != nil {
-				err = fmt.Errorf("ตรวจข้อมูลสำรองแล้วพบปัญหา: %w", err)
+				err = fmt.Errorf("The backup check found a problem: %w", err)
 			} else {
-				text += " · ตรวจข้อมูลสำรองแล้วไม่พบปัญหา"
+				text += " · The backup was checked, no problems found"
 			}
 			s.mu.Lock()
 			s.st.LastPrune = now.Unix()
 			s.mu.Unlock()
 		}
 	}
-	if s.ctx.Err() != nil { // NAS กำลังปิด ไม่นับเป็นความล้มเหลว จะทำใหม่เมื่อเปิด
+	if s.ctx.Err() != nil { // the NAS is shutting down. This doesn't count as a failure and runs again after start
 		return
 	}
 	s.mu.Lock()
@@ -227,7 +230,7 @@ func (s *server) loop() {
 	}
 }
 
-// ---- หน้าเว็บ TinyNAS ตรวจแล้วว่าเป็นผู้ดูแล ----
+// ---- web page. TinyNAS has already checked that this is the admin ----
 
 var snapRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -236,7 +239,7 @@ func cleanPath(p string) (string, error) {
 		p = "/shares"
 	}
 	if path.Clean(p) != p || p != "/shares" && !strings.HasPrefix(p, "/shares/") {
-		return "", errors.New("ที่อยู่ไฟล์ไม่ถูกต้อง")
+		return "", errors.New("Invalid file path")
 	}
 	return p, nil
 }
@@ -248,21 +251,15 @@ func (s *server) canRestore() bool {
 
 func (s *server) handler() http.Handler {
 	m := http.NewServeMux()
-	reply := func(w http.ResponseWriter, v any, err error) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			v = map[string]string{"error": err.Error()}
-		}
-		json.NewEncoder(w).Encode(v)
+	reply := func(w http.ResponseWriter, r *http.Request, v any, err error) {
+		host.Reply(w, r, v, err, "problem", "text")
 	}
 	ok := map[string]bool{"ok": true}
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'")
-		w.Write(page)
+		w.Write(host.Page(r, page))
 	})
 	m.HandleFunc("GET /api/state", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -275,7 +272,7 @@ func (s *server) handler() http.Handler {
 		for _, x := range s.cfg.Shares {
 			shares = append(shares, x.Name)
 		}
-		reply(w, map[string]any{"problem": problem, "job": s.job, "done": s.done, "last_ok": s.st.LastOK, "error": s.st.Error, "history": append([]entry{}, s.st.History...),
+		reply(w, r, map[string]any{"problem": problem, "job": s.job, "done": s.done, "last_ok": s.st.LastOK, "error": s.st.Error, "history": append([]entry{}, s.st.History...),
 			"shares": shares, "url": s.cfg.Settings["url"], "at": s.cfg.Settings["at"], "restore": s.cfg.Settings["restore"], "can_restore": s.canRestore()}, nil)
 	})
 	m.HandleFunc("POST /api/backup", func(w http.ResponseWriter, r *http.Request) {
@@ -283,27 +280,27 @@ func (s *server) handler() http.Handler {
 		if err == nil {
 			go s.backup()
 		}
-		reply(w, ok, err)
+		reply(w, r, ok, err)
 	})
 	m.HandleFunc("GET /api/snapshots", func(w http.ResponseWriter, r *http.Request) {
 		if s.bad != nil {
-			reply(w, nil, s.bad)
+			reply(w, r, nil, s.bad)
 			return
 		}
 		l, err := s.r.snapshots(r.Context())
 		if exitCode(err) == 10 {
 			l, err = []snapshot{}, nil
 		}
-		reply(w, l, err)
+		reply(w, r, l, err)
 	})
 	m.HandleFunc("GET /api/ls", func(w http.ResponseWriter, r *http.Request) {
 		p, err := cleanPath(r.URL.Query().Get("path"))
 		if snap := r.URL.Query().Get("snap"); err == nil && s.bad == nil && snapRe.MatchString(snap) {
 			l, more, err := s.r.ls(r.Context(), snap, p)
-			reply(w, map[string]any{"entries": l, "more": more}, err)
+			reply(w, r, map[string]any{"entries": l, "more": more}, err)
 			return
 		}
-		reply(w, nil, errors.Join(err, s.bad, errors.New("เลือกชุดสำรอง")))
+		reply(w, r, nil, errors.Join(err, s.bad, errors.New("Choose a backup")))
 	})
 	m.HandleFunc("POST /api/restore", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
@@ -314,33 +311,34 @@ func (s *server) handler() http.Handler {
 		p, perr := cleanPath(q.Path)
 		switch {
 		case err != nil || !snapRe.MatchString(q.Snap):
-			err = errors.New("ข้อมูลไม่ถูกต้อง")
+			err = errors.New("Invalid data")
 		case perr != nil:
 			err = perr
 		case !s.canRestore():
-			err = errors.New("เลือกแชร์ที่ใช้วางไฟล์ตอนกู้คืนในหน้าตั้งค่าปลั๊กอินก่อน")
+			err = errors.New("First choose the share for restored files in the plugin's settings")
 		default:
 			err = s.begin("restore")
 		}
 		if err == nil {
 			go func() {
-				dir := "กู้คืน " + time.Now().UTC().Format("2006-01-02 150405")
+				dir := "Restored " + time.Now().UTC().Format("2006-01-02 150405")
 				err := s.r.restore(s.ctx, q.Snap, p, q.Dir, path.Join(restoreDir, dir))
-				s.finish("restore", fmt.Sprintf("กู้ %s ไว้ในโฟลเดอร์ “%s” ของแชร์ %s", strings.TrimPrefix(p, "/shares/"), dir, s.cfg.Settings["restore"]), err)
+				s.finish("restore", fmt.Sprintf("Restored %s into the folder “%s” in the share %s", strings.TrimPrefix(p, "/shares/"), dir, s.cfg.Settings["restore"]), err)
 			}()
 		}
-		reply(w, ok, err)
+		reply(w, r, ok, err)
 	})
 	return m
 }
 
 func main() {
 	c := host.Load()
+	host.Translations(manifest)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &server{cfg: c, ctx: ctx, path: stateFile}
 	s.r, s.bad = newRestic(c)
 	if b, err := os.ReadFile(stateFile); err == nil && json.Unmarshal(b, &s.st) != nil {
-		log.Print("อ่านประวัติเดิมไม่ได้ เริ่มนับใหม่")
+		log.Print("could not read the old history, starting a new one")
 	}
 	s.report()
 	go func() { <-host.Stop(); cancel() }()
@@ -350,5 +348,5 @@ func main() {
 		log.Fatal(err)
 	}
 	cancel()
-	<-loop // รอ restic ปลดล็อกปลายทาง
+	<-loop // wait for restic to unlock the destination
 }

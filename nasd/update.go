@@ -20,16 +20,16 @@ import (
 	"time"
 )
 
-// USB มีสองช่อง a/b รุ่นใหม่ลงช่องที่ไม่ได้ใช้ แล้วให้ GRUB ลองบูตหนึ่งครั้ง
-// ไม่มีการยืนยันจาก nasd ภายในเวลา = รีบูต และ GRUB กลับไปช่องเดิมเอง
-// บน Linux ที่มีอยู่แล้วใช้ขั้นตอนเดียวกัน ส่วนที่ต่างอยู่ใน hostupdate.go
+// The USB drive has two slots, a and b. A new version goes into the unused one, then GRUB tries to boot it once.
+// If nasd doesn't confirm in time the machine reboots, and GRUB goes back to the old slot by itself.
+// An existing Linux uses the same steps. What differs is in hostupdate.go
 
 const (
 	updateMax    = 64 << 20
 	pendingName  = "update.json"
 	envName      = "grub/grubenv"
 	envHeader    = "# GRUB Environment Block\n"
-	trialSteady  = 10 * time.Second // ต้องปกติต่อเนื่องเท่านี้จึงยืนยัน
+	trialSteady  = 10 * time.Second // must be fine for this long without a break before confirming
 	spoolReserve = 24 << 20
 )
 
@@ -39,11 +39,11 @@ type SlotInfo struct {
 	Name    string            `json:"name"`
 	Arch    string            `json:"arch"`
 	Version string            `json:"version"`
-	Files   map[string]string `json:"files"` // ชื่อ → SHA-256
+	Files   map[string]string `json:"files"` // name → SHA-256
 	Sig     string            `json:"sig,omitempty"`
 }
 
-// pendingUpdate จดสิ่งที่ทำงานอยู่ก่อนเปลี่ยนรุ่น เพื่อให้รุ่นใหม่พิสูจน์ว่ายังทำได้ครบ
+// pendingUpdate notes what worked before switching, so the new version can prove it still does
 type pendingUpdate struct {
 	Slot   string `json:"slot"`
 	From   string `json:"from"`
@@ -57,7 +57,7 @@ type pendingUpdate struct {
 type Updater struct {
 	mu     sync.Mutex
 	slot   string
-	trial  time.Duration // มากกว่าศูนย์ = กำลังทดลองช่องนี้
+	trial  time.Duration // more than zero = this slot is on trial
 	busy   bool
 	notice string
 }
@@ -106,7 +106,7 @@ func (u *Updater) setNotice(s string) {
 	u.mu.Unlock()
 }
 
-// grubEnv สร้างไฟล์ 1024 ไบต์ตามรูปแบบของ GRUB ค่าทั้งหมดอยู่ในเซกเตอร์แรก การเขียนทับจึงไม่ค้างครึ่งทาง
+// grubEnv makes a 1024-byte file in GRUB's format. All values are in the first sector, so an overwrite never stops halfway
 func grubEnv(slot, trial string) []byte {
 	s := envHeader + "slot=" + slot + "\n"
 	if trial != "" {
@@ -115,7 +115,7 @@ func grubEnv(slot, trial string) []byte {
 	return []byte(s + strings.Repeat("#", 1024-len(s)))
 }
 
-// setEnv เขียนทับที่เดิมโดยไม่ย่อไฟล์ เพราะ GRUB เขียนกลับลงตำแหน่งเดิมของไฟล์
+// setEnv overwrites in place without shrinking the file, because GRUB writes back to the file's old position
 func setEnv(dir, slot, trial string) error {
 	f, err := os.OpenFile(filepath.Join(dir, envName), os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {
@@ -136,20 +136,20 @@ func parseSlotInfo(b []byte) (s SlotInfo, err error) {
 		name = runName
 	}
 	if json.Unmarshal(b, &s) != nil || s.Name != name {
-		return s, errors.New("ไม่ใช่ไฟล์อัปเดตของ TinyNAS")
+		return s, errors.New("This is not a TinyNAS update file")
 	}
 	if s.Arch != "amd64" {
-		return s, errors.New("ไฟล์นี้เป็นของเครื่องคนละแบบ")
+		return s, errors.New("This file is for a different kind of machine")
 	}
 	if !versionRe.MatchString(s.Version) || hosted == nil && len(s.Files) != len(slotFiles) {
-		return s, errors.New("ไฟล์อัปเดตไม่สมบูรณ์")
+		return s, errors.New("The update file is incomplete")
 	}
 	if hosted != nil {
 		return s, nil
 	}
 	for _, n := range slotFiles {
 		if h, err := hex.DecodeString(s.Files[n]); err != nil || len(h) != 32 {
-			return s, errors.New("ไฟล์อัปเดตไม่สมบูรณ์")
+			return s, errors.New("The update file is incomplete")
 		}
 	}
 	return s, nil
@@ -163,7 +163,7 @@ func readSlot(dir string) (SlotInfo, error) {
 	return parseSlotInfo(b)
 }
 
-// verifySlot อ่านไฟล์จากสื่อจริง ไม่ใช่จากแคชที่เพิ่งเขียน
+// verifySlot reads the files from the drive itself, not from the cache just written
 func verifySlot(dir string) (SlotInfo, error) {
 	if hosted != nil {
 		return verifyHostSlot(dir)
@@ -185,19 +185,19 @@ func verifySlot(dir string) (SlotInfo, error) {
 			return s, err
 		}
 		if hex.EncodeToString(h.Sum(nil)) != s.Files[n] {
-			return s, fmt.Errorf("%s บน USB เสีย", n)
+			return s, fmt.Errorf("%s on the USB drive is damaged", n)
 		}
 	}
 	return s, nil
 }
 
-// spool แตกไฟล์อัปเดตลง dir ซึ่งอยู่ในแรม และตรวจครบทุกไฟล์ก่อนคืนค่า
+// spool unpacks an update into dir, which is in memory, and checks every file before returning
 func spool(r io.Reader, dir string) (SlotInfo, error) {
-	bad := errors.New("ไฟล์อัปเดตเสียหรือไม่ครบ ดาวน์โหลดใหม่แล้วลองอีกครั้ง")
+	bad := errors.New("The update file is damaged or incomplete. Download it again and retry")
 	t := tar.NewReader(io.LimitReader(r, updateMax))
 	h, err := t.Next()
 	if err != nil || h.Name != "info.json" || h.Size > 4096 {
-		return SlotInfo{}, errors.New("ไม่ใช่ไฟล์อัปเดตของ TinyNAS (ต้องเป็นไฟล์ .update)")
+		return SlotInfo{}, errors.New("This is not a TinyNAS update file (it should end in .update)")
 	}
 	b, err := io.ReadAll(t)
 	if err != nil {
@@ -225,7 +225,7 @@ func spool(r io.Reader, dir string) (SlotInfo, error) {
 			err = cerr
 		}
 		if errors.Is(err, syscall.ENOSPC) {
-			return s, errors.New("แรมไม่พอรับไฟล์อัปเดต ปิด VPN หรือรีบูตแล้วลองใหม่")
+			return s, errors.New("Not enough memory to receive the update. Turn off VPN or reboot, then try again")
 		}
 		if err != nil || hex.EncodeToString(sum.Sum(nil)) != s.Files[n] {
 			return s, bad
@@ -234,7 +234,7 @@ func spool(r io.Reader, dir string) (SlotInfo, error) {
 	return s, writeSync(filepath.Join(dir, "info.json"), b)
 }
 
-// slotSigned: รุ่นในช่องนี้มาจากผู้ออกรุ่นจริงไหม บน Linux ลายเซ็นคลุมทั้งไฟล์ติดตั้ง จึงจดผลไว้ตอนแตกไฟล์
+// slotSigned: does the version in this slot really come from the publisher. On Linux the signature covers the whole installer, so the result is noted when unpacking
 func slotSigned(dir string) bool {
 	if hosted != nil {
 		b, err := os.ReadFile(filepath.Join(dir, signedMark))
@@ -248,7 +248,7 @@ func slotSigned(dir string) bool {
 	return ok
 }
 
-// installSlot ลบ info.json ก่อนและเขียนกลับเป็นไฟล์สุดท้าย ช่องที่เขียนไม่จบจึงไม่มีวันถูกบูต
+// installSlot deletes info.json first and writes it back last, so a slot that wasn't finished is never booted
 func installSlot(src, dst string, bulk func(func() error) error) error {
 	if err := os.MkdirAll(dst, 0700); err != nil {
 		return err
@@ -266,8 +266,8 @@ func installSlot(src, dst string, bulk func(func() error) error) error {
 	return nil
 }
 
-// copySlot จองที่ทั้งไฟล์ก่อนแล้วจึงเขียน USB บูตเปิดแบบ sync ถ้าปล่อยให้ไฟล์ยาวขึ้นเอง FAT จะเขียนตารางลงสื่อทุก 2 KB
-// อัปเดตหนึ่งครั้งจึงกลายเป็นการเขียนหลายหมื่นครั้ง ช้าเป็นนาทีและ USB สึกเปล่า
+// copySlot reserves space for the whole file, then writes. The boot USB drive is mounted with sync, and if the file grew by itself FAT would write its table to the drive every 2 KB,
+// turning one update into tens of thousands of writes, which takes minutes and wears out the drive for nothing
 func copySlot(src, dst string, bulk func(func() error) error) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -294,9 +294,9 @@ func copySlot(src, dst string, bulk func(func() error) error) error {
 	return err
 }
 
-// reserve จองที่ให้ไฟล์ว่างที่เพิ่งสร้าง ตาราง FAT ต้องลงสื่อครบก่อนชื่อไฟล์ชี้มา ไม่อย่างนั้นถ้าไฟดับตรงกลางไฟล์จะชี้ไปที่ว่าง
-// แล้วเคอร์เนลเปลี่ยน USB เป็นอ่านอย่างเดียวตอนลบไฟล์นั้น fsync ของไฟล์เขียนกลับลำดับกัน จึง fsync โฟลเดอร์ก่อน
-// ซึ่งบน FAT เขียนตารางของทั้งพาร์ทิชัน (test/fatcut.py ตรวจทุกจังหวะที่ไฟดับได้)
+// reserve takes space for a new empty file. The FAT table must be on the drive before the file name points at it, or a power cut in between makes the file point at free space
+// and the kernel turns the drive read-only when that file is deleted. fsync on the file writes in the opposite order, so fsync the folder first,
+// which on FAT writes the table of the whole partition (test/fatcut.py checks every moment the power can fail)
 func reserve(f *os.File, size int64) error {
 	const keepSize = 1 // FALLOC_FL_KEEP_SIZE
 	if err := syscall.Fallocate(int(f.Fd()), keepSize, 0, size); err != nil {
@@ -313,7 +313,7 @@ func reserve(f *os.File, size int64) error {
 	return f.Sync()
 }
 
-// bootBulk ปิดโหมด sync ของ USB บูตระหว่างจองที่ เรียกภายใน withBootWritable เท่านั้น
+// bootBulk turns off the boot drive's sync mode while reserving. Only call it inside withBootWritable
 func bootBulk(f func() error) error {
 	if err := syscall.Mount("", bootDir, "", syscall.MS_REMOUNT|bootFlags&^syscall.MS_SYNCHRONOUS, ""); err != nil {
 		return err
@@ -331,23 +331,23 @@ func (a *App) receiveUpdate(r io.Reader, size int64) (string, error) {
 	switch {
 	case u.trial > 0:
 		u.mu.Unlock()
-		return "", errors.New("กำลังทดลองรุ่นปัจจุบันอยู่ รอให้ยืนยันก่อน")
+		return "", errors.New("The current version is still on trial. Wait for it to be confirmed first")
 	case u.busy:
 		u.mu.Unlock()
-		return "", errors.New("กำลังรับไฟล์อัปเดตอยู่แล้ว")
+		return "", errors.New("An update file is already being received")
 	}
 	u.busy = true
 	u.mu.Unlock()
 	defer func() { u.mu.Lock(); u.busy = false; u.mu.Unlock() }()
 
 	if size <= 0 || size > updateMax {
-		return "", errors.New("ขนาดไฟล์อัปเดตไม่ถูกต้อง")
+		return "", errors.New("Wrong update file size")
 	}
 	if hosted != nil {
 		return a.receiveRun(r)
 	}
 	if used, total := memory(); total-used < uint64(size)+spoolReserve {
-		return "", errors.New("แรมไม่พอรับไฟล์อัปเดต ปิด VPN หรือรีบูตแล้วลองใหม่")
+		return "", errors.New("Not enough memory to receive the update. Turn off VPN or reboot, then try again")
 	}
 	tmp, err := os.MkdirTemp("/tmp", "update")
 	if err != nil {
@@ -374,25 +374,25 @@ func (a *App) receiveUpdate(r io.Reader, size int64) (string, error) {
 		return "", err
 	}
 	if _, err := verifySlot(dst); err != nil {
-		return "", fmt.Errorf("เขียนแล้วอ่านกลับไม่ตรง USB อาจเสื่อม รุ่นปัจจุบันยังใช้ได้: %w", err)
+		return "", fmt.Errorf("What was read back doesn't match what was written. The USB drive may be wearing out. The current version still works: %w", err)
 	}
 	u.setNotice("")
 	return s.Version, nil
 }
 
-// switchSlot สั่งให้ทดลองบูตอีกช่อง ใช้ทั้งอัปเดตและย้อนรุ่น ผู้เรียกต้องถือ a.op
+// switchSlot makes the next boot try the other slot, for updates and for going back. The caller must hold a.op
 func (a *App) switchSlot() error {
 	u := &a.updater
 	if u.testing() {
-		return errors.New("กำลังทดลองรุ่นปัจจุบันอยู่ รอให้ยืนยันก่อน")
+		return errors.New("The current version is still on trial. Wait for it to be confirmed first")
 	}
 	_, state, mounted := a.pool.get()
 	if state == "rebuilding" {
-		return errors.New("กำลังคัดลอกข้อมูลลงดิสก์ใหม่ รอให้เสร็จก่อน")
+		return errors.New("Data is being copied to a new disk. Wait for it to finish first")
 	}
 	s, err := verifySlot(filepath.Join(slotRoot(), u.other()))
 	if err != nil {
-		return fmt.Errorf("ช่องสำรองใช้ไม่ได้: %w", err)
+		return fmt.Errorf("The backup slot can't be used: %w", err)
 	}
 	p := pendingUpdate{Slot: u.other(), From: version, To: s.Version, Pool: mounted, SMB: a.smb.running(), VPN: a.vpn.status().State == "on"}
 	b, _ := json.Marshal(p)
@@ -417,7 +417,7 @@ func readPending() (p pendingUpdate, err error) {
 	return p, json.Unmarshal(b, &p)
 }
 
-// checkRollback ทำงานตอนบูตปกติ: ยังมีบันทึกค้าง แปลว่ารุ่นที่ลองไม่เคยยืนยันตัวเอง
+// checkRollback runs on a normal boot: if the note is still there, the version that was tried never confirmed itself
 func (a *App) checkRollback() {
 	u := &a.updater
 	if u.testing() {
@@ -429,19 +429,19 @@ func (a *App) checkRollback() {
 	}
 	if err == nil && p.Slot != u.slot {
 		if p.Reason == "" {
-			p.Reason = "เครื่องหยุดหรือรีบูตก่อนยืนยันว่าใช้งานได้"
+			p.Reason = "The machine stopped or rebooted before the version was confirmed"
 		}
-		msg := fmt.Sprintf("รุ่น %s ใช้งานไม่ได้ จึงกลับมาใช้รุ่น %s (%s)", p.To, version, p.Reason)
+		msg := fmt.Sprintf("Version %s didn't work, so version %s is back (%s)", p.To, version, p.Reason)
 		logf("version %s failed its trial, back on %s", p.To, version)
 		u.setNotice(msg)
-		a.notifier.event(Alert{Title: "เปลี่ยนรุ่นไม่สำเร็จ", Text: msg})
+		a.notifier.event(Alert{Title: "Couldn't change version", Text: msg})
 	}
 	if err := withBootWritable(func() error { return os.Remove(filepath.Join(bootDir, pendingName)) }); err != nil {
 		logf("%v", err)
 	}
 }
 
-// trialProblem คืนข้อความว่าง ถ้าทุกอย่างที่เคยทำงานกลับมาทำงานแล้ว
+// trialProblem returns an empty text when everything that worked before works again
 func (a *App) trialProblem() string {
 	a.mu.RLock()
 	fatal := a.fatal
@@ -451,34 +451,34 @@ func (a *App) trialProblem() string {
 	}
 	p, err := readPending()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "อ่านบันทึกการอัปเดตไม่ได้"
+		return "Can't read the update record"
 	}
 	if len(myIPs()) == 0 {
-		return "ไม่ได้ IP จากเครือข่าย"
+		return "No IP address from the network"
 	}
 	c := http.Client{Timeout: 5 * time.Second}
 	r, err := c.Get("http://127.0.0.1" + webPort(httpPort(), 80) + "/api/state")
 	if err != nil {
-		return "หน้าเว็บไม่ตอบ"
+		return "The web page doesn't answer"
 	}
 	r.Body.Close()
 	if _, _, mounted := a.pool.get(); p.Pool && !mounted {
-		return "เปิดที่เก็บข้อมูลไม่ได้"
+		return "Can't open the storage"
 	}
 	if p.SMB {
 		c, err := net.DialTimeout("tcp", "127.0.0.1:445", 2*time.Second)
 		if err != nil {
-			return "SMB ไม่เปิด"
+			return "SMB didn't start"
 		}
 		c.Close()
 	}
 	if p.VPN && a.vpn.status().State != "on" {
-		return "VPN ไม่กลับมาเชื่อมต่อ"
+		return "VPN didn't reconnect"
 	}
 	return ""
 }
 
-// watchTrial ทำงานเฉพาะการบูตทดลอง และเริ่มก่อนทุกอย่าง เพื่อให้ย้อนได้แม้ระบบส่วนอื่นค้าง
+// watchTrial only runs on a trial boot and starts before everything else, so it can go back even if the rest hangs
 func (a *App) watchTrial() {
 	u := &a.updater
 	limit := time.Now().Add(u.trial)
@@ -507,10 +507,10 @@ func (a *App) watchTrial() {
 			continue
 		}
 		u.mu.Lock()
-		u.trial, u.notice = 0, "เปลี่ยนเป็นรุ่น "+version+" เรียบร้อย"
+		u.trial, u.notice = 0, "Now on version "+version+""
 		u.mu.Unlock()
 		logf("version %s confirmed", version)
-		a.notifier.event(Alert{Title: "เปลี่ยนรุ่นแล้ว", Text: "TinyNAS ใช้รุ่น " + version + " และทำงานปกติ"})
+		a.notifier.event(Alert{Title: "Version changed", Text: "TinyNAS is on version " + version + " and working normally"})
 		return
 	}
 	logf("version %s did not become healthy, going back", version)
@@ -524,7 +524,7 @@ func (a *App) watchTrial() {
 	a.forceRestart()
 }
 
-// forceRestart รอปิดระบบตามปกติไม่เกินหนึ่งนาที รุ่นที่เสียอาจค้างอยู่ในขั้นตอนปิด
+// forceRestart waits at most a minute for a normal shutdown. A broken version may hang while shutting down
 func (a *App) forceRestart() {
 	time.AfterFunc(time.Minute, func() {
 		if hosted != nil {
@@ -548,16 +548,16 @@ func (u *Updater) status() map[string]any {
 
 func (a *App) updateRoutes(m *http.ServeMux, post func(string, bool, func(http.ResponseWriter, req) error), locked func(func(req) error) func(http.ResponseWriter, req) error) {
 	m.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {
-		// ชนิดนี้ทำให้เบราว์เซอร์ไม่ยอมส่งข้ามเว็บ เช่นเดียวกับ JSON ของคำสั่งอื่น
+		// this type makes browsers refuse to send it across websites, like the JSON of other commands
 		if r.Header.Get("Content-Type") != "application/octet-stream" {
-			http.Error(w, "ชนิดข้อมูลไม่ถูกต้อง", http.StatusUnsupportedMediaType)
+			fail(w, "Wrong content type", http.StatusUnsupportedMediaType)
 			return
 		}
 		if !a.authed(r) {
-			http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+			deny(w)
 			return
 		}
-		http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute)) // ส่งผ่าน VPN อาจช้า
+		http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Minute)) // sending over VPN may be slow
 		v, err := a.receiveUpdate(r.Body, r.ContentLength)
 		if err != nil {
 			drain(w, r)
@@ -565,10 +565,10 @@ func (a *App) updateRoutes(m *http.ServeMux, post func(string, bool, func(http.R
 		reply(w, map[string]string{"version": v}, err)
 	})
 	post("update/switch", false, locked(func(q req) error {
-		// บน Linux ที่มีอยู่แล้ว โปรแกรมนี้เป็น root ของทั้งเครื่อง คนที่แค่เจอหน้าที่เปิดค้างไว้ต้องเปลี่ยนมันไม่ได้
-		// รุ่นที่ไม่มีลายเซ็นก็เช่นกัน เพราะไม่รู้ว่าใครทำ
+		// on an existing Linux this program is root on the whole machine. Someone who only finds an open page must not be able to replace it
+		// unsigned versions too, because nobody knows who made them
 		if (hosted != nil || !slotSigned(filepath.Join(slotRoot(), a.updater.other()))) && !a.checkAdmin(q.Password) {
-			return errors.New("รหัสผ่านไม่ถูกต้อง")
+			return errors.New("Wrong password")
 		}
 		if err := a.switchSlot(); err != nil {
 			return err

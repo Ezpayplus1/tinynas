@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// IPv6 ในบ้านเคอร์เนลตั้งให้เองจากประกาศของเราเตอร์ (SLAAC) ที่นี่แค่อ่านว่าได้อะไรมา
+// At home the kernel sets IPv6 itself from the router's announcements (SLAAC). Here we only read what it got
 
-// isLANPort คือพอร์ตแลนจริงหรือบริดจ์ ไม่ใช่ VPN, Docker หรือสายตรงถึงผู้ให้บริการ (ppp)
+// isLANPort: a real LAN port or a bridge, not VPN, Docker or a direct line to the provider (ppp)
 func isLANPort(name string) bool {
 	dir := "/sys/class/net/" + name
 	if name == "lo" || name == vpnIface || sysStr(dir, "type") != "1" {
@@ -33,7 +33,7 @@ func parseHex6(s string) (netip.Addr, bool) {
 
 var global6 = netip.MustParsePrefix("2000::/3")
 
-// parseRoutes6 หาช่วงที่อยู่สาธารณะที่ต่อตรงอยู่ในสายแลน คือเส้นทางที่ไม่ผ่านเราเตอร์ (/proc/net/ipv6_route)
+// parseRoutes6 finds public ranges directly on the LAN, which are routes without a router (/proc/net/ipv6_route)
 func parseRoutes6(s string, lan func(string) bool) (out []string) {
 	for _, l := range strings.Split(s, "\n") {
 		f := strings.Fields(l)
@@ -55,7 +55,7 @@ func parseRoutes6(s string, lan func(string) bool) (out []string) {
 
 func lanPrefixes6() []string { return parseRoutes6(sysStr("/proc/net/ipv6_route"), isLANPort) }
 
-// parseAddrs6 คือที่อยู่ที่ใช้เปิด NAS ได้นาน ไม่เอาที่อยู่ชั่วคราว ที่กำลังหมดอายุ หรือยังไม่พร้อม (/proc/net/if_inet6)
+// parseAddrs6 are addresses the NAS can be opened with for long: not temporary, expiring or not ready ones (/proc/net/if_inet6)
 func parseAddrs6(s string, lan func(string) bool) (out []string) {
 	const temporary, deprecated, failed, tentative = 0x01, 0x20, 0x08, 0x40
 	for _, l := range strings.Split(s, "\n") {

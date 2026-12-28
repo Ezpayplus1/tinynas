@@ -43,23 +43,23 @@ func TestSpool(t *testing.T) {
 	}
 	whole := bundle(good, k, s)
 	for what, b := range map[string][]byte{
-		"ขาดท้าย":          whole[:1800],
-		"เนื้อไฟล์เพี้ยน":  bundle(good, part{"kernel", "KERNEx"}, s),
-		"ขาดไฟล์":          bundle(good, k),
-		"ผิดลำดับ":         bundle(k, good, s),
-		"ชื่อหลุดโฟลเดอร์": bundle(good, part{"../kernel", "KERNEL"}, s),
-		"ของโปรแกรมอื่น":   bundle(info("other", "amd64", "1", "KERNEL", "TS"), k, s),
-		"คนละแบบ":          bundle(info("tinynas", "arm64", "1", "KERNEL", "TS"), k, s),
-		"เลขรุ่นแปลก":      bundle(info("tinynas", "amd64", "<b>", "KERNEL", "TS"), k, s),
-		"ไม่ใช่ tar":       []byte(strings.Repeat("x", 4000)),
-		"ว่าง":             nil,
+		"end missing":             whole[:1800],
+		"file content is wrong":   bundle(good, part{"kernel", "KERNEx"}, s),
+		"file missing":            bundle(good, k),
+		"wrong order":             bundle(k, good, s),
+		"name escapes the folder": bundle(good, part{"../kernel", "KERNEL"}, s),
+		"from another program":    bundle(info("other", "amd64", "1", "KERNEL", "TS"), k, s),
+		"other type":              bundle(info("tinynas", "arm64", "1", "KERNEL", "TS"), k, s),
+		"strange version number":  bundle(info("tinynas", "amd64", "<b>", "KERNEL", "TS"), k, s),
+		"not a tar":               []byte(strings.Repeat("x", 4000)),
+		"empty":                   nil,
 	} {
 		d := t.TempDir()
 		if _, err := spool(bytes.NewReader(b), d); err == nil {
 			t.Error(what)
 		}
 		if _, err := os.Stat(d + "/info.json"); err == nil {
-			t.Error(what, "ช่องที่ไม่ครบต้องไม่มี info.json")
+			t.Error(what, "an incomplete slot must have no info.json")
 		}
 	}
 }
@@ -75,18 +75,18 @@ func TestInstallSlotInterrupted(t *testing.T) {
 	if s, err := verifySlot(dst); err != nil || s.Version != "2" {
 		t.Fatal(s, err)
 	}
-	os.Remove(src + "/tailscaled.gz") // เขียนไม่จบ
+	os.Remove(src + "/tailscaled.gz") // not finished
 	if installSlot(src, dst, plain) == nil {
-		t.Fatal("ต้องล้มเหลว")
+		t.Fatal("must fail")
 	}
 	if _, err := readSlot(dst); err == nil {
-		t.Fatal("ช่องที่เขียนไม่จบต้องใช้ไม่ได้")
+		t.Fatal("a slot that was not fully written must be unusable")
 	}
 	installSlot(src, dst, plain)
 	os.WriteFile(dst+"/info.json", []byte(info("tinynas", "amd64", "2", "K", "T").body), 0600)
 	os.WriteFile(dst+"/kernel", []byte("X"), 0600)
 	if _, err := verifySlot(dst); err == nil {
-		t.Fatal("ต้องจับไฟล์เสียได้")
+		t.Fatal("must detect the damaged file")
 	}
 }
 
@@ -144,32 +144,32 @@ func TestNetworkTrial(t *testing.T) {
 	}
 	n := fresh(time.Minute)
 	if n.take(newIP) != nil {
-		t.Fatal("ยังไม่เริ่มใช้ค่าใหม่ ห้ามยืนยัน")
+		t.Fatal("the new value is not in use yet, must not confirm")
 	}
 	time.Sleep(60 * time.Millisecond)
 	if n.take(newIP) != nil {
-		t.Fatal("พอร์ตยังไม่ได้ตั้งค่า ห้ามยืนยัน")
+		t.Fatal("the port is not set up yet, must not confirm")
 	}
 	n.markApplied(2)
 	if n.take(oldIP) != nil {
-		t.Fatal("เข้ามาทางที่อยู่อื่น ห้ามยืนยัน")
+		t.Fatal("came in through another address, must not confirm")
 	}
 	if n.begin(want, "x", 0, time.Minute) == nil {
-		t.Fatal("ซ้อนกันไม่ได้")
+		t.Fatal("two at once must not work")
 	}
 	if n.take(newIP) == nil || n.take(newIP) != nil {
-		t.Fatal("ยืนยันได้ครั้งเดียว")
+		t.Fatal("can be confirmed only once")
 	}
 	n = fresh(time.Minute)
 	time.Sleep(60 * time.Millisecond)
 	n.markApplied(2)
 	if n.take(vpn) == nil {
-		t.Fatal("เข้าผ่าน VPN ก็พิสูจน์ว่าเครือข่ายใช้ได้")
+		t.Fatal("coming in over VPN also proves that the network works")
 	}
 	n = fresh(80 * time.Millisecond)
 	time.Sleep(200 * time.Millisecond)
 	if c, _ := n.current(); c.IP != "" || n.notice == "" || n.take(newIP) != nil {
-		t.Fatal("หมดเวลาต้องคืนค่าเดิม", c)
+		t.Fatal("must go back to the old value after the time is up", c)
 	}
 }
 
@@ -178,11 +178,11 @@ func TestARP(t *testing.T) {
 	ip := net.IPv4(192, 168, 1, 10)
 	q := arpRequest(mac, net.IPv4zero, ip)
 	if len(q) != 60 || arpAnswer(q, ip) {
-		t.Fatal("คำถามของตัวเองต้องไม่นับเป็นคำตอบ")
+		t.Fatal("our own question must not count as an answer")
 	}
 	q[21] = 2
 	copy(q[28:], ip.To4())
 	if !arpAnswer(q, ip) || arpAnswer(q, net.IPv4(192, 168, 1, 11)) || arpAnswer(q[:20], ip) {
-		t.Fatal("คำตอบ")
+		t.Fatal("answer")
 	}
 }

@@ -1,5 +1,5 @@
-TinyNAS: ชื่อผู้ใช้ SMB ไม่แยกตัวพิมพ์เล็กใหญ่ เพราะคีย์บอร์ดมือถือชอบเปลี่ยนตัวแรกเป็นตัวใหญ่
-(TinyNAS สร้างชื่อเป็นตัวเล็กเสมอ และแฮช NTLMv2 ใช้ชื่อตัวใหญ่อยู่แล้ว)
+TinyNAS: SMB user names don't tell upper and lower case apart, because phone keyboards like to capitalize the first letter
+(TinyNAS always makes names in lower case, and the NTLMv2 hash uses the upper case name anyway)
 --- a/tools/management/user.c
 +++ b/tools/management/user.c
 @@ -183,12 +183,15 @@

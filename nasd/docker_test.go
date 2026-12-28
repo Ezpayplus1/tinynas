@@ -18,14 +18,14 @@ func TestContainerPorts(t *testing.T) {
 	got := containerPorts([]string{"8096/tcp", "53/udp", "80/tcp", "443/tcp", "445/tcp", "68/udp", "41641/udp", "80/udp", "0/tcp", "70000/tcp", "x", "9/icmp", "8096/tcp", "-1/tcp"}, true)
 	want := []fwPort{{17, 53, true}, {17, 80, true}, {6, 8096, true}}
 	if !slices.Equal(got, want) {
-		t.Errorf("ได้ %v", got)
+		t.Errorf("got %v", got)
 	}
 	var many []string
 	for i := range 1000 {
 		many = append(many, "9"+string(rune('0'+i/100))+string(rune('0'+i/10%10))+string(rune('0'+i%10))+"/tcp")
 	}
 	if n := len(containerPorts(many, false)); n != 256 {
-		t.Errorf("ต้องมีเพดาน ได้ %d", n)
+		t.Errorf("there must be a limit, got %d", n)
 	}
 }
 
@@ -38,19 +38,19 @@ func TestDockerManifest(t *testing.T) {
 		m := ok
 		m.Web = &PluginWeb{Port: 8200, Auth: auth}
 		if m.check() == nil {
-			t.Errorf("หน้าเว็บแบบ %s ต้องใช้คู่กับสิทธิ์ docker ไม่ได้", auth)
+			t.Errorf("web page with auth %s must not work together with docker", auth)
 		}
 	}
 	m := ok
-	m.ID, m.Name, m.Web = "docker2", "อีกตัว", &PluginWeb{Port: 8201, Auth: "admin"}
+	m.ID, m.Name, m.Web = "docker2", "another one", &PluginWeb{Port: 8201, Auth: "admin"}
 	if err := m.clash([]installed{{Manifest: ok}}); err == nil || !strings.Contains(err.Error(), "Docker") {
-		t.Errorf("ติดตั้งสองตัวไม่ได้: %v", err)
+		t.Errorf("two can't be installed: %v", err)
 	}
 	if ok.clash([]installed{{Manifest: ok}}) != nil {
-		t.Error("อัปเดตตัวเดิมต้องได้")
+		t.Error("updating the same one must work")
 	}
 	if ok.permissions()[0] != "docker" {
-		t.Error("ต้องบอกสิทธิ์นี้ก่อนอย่างอื่น")
+		t.Error("this right must be shown before the others")
 	}
 }
 
@@ -69,15 +69,15 @@ func TestDockerPlan(t *testing.T) {
 		t.Errorf("Linux: %q %+v", problem, s)
 	}
 	hosted = &Host{}
-	if _, problem = p.plan(Config{}); !strings.Contains(problem, "เจ้าของเครื่อง") {
-		t.Errorf("เจ้าของเครื่องปิดไว้แล้วต้องใช้ไม่ได้: %q", problem)
+	if _, problem = p.plan(Config{}); !strings.Contains(problem, "machine's owner") {
+		t.Errorf("must not work when the machine owner turned it off: %q", problem)
 	}
 }
 
 func TestDockerMemory(t *testing.T) {
 	for total, want := range map[uint64]uint64{512: 256, 1024: 512, 2048: 1536, 8192: 6144} {
 		if got := dockerMemory(total << 20); got != want<<20 {
-			t.Errorf("%d MB: ได้ %d", total, got>>20)
+			t.Errorf("%d MB: got %d", total, got>>20)
 		}
 	}
 }
@@ -86,13 +86,13 @@ func TestHostForward(t *testing.T) {
 	drop := func(rules [][]expr.Any, p packet) bool { return !verdict(t, rules, p) }
 	rules := hostForward(true, false)
 	if !drop(rules, packet{vpnIface, "100.64.0.9", 6, 8096, true}) || !drop(rules, packet{vpnIface, "100.64.0.9", 17, 53, false}) {
-		t.Error("คนใน VPN ต้องไปไม่ถึงคอนเทนเนอร์ของเครื่อง")
+		t.Error("people on the VPN must not reach the machine's own containers")
 	}
 	if drop(rules, packet{vpnIface, "100.64.0.9", 6, 40000, false}) || drop(rules, packet{"eth0", "8.8.8.8", 6, 8096, true}) {
-		t.Error("ต้องไม่ยุ่งกับคำตอบและเครือข่ายอื่นของเครื่อง")
+		t.Error("must not touch replies and other networks of the machine")
 	}
 	if len(hostForward(false, false))+len(hostForward(true, true)) != 0 {
-		t.Error("ใช้ VPN ของเครื่อง หรือเปิดปลั๊กอินให้ VPN แล้ว ต้องไม่กั้น")
+		t.Error("with the machine's own VPN, or when the plugin is open to VPN, nothing must be blocked")
 	}
 }
 
@@ -116,9 +116,9 @@ func TestRelayDocker(t *testing.T) {
 		return string(b)
 	}
 	if got := talk(); got != "" {
-		t.Errorf("ยังไม่มี Docker ต้องปิดเฉย ๆ ได้ %q", got)
+		t.Errorf("with no Docker yet it must just close, got %q", got)
 	}
-	l, err := net.Listen("unix", out) // เจ้าของเครื่องเพิ่งติดตั้ง Docker
+	l, err := net.Listen("unix", out) // the machine's owner just installed Docker
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,12 +128,12 @@ func TestRelayDocker(t *testing.T) {
 		if err != nil {
 			return
 		}
-		b, _ := io.ReadAll(c) // ต้องได้รับสัญญาณว่าอีกฝั่งส่งจบแล้ว
+		b, _ := io.ReadAll(c) // must notice that the other side finished sending
 		c.Write(append([]byte("ได้รับ "), b...))
 		c.Close()
 	}()
 	if got := talk(); got != "ได้รับ สวัสดี" {
-		t.Errorf("ได้ %q", got)
+		t.Errorf("got %q", got)
 	}
 	cancel()
 	for range 100 {
@@ -141,5 +141,5 @@ func TestRelayDocker(t *testing.T) {
 			return
 		}
 	}
-	t.Error("หยุดปลั๊กอินแล้วต้องไม่รับต่อ")
+	t.Error("must stop accepting after the plugin stops")
 }

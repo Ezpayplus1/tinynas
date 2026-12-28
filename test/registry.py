@@ -1,17 +1,17 @@
-"""เซิร์ฟเวอร์อิมเมจจำลอง: NAS ใน VM ไม่มีอินเทอร์เน็ต จึงให้ปลั๊กอิน Docker โหลดผ่านช่อง “เซิร์ฟเวอร์สำรอง” จากที่นี่แทน
-ใช้ชั้นเดียวจาก busybox จริงของ Docker Hub แล้วใส่คำสั่งเริ่มต้นต่างกันเป็นหลายอิมเมจ"""
+"""Fake image server: the NAS in the VM has no internet, so the Docker plugin downloads through the “Mirror server” field from here instead
+Uses the one layer of the real busybox on Docker Hub, with different start commands to make several images"""
 import hashlib, http.server, json, os, threading, urllib.request
 from vm import OUT
 
 OCI = "application/vnd.oci.image."
 def busybox():
-    """คืน (ไฟล์ชั้น tar.gz, config) โหลดครั้งแรกแล้วเก็บไว้"""
+    """Returns (layer file tar.gz, config). Downloaded once and kept"""
     d = os.path.join(os.path.dirname(OUT), "busybox"); L, C = d + "/layer", d + "/config"
     if not os.path.exists(C):
         os.makedirs(d, exist_ok=True)
         def get(url, **h): return urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=60).read()
         tok = json.loads(get("https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/busybox:pull"))["token"]
-        class Bare(urllib.request.HTTPRedirectHandler):  # ที่เก็บไฟล์จริงไม่รับหัว Authorization ซ้ำ
+        class Bare(urllib.request.HTTPRedirectHandler):  # The real file store doesn't accept a second Authorization header
             def redirect_request(self, *a):
                 r = super().redirect_request(*a); r.headers.pop("Authorization", None); return r
         op = urllib.request.build_opener(Bare)
@@ -47,7 +47,7 @@ class Registry:
         d = "sha256:" + hashlib.sha256(b).hexdigest(); self.blobs[d] = b; return d
 
     def image(self, name, cmd, ports=(), **conf):
-        """name แบบ web:1 เรียกใน VM ว่า web:1 (docker.io/library/web:1)"""
+        """name such as web:1 is called web:1 in the VM (docker.io/library/web:1)"""
         c = json.loads(json.dumps(self.base)); c["config"].update(Cmd=["sh", "-c", cmd], ExposedPorts={p: {} for p in ports}, **conf); c = json.dumps(c).encode()
         m = json.dumps(dict(schemaVersion=2, mediaType=OCI + "manifest.v1+json", config=dict(mediaType=OCI + "config.v1+json", digest=self.blob(c), size=len(c)),
                             layers=[dict(mediaType=OCI + "layer.v1.tar+gzip", digest=self.blob(self.layer), size=len(self.layer))])).encode()

@@ -20,11 +20,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// อัปเดตและย้อนรุ่นจากหน้าเว็บบน Linux ที่มีอยู่แล้ว ใช้ขั้นตอนเดียวกับแบบ USB (update.go) ต่างกันแค่ที่เก็บ
+// Updates and going back from the web page on an existing Linux. The steps are the same as on USB (update.go), only the place differs
 //
-//	/opt/tinynas/a, b      สองช่อง
-//	/opt/tinynas/app       ลิงก์ไปช่องที่ใช้อยู่
-//	/opt/tinynas/guard.sh  ทำหน้าที่แทน GRUB ดู build/linux/guard.sh
+//	/opt/tinynas/a, b      the two slots
+//	/opt/tinynas/app       link to the slot in use
+//	/opt/tinynas/guard.sh  does the job of GRUB, see build/linux/guard.sh
 
 const (
 	hostApp    = "/opt/tinynas"
@@ -34,11 +34,11 @@ const (
 	tryingFile = "trying"
 	signedMark = "signed"
 	hostTrial  = 5 * time.Minute
-	runName    = "tinynas-linux" // ชื่อในไฟล์ติดตั้งและใน info.json
-	runMax     = 512 << 20       // หลังแตกไฟล์
+	runName    = "tinynas-linux" // name in the installer and in info.json
+	runMax     = 512 << 20       // after unpacking
 )
 
-// slotRoot คือที่เก็บสองช่อง
+// slotRoot is where the two slots are
 func slotRoot() string {
 	if hosted != nil {
 		return hostRoot + hostApp
@@ -46,7 +46,7 @@ func slotRoot() string {
 	return bootDir
 }
 
-// arm สั่งให้ลองช่องนี้ในการเริ่มครั้งหน้า ช่องว่าง = ยืนยันช่องที่ใช้อยู่
+// arm makes the next start try this slot. An empty slot = confirm the one in use
 func (u *Updater) arm(trial string) error {
 	if hosted == nil {
 		return setEnv(bootDir, u.slot, trial)
@@ -78,7 +78,7 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
-// hostSlot อยู่ในตัวเปิด: ช่องที่รันอยู่ และกำลังทดลองหรือไม่
+// hostSlot runs in the launcher: the running slot, and whether it is on trial
 func hostSlot(app string) (slot string, trying bool) {
 	if filepath.Dir(app) != hostApp {
 		return "", false
@@ -90,8 +90,8 @@ func hostSlot(app string) (slot string, trying bool) {
 	return slot, err == nil
 }
 
-// syncUnit อยู่ในตัวเปิด: หลังรุ่นใหม่ยืนยันตัวเองแล้ว ไฟล์ของระบบต้องตรงกับรุ่นที่ใช้ มีผลในการเริ่มครั้งถัดไป
-// ระหว่างทดลองห้ามแตะ เพราะรุ่นเดิมยังต้องกลับมาได้
+// syncUnit runs in the launcher: once a new version has confirmed itself, the system files must match it. Used from the next start on.
+// Don't touch them during a trial, because the old version must still be able to come back
 func syncUnit(app string) {
 	changed := false
 	for src, dst := range map[string]string{"guard.sh": hostApp + "/guard.sh", "tinynas.service": hostUnit, "61-tinynas.rules": hostUdev} {
@@ -118,12 +118,12 @@ var (
 	runHeadRe = regexp.MustCompile(`(?m)^# ` + runName + ` amd64 (\S+) ([0-9a-f]{64})$`)
 	runSigRe  = regexp.MustCompile(`(?m)^# tinynas-sig ([0-9A-Za-z+/=]{88})$`)
 	runNameRe = regexp.MustCompile(`^[0-9A-Za-z._\[-]+(/[0-9A-Za-z._\[-]+)*$`)
-	errRun    = errors.New("ไฟล์ติดตั้งเสียหรือมาไม่ครบ โหลดใหม่แล้วลองอีกครั้ง")
+	errRun    = errors.New("The installer file is damaged or incomplete. Download it again and retry")
 )
 
-// readRunHeader อ่านส่วนสคริปต์ของไฟล์ติดตั้ง คืนรุ่นและแฮชของส่วนที่เหลือ
+// readRunHeader reads the script part of the installer and returns the version and the hash of the rest
 func readRunHeader(r *bufio.Reader) (version, sum, sig string, err error) {
-	notRun := errors.New("ไม่ใช่ไฟล์ติดตั้งของ TinyNAS บน Linux (ต้องเป็นไฟล์ tinynas-...-linux.run)")
+	notRun := errors.New("This is not a TinyNAS installer for Linux (it should be named tinynas-...-linux.run)")
 	var head []byte
 	for {
 		l, err := r.ReadSlice('\n')
@@ -138,7 +138,7 @@ func readRunHeader(r *bufio.Reader) (version, sum, sig string, err error) {
 	m := runHeadRe.FindSubmatch(head)
 	switch {
 	case m == nil && bytes.Contains(head, []byte("TinyNAS")):
-		return "", "", "", errors.New("รุ่นก่อน 0.11.0 อัปเดตจากหน้าเว็บไม่ได้ ถ้าต้องการรุ่นนี้ให้รันไฟล์ในเครื่องนั้นเอง")
+		return "", "", "", errors.New("Versions before 0.11.0 can't be installed from the web page. To use this one, run the file on the machine itself")
 	case m == nil:
 		return "", "", "", notRun
 	case !versionRe.Match(m[1]):
@@ -150,7 +150,7 @@ func readRunHeader(r *bufio.Reader) (version, sum, sig string, err error) {
 	return string(m[1]), string(m[2]), sig, nil
 }
 
-// unpackRun แตกโปรแกรมลง dir ไม่รันสคริปต์ในไฟล์ และรับเฉพาะไฟล์กับลิงก์ที่อยู่ในโฟลเดอร์เดียวกัน
+// unpackRun unpacks the program into dir. It doesn't run the file's script, and only accepts files and links that stay in the folder
 func unpackRun(r io.Reader, dir string) (SlotInfo, error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	version, want, sig, err := readRunHeader(br)
@@ -231,19 +231,19 @@ func writeStream(p string, r io.Reader, mode os.FileMode) error {
 func verifyHostSlot(dir string) (SlotInfo, error) {
 	s, err := readSlot(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return s, errors.New("ไฟล์ของรุ่นนี้ไม่ครบ")
+		return s, errors.New("This version is missing files")
 	} else if err != nil {
 		return s, err
 	}
 	for _, n := range []string{"bin/nasd", "guard.sh"} {
 		if fi, err := os.Lstat(filepath.Join(dir, n)); err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
-			return s, errors.New("ไฟล์ของรุ่นนี้ไม่ครบ")
+			return s, errors.New("This version is missing files")
 		}
 	}
 	return s, nil
 }
 
-// receiveRun วางรุ่นใหม่ในช่องที่ไม่ได้ใช้ แตกและตรวจให้ครบก่อนจึงแทนของเดิมในช่องนั้น
+// receiveRun puts a new version in the unused slot. It is unpacked and checked completely before it replaces what is there
 func (a *App) receiveRun(r io.Reader) (string, error) {
 	root := slotRoot()
 	tmp := filepath.Join(root, "new")
@@ -264,7 +264,7 @@ func (a *App) receiveRun(r io.Reader) (string, error) {
 	a.op.Lock()
 	defer a.op.Unlock()
 	dst := filepath.Join(root, a.updater.other())
-	if d, err := os.Open(tmp); err == nil { // ข้อมูลต้องลงดิสก์ก่อนชื่อ
+	if d, err := os.Open(tmp); err == nil { // the data must be on the disk before the name
 		unix.Syncfs(int(d.Fd()))
 		d.Close()
 	}
@@ -275,5 +275,5 @@ func (a *App) receiveRun(r io.Reader) (string, error) {
 	return s.Version, nil
 }
 
-// hostUpdatable: สลับรุ่นเองได้เฉพาะเมื่อติดตั้งแบบสองช่อง และเจ้าของเครื่องไม่ได้ปิดไว้
+// hostUpdatable: versions can only be switched when installed with two slots and not turned off by the machine's owner
 func hostUpdatable() bool { return hosted != nil && hosted.Slot != "" && hosted.WebUpdate }

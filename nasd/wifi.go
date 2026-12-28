@@ -20,12 +20,12 @@ import (
 	"unicode/utf8"
 )
 
-// Wi-Fi ของแบบ USB: จำเครือข่ายเดียว wpa_supplicant ดูแลการเชื่อมต่อ ส่วน IP ใช้โค้ดเดียวกับสายแลน (net.go)
-// บน Linux ที่มีอยู่แล้ว Wi-Fi เป็นเรื่องของเครื่องนั้น
+// Wi-Fi for the USB version: remembers one network. wpa_supplicant handles the connection, and the IP uses the same code as the LAN cable (net.go).
+// On an existing Linux, Wi-Fi belongs to that machine
 
 type WifiConfig struct {
 	SSID string `json:"ssid,omitempty"`
-	Pass string `json:"pass,omitempty"` // ว่าง = เครือข่ายเปิด
+	Pass string `json:"pass,omitempty"` // empty = open network
 }
 
 const (
@@ -36,15 +36,15 @@ const (
 
 func (c WifiConfig) check() error {
 	if c.SSID == "" || len(c.SSID) > 32 || strings.ContainsRune(c.SSID, 0) {
-		return errors.New("ชื่อ Wi-Fi ไม่ถูกต้อง")
+		return errors.New("Invalid Wi-Fi name")
 	}
 	if n := len(c.Pass); n > 0 && (n < 8 || n > 63) || strings.ContainsFunc(c.Pass, func(r rune) bool { return r < 32 || r > 126 }) {
-		return errors.New("รหัส Wi-Fi ต้องยาว 8-63 ตัว และเป็นตัวอักษรอังกฤษ ตัวเลข หรือเครื่องหมาย")
+		return errors.New("The Wi-Fi password must be 8-63 characters: English letters, numbers or symbols")
 	}
 	return nil
 }
 
-// wpa เขียนค่าของ wpa_supplicant ชื่อเครือข่ายเป็นเลขฐานสิบหก ส่วนรหัสอ่านถึงเครื่องหมายคำพูดตัวสุดท้ายของบรรทัด จึงแทรกบรรทัดใหม่ไม่ได้
+// wpa writes the wpa_supplicant config. The network name is in hex, and a password is read up to the last quote on the line, so no new line can be slipped in
 func (c WifiConfig) wpa() string {
 	s := "ctrl_interface=" + wifiDir + "\nap_scan=1\nsae_pwe=2\n"
 	if c.SSID == "" {
@@ -62,7 +62,7 @@ func isWifi(name string) bool {
 	return err == nil
 }
 
-// ownPort บอกว่าเป็นพอร์ตที่ TinyNAS ดูแลเอง ไม่ใช่ของเสมือนหรือที่ถูกรวมเข้าบริดจ์
+// ownPort: a port TinyNAS manages, not a virtual one or part of a bridge
 func ownPort(name string) bool {
 	dir := "/sys/class/net/" + name
 	if _, err := os.Stat(dir + "/device"); err != nil {
@@ -74,7 +74,7 @@ func ownPort(name string) bool {
 
 type wifiStatus struct {
 	Port   string `json:"port"`
-	SSID   string `json:"ssid"`  // ที่ตั้งไว้
+	SSID   string `json:"ssid"`  // the chosen one
 	State  string `json:"state"` // off, starting, joining, on, error
 	Detail string `json:"detail,omitempty"`
 	Signal int    `json:"signal,omitempty"` // dBm
@@ -84,18 +84,18 @@ type wifiNet struct {
 	SSID   string `json:"ssid"`
 	Signal int    `json:"signal"`
 	Open   bool   `json:"open"`
-	Usable bool   `json:"usable"` // แบบองค์กรและ WEP ใช้ไม่ได้
+	Usable bool   `json:"usable"` // enterprise networks and WEP don't work
 	bss    string
 }
 
 type Wifi struct {
 	extras *Extras
-	op     sync.Mutex // เปลี่ยนเครือข่ายทีละครั้ง
+	op     sync.Mutex // one network change at a time
 	mu     sync.Mutex
 	cfg    WifiConfig
 	port   string
-	fail   string // เหตุผลล่าสุดที่ต่อไม่ได้
-	broken string // เปิด wpa_supplicant ไม่ได้
+	fail   string // the last reason it couldn't connect
+	broken string // wpa_supplicant can't start
 }
 
 func (w *Wifi) current() (cfg WifiConfig, port string) {
@@ -120,7 +120,7 @@ func findWifi() string {
 	return ""
 }
 
-// run เปิด wpa_supplicant เมื่อมีการ์ด Wi-Fi โปรแกรมเองก็อยู่บน USB จนกว่าจะต้องใช้
+// run starts wpa_supplicant when there is a Wi-Fi card. The program itself also stays on the USB drive until needed
 func (w *Wifi) run(ctx context.Context) {
 	for wait := time.Second; ctx.Err() == nil; sleepCtx(ctx, wait) {
 		port := findWifi()
@@ -131,7 +131,7 @@ func (w *Wifi) run(ctx context.Context) {
 			continue
 		}
 		err := w.supplicant(ctx, port)
-		if ctx.Err() != nil || findWifi() != port { // ถอดการ์ดออก
+		if ctx.Err() != nil || findWifi() != port { // the card was removed
 			continue
 		}
 		logf("wifi: %v", err)
@@ -151,7 +151,7 @@ func (w *Wifi) supplicant(ctx context.Context, port string) error {
 			return err
 		}
 		if len(left) > 0 {
-			return errors.New("ไม่มี wpa_supplicant บน USB")
+			return errors.New("wpa_supplicant is missing on the USB drive")
 		}
 	}
 	if err := os.MkdirAll(wifiDir, 0700); err != nil {
@@ -161,7 +161,7 @@ func (w *Wifi) supplicant(ctx context.Context, port string) error {
 	if err := os.WriteFile(wifiConf, []byte(cfg.wpa()), 0600); err != nil {
 		return err
 	}
-	os.Remove(filepath.Join(wifiDir, port)) // socket ที่ค้างจากครั้งก่อนทำให้เปิดไม่ขึ้น
+	os.Remove(filepath.Join(wifiDir, port)) // a socket left from last time keeps it from starting
 	log := tailBuffer{max: 4 << 10}
 	cmd := exec.CommandContext(ctx, wifiBin, "-i", port, "-D", "nl80211", "-c", wifiConf)
 	cmd.Stdout, cmd.Stderr = &log, &log
@@ -196,14 +196,14 @@ func writeProgram(dst string, r io.Reader) error {
 	return os.Rename(dst+".tmp", dst)
 }
 
-// ---- คุยกับ wpa_supplicant ----
+// ---- talking to wpa_supplicant ----
 
 var wifiSeq struct {
 	sync.Mutex
 	n int
 }
 
-// wpaDial ต่อ socket ควบคุม ฝั่งเราต้องมีชื่อของตัวเองเพื่อให้ตอบกลับได้
+// wpaDial connects to the control socket. Our side needs its own name so it can be answered
 func wpaDial(port string) (*net.UnixConn, error) {
 	wifiSeq.Lock()
 	wifiSeq.n++
@@ -225,7 +225,7 @@ func wpaClose(c *net.UnixConn) {
 func wpaAsk(port, cmd string) (string, error) {
 	c, err := wpaDial(port)
 	if err != nil {
-		return "", errors.New("Wi-Fi ยังไม่พร้อม")
+		return "", errors.New("Wi-Fi isn't ready yet")
 	}
 	defer wpaClose(c)
 	c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -239,7 +239,7 @@ func wpaAsk(port, cmd string) (string, error) {
 	}
 	s := string(b[:n])
 	if strings.HasPrefix(s, "FAIL") {
-		return s, errors.New("Wi-Fi ไม่รับคำสั่ง " + cmd)
+		return s, errors.New("Wi-Fi rejected the command " + cmd)
 	}
 	return s, nil
 }
@@ -254,17 +254,17 @@ func wpaFields(s string) map[string]string {
 	return m
 }
 
-// wifiFailure แปลเหตุการณ์ของ wpa_supplicant เป็นเหตุผลที่ผู้ใช้แก้ได้ ok = เหตุการณ์นี้เปลี่ยนสถานะ
+// wifiFailure turns a wpa_supplicant event into a reason the user can fix. ok = this event changes the state
 func wifiFailure(ev string) (why string, ok bool) {
 	switch {
 	case strings.Contains(ev, "CTRL-EVENT-CONNECTED"):
 		return "", true
 	case strings.Contains(ev, "reason=WRONG_KEY"):
-		return "รหัส Wi-Fi ไม่ถูกต้อง", true
+		return "Wrong Wi-Fi password", true
 	case strings.Contains(ev, "CTRL-EVENT-SSID-TEMP-DISABLED"), strings.Contains(ev, "CTRL-EVENT-ASSOC-REJECT"):
-		return "เราเตอร์ไม่รับการเชื่อมต่อ ตรวจรหัส Wi-Fi", true
+		return "The router refused the connection. Check the Wi-Fi password", true
 	case strings.Contains(ev, "CTRL-EVENT-NETWORK-NOT-FOUND"):
-		return "ไม่พบเครือข่ายชื่อนี้ในระยะ", true
+		return "This network can't be found nearby", true
 	}
 	return "", false
 }
@@ -295,7 +295,7 @@ func (w *Wifi) events(port string, done chan struct{}) {
 		}
 		if why, ok := wifiFailure(string(b[:n])); ok {
 			w.mu.Lock()
-			if why == "" || w.fail == "" || !strings.HasPrefix(why, "ไม่พบ") { // หาไม่เจอหลังรหัสผิด: รหัสผิดคือสาเหตุ
+			if why == "" || w.fail == "" || !strings.HasPrefix(why, "This network can't") { // not found after a wrong password: the password is the cause
 				w.fail = why
 			}
 			w.mu.Unlock()
@@ -332,7 +332,7 @@ func (w *Wifi) status() *wifiStatus {
 	return s
 }
 
-// unescapeSSID แปลงชื่อที่ wpa_supplicant พิมพ์แบบ \xNN กลับ ชื่อภาษาไทยมาแบบนี้
+// unescapeSSID turns names printed by wpa_supplicant as \xNN back. Thai names come this way
 func unescapeSSID(s string) string {
 	var out []byte
 	for i := 0; i < len(s); i++ {
@@ -364,7 +364,7 @@ func unescapeSSID(s string) string {
 	return string(out)
 }
 
-// parseScan อ่าน SCAN_RESULTS: bssid, ความถี่, สัญญาณ, flags, ชื่อ เครือข่ายชื่อเดียวกันเหลือตัวที่แรงที่สุด
+// parseScan reads SCAN_RESULTS: bssid, frequency, signal, flags, name. Of networks with the same name the strongest stays
 func parseScan(s string) []wifiNet {
 	best := map[string]wifiNet{}
 	for _, l := range strings.Split(s, "\n") {
@@ -400,16 +400,16 @@ func parseScan(s string) []wifiNet {
 func (w *Wifi) scan() ([]wifiNet, error) {
 	_, port := w.current()
 	if port == "" {
-		return nil, errors.New("ไม่พบการ์ด Wi-Fi")
+		return nil, errors.New("No Wi-Fi card found")
 	}
 	c, err := wpaDial(port)
 	if err != nil {
-		return nil, errors.New("Wi-Fi ยังไม่พร้อม รอสักครู่")
+		return nil, errors.New("Wi-Fi isn't ready yet. Wait a moment")
 	}
 	defer wpaClose(c)
 	c.SetDeadline(time.Now().Add(12 * time.Second))
 	c.Write([]byte("ATTACH"))
-	c.Write([]byte("SCAN")) // ถ้ากำลังสแกนอยู่แล้วจะตอบ FAIL-BUSY ผลของรอบนั้นใช้ได้เหมือนกัน
+	c.Write([]byte("SCAN")) // if a scan is already running it answers FAIL-BUSY, and the results of that one are just as good
 	for b := make([]byte, 4096); ; {
 		n, err := c.Read(b)
 		if err != nil || strings.Contains(string(b[:n]), "CTRL-EVENT-SCAN-RESULTS") || strings.Contains(string(b[:n]), "CTRL-EVENT-SCAN-FAILED") {
@@ -423,7 +423,7 @@ func (w *Wifi) scan() ([]wifiNet, error) {
 	return parseScan(s), nil
 }
 
-// use เปลี่ยนเครือข่ายของตัวที่รันอยู่
+// use changes the network of the running one
 func (w *Wifi) use(c WifiConfig) error {
 	w.mu.Lock()
 	w.cfg, w.fail = c, ""
@@ -439,7 +439,7 @@ func (w *Wifi) use(c WifiConfig) error {
 	return err
 }
 
-// join ลองเครือข่ายใหม่จนต่อได้จริงก่อนให้บันทึก ถ้าไม่ได้จะกลับไปใช้ของเดิม
+// join tries a new network until it really connects, and only then it may be saved. Otherwise the old one comes back
 func (w *Wifi) join(c WifiConfig, limit time.Duration) error {
 	if err := c.check(); err != nil {
 		return err
@@ -448,24 +448,24 @@ func (w *Wifi) join(c WifiConfig, limit time.Duration) error {
 	defer w.op.Unlock()
 	old, port := w.current()
 	if port == "" {
-		return errors.New("ไม่พบการ์ด Wi-Fi")
+		return errors.New("No Wi-Fi card found")
 	}
 	if err := w.use(c); err != nil {
 		w.use(old)
 		return err
 	}
-	why := "ต่อ Wi-Fi ไม่ได้ภายในเวลา ลองย้ายเครื่องเข้าใกล้เราเตอร์"
+	why := "Couldn't connect to Wi-Fi in time. Try moving the NAS closer to the router"
 	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 		s := w.status()
 		if s == nil {
-			why = "การ์ด Wi-Fi หายไป"
+			why = "The Wi-Fi card was removed"
 			break
 		}
 		if s.State == "on" {
 			return nil
 		}
 		if s.Detail != "" {
-			if why = s.Detail; strings.HasPrefix(why, "รหัส") {
+			if why = s.Detail; strings.HasPrefix(why, "Wrong Wi-Fi") {
 				break
 			}
 		}
@@ -474,7 +474,7 @@ func (w *Wifi) join(c WifiConfig, limit time.Duration) error {
 	return errors.New(why)
 }
 
-// parseWifiFile อ่าน wifi.txt: บรรทัดแรกชื่อ บรรทัดสองรหัส
+// parseWifiFile reads wifi.txt: first line the name, second line the password
 func parseWifiFile(b []byte) (c WifiConfig, err error) {
 	s := strings.TrimPrefix(string(b), "\ufeff")
 	var l []string
@@ -492,8 +492,8 @@ func parseWifiFile(b []byte) (c WifiConfig, err error) {
 	return c, c.check()
 }
 
-// wifiFromUSB คือทางตั้ง Wi-Fi ให้เครื่องที่ไม่มีสายแลนเลย: วาง wifi.txt บน USB แล้วบูต
-// ไฟล์ถูกลบหลังอ่าน รหัสไปอยู่ในไฟล์ตั้งค่าแทน
+// wifiFromUSB sets up Wi-Fi on a machine without any LAN cable: put wifi.txt on the USB drive and boot.
+// The file is deleted after reading, and the password moves to the settings file
 func wifiFromUSB(c *Config) {
 	files, _ := filepath.Glob(bootDir + "/[wW][iI][fF][iI].[tT][xX][tT]*")
 	if len(files) == 0 {
@@ -542,7 +542,7 @@ func (a *App) wifiRoutes(m *http.ServeMux, body func(http.ResponseWriter, *http.
 	})
 }
 
-// setWifi ชื่อว่าง = เลิกใช้ ไม่ถือ a.op ระหว่างรอต่อ เพราะอาจนานครึ่งนาที
+// setWifi: empty name = stop using it. a.op isn't held while connecting, because that can take half a minute
 func (a *App) setWifi(c WifiConfig) error {
 	old, _ := a.wifi.current()
 	if c.SSID != "" {
@@ -558,7 +558,7 @@ func (a *App) setWifi(c WifiConfig) error {
 		}
 		return err
 	}
-	if c.SSID == "" { // ให้คำตอบออกไปก่อน ผู้ใช้อาจเปิดหน้าเว็บผ่าน Wi-Fi นี้
+	if c.SSID == "" { // let the answer go out first, the user may have the page open over this Wi-Fi
 		time.AfterFunc(time.Second, func() { a.wifi.use(c) })
 	}
 	return nil

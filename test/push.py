@@ -1,4 +1,4 @@
-"""ของจำลองสำหรับชุด app: บริการ Web Push ที่ถอดรหัสและตรวจลายเซ็นด้วยไลบรารีอีกตัว และ CA แบบ ACME (Pebble)"""
+"""Fakes for the app suite: a Web Push service that decrypts and checks signatures with another library, and an ACME CA (Pebble)"""
 import base64, http.server, json, os, subprocess, threading, time, urllib.request, ssl
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -43,7 +43,7 @@ class PushService:
     def close(self): self.s.shutdown(); self.s.server_close()
 
 class Pebble:
-    """เซิร์ฟเวอร์ ACME ของ Let's Encrypt สำหรับทดสอบ ข้ามเฉพาะการไปอ่าน DNS จริง"""
+    """The ACME server of Let's Encrypt for testing. Skips only the real DNS lookup"""
     def __init__(self, work):
         os.makedirs(work); self.logf = work + "/pebble.log"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2", "-subj", "/CN=10.0.2.2", "-addext", "subjectAltName=IP:10.0.2.2,DNS:localhost",

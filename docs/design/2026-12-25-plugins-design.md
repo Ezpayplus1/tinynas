@@ -1,21 +1,21 @@
-# TinyNAS 0.7.0: ปลั๊กอิน
+# TinyNAS 0.7.0: plugins
 
-## เป้าหมาย
-เพิ่มความสามารถที่ NAS บ้านต้องใช้ โดยคนที่ไม่ใช้ไม่เสียแรม ไม่เสียพื้นที่ใน USB และไม่มีพอร์ตเปิดเพิ่ม
+## Goal
+Add what a home NAS needs, without costing memory, USB space or open ports for people who don't use it
 
-## แนวทางที่พิจารณา
-1. **แพ็กเกจของตัวเองที่รันในกล่องของ nasd (เลือก)**: ใช้ namespace และ cgroup ของเคอร์เนลตรง ๆ ไม่มีโปรแกรมเพิ่มในอิมเมจ
-   แลกกับต้องแพ็กโปรแกรมให้เอง ใช้แอปจากที่อื่นตรง ๆ ไม่ได้
-2. Docker หรือ containerd: มีแอปให้เลือกมาก แต่เพิ่มอิมเมจและแรมหลายเท่าของทั้งระบบ
-3. ฝังทุกอย่างใน nasd: ง่ายที่สุด แต่บั๊กในส่วนเสริมจะพาทั้ง NAS ล้มและถึงข้อมูลทั้งหมด
+## Approaches considered
+1. **Our own packages, run in a sandbox by nasd (chosen)**: uses the kernel's namespaces and cgroups directly, with no extra program in the image.
+   In exchange we must package programs ourselves and can't use apps from elsewhere as they are
+2. Docker or containerd: many apps to choose from, but the image and memory become several times larger than the whole system
+3. Build everything into nasd: the simplest, but a bug in an extra would bring down the whole NAS and reach all data
 
-## การตัดสินใจ
-- ปลั๊กอินและข้อมูลของมันอยู่ในพูล เป็น subvolume แยก จุดกู้คืนจึงไม่เก็บฐานข้อมูลของปลั๊กอิน และย้ายดิสก์ไปเครื่องใหม่ได้ทั้งชุด
-- nasd ถือพอร์ตเว็บและตรวจสิทธิ์แทน ปลั๊กอินได้แค่ unix socket จึงไม่เห็นรหัสหรือคุกกี้ และไม่ต้องทำระบบเข้าสู่ระบบเอง
-- แชร์หาย = หยุดปลั๊กอิน ไม่ให้โปรแกรมซิงก์หรือสำรองเข้าใจว่าไฟล์ถูกลบทั้งหมด
-- รุ่นใหม่ที่ขอสิทธิ์เพิ่มถูกปิดไว้จนกว่าผู้ดูแลจะยืนยัน
-- เมื่อดิสก์หายหนึ่งลูก ปลั๊กอินหยุดทั้งหมด การเก็บไฟล์มาก่อน
-- แรมไม่พอ ปลั๊กอินถูกฆ่าก่อนระบบหลัก
+## Decisions
+- Plugins and their data are in the pool as separate subvolumes. Restore points don't keep plugin databases, and moving the disks to a new machine moves everything
+- nasd holds the web ports and checks access. A plugin only gets a unix socket, so it never sees passwords or cookies and needs no sign-in of its own
+- A missing share stops the plugin, so that a sync or backup program never thinks all files were deleted
+- A new version that asks for more rights stays off until the admin confirms
+- When one disk is missing, all plugins stop. Keeping files safe comes first
+- When memory runs out, plugins are killed before the main system
 
-## ไม่ทำในรุ่นนี้
-ร้านปลั๊กอิน, อัปเดตปลั๊กอินเอง, ลายเซ็นแพ็กเกจ, ปลั๊กอินที่คุยกันเอง
+## Not in this version
+A plugin store, automatic plugin updates, package signatures, plugins that talk to each other

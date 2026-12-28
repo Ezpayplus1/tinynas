@@ -13,24 +13,24 @@ import (
 func TestExpired(t *testing.T) {
 	base := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	var s []time.Time
-	for i := range 24 * 60 { // ทุกชั่วโมง 60 วัน
+	for i := range 24 * 60 { // every hour for 60 days
 		s = append(s, base.Add(-time.Duration(i)*time.Hour))
 	}
 	gone := expired(s)
-	if left := len(s) - len(gone); left != keepHourly+keepDaily-2 { // สองวันแรกนับซ้อนกับรายชั่วโมง
+	if left := len(s) - len(gone); left != keepHourly+keepDaily-2 { // the first two days count the same as the hourly ones
 		t.Fatal(left)
 	}
 	if slices.Contains(gone, s[0]) || slices.Contains(gone, s[23]) {
-		t.Fatal("จุดล่าสุดต้องอยู่")
+		t.Fatal("the newest one must stay")
 	}
-	// นาฬิกาเพี้ยนไปอนาคต: จุดเดิมต้องไม่ถูกลบ
+	// the clock jumps to the future: old restore points must not be deleted
 	few := []time.Time{base.AddDate(9, 0, 0), base, base.Add(-time.Hour), base.AddDate(0, 0, -1)}
 	if g := expired(few); len(g) != 0 {
 		t.Fatal(g)
 	}
 }
 
-// ลบไฟล์ผิดตอน 10:10 แล้วกดสร้างจุดรัว ๆ จุดอัตโนมัติตอน 10:00 ที่ยังมีไฟล์ต้องไม่หาย
+// files deleted by mistake at 10:10, then many restore points made by hand. The automatic one from 10:00 that still has the files must stay
 func TestPanicSnapshotsKeepTheGoodOne(t *testing.T) {
 	good := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
 	for _, presses := range []int{3, 10, 200} {
@@ -39,7 +39,7 @@ func TestPanicSnapshotsKeepTheGoodOne(t *testing.T) {
 			s = append([]time.Time{good.Add(10*time.Minute + time.Duration(i)*time.Second)}, s...)
 		}
 		if g := expired(s); slices.Contains(g, good) || slices.Contains(g, good.Add(-time.Hour)) {
-			t.Errorf("กด %d ครั้งแล้วจุดที่ดีหาย", presses)
+			t.Errorf("after pressing %d times the good one is gone", presses)
 		}
 	}
 }
@@ -75,7 +75,7 @@ func TestBrowse(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	if _, _, err := browse(snap, live, "up"); err == nil {
-		t.Fatal("symlink ออกนอกแชร์ต้องไม่ได้")
+		t.Fatal("a symlink out of the share must fail")
 	}
 	for _, p := range []string{"..", "../x", "/etc", "a/../..", "a//b", "./a", "a/"} {
 		if _, err := cleanRel(p); err == nil {
@@ -91,14 +91,14 @@ func TestRestoreNeverOverwrites(t *testing.T) {
 		t.Error(got)
 	}
 	got, _ := restoreTarget(live, "docs", "sub/changed", label, false)
-	if got != "sub/changed (กู้คืน 2026-12-24 22.00)" {
+	if got != "sub/changed (restored 2026-12-24 22.00)" {
 		t.Error(got)
 	}
 	os.WriteFile(l+"/"+got, nil, 0600)
 	if again, _ := restoreTarget(live, "docs", "sub/changed", label, false); again == got || again == "" {
 		t.Error(again)
 	}
-	if got, _ := restoreTarget(live, "docs", ".", label, true); got != "docs (กู้คืน 2026-12-24 22.00)" {
+	if got, _ := restoreTarget(live, "docs", ".", label, true); got != "docs (restored 2026-12-24 22.00)" {
 		t.Error(got)
 	}
 	if n := restoreName(strings.Repeat("ก", 84)+".jpg", label, false, 0); len(n) > 255 || !strings.HasSuffix(n, ".jpg") || strings.ContainsRune(n, '\uFFFD') {
@@ -130,10 +130,10 @@ func TestJudge(t *testing.T) {
 	}
 }
 
-// หลังถอดพูลแล้ว รอบดูแลที่ค้างอยู่ต้องไม่เขียนลงโฟลเดอร์เปล่าใต้พูล
+// after the pool is unmounted, a care round still running must not write into the empty folder under it
 func TestNothingWritesAfterPoolCloses(t *testing.T) {
 	if _, err := os.Lstat(poolState); err == nil {
-		t.Skip("มี " + poolState + " อยู่แล้ว")
+		t.Skip("" + poolState + " already there")
 	}
 	t.Cleanup(func() { os.RemoveAll(poolState) })
 	a := &App{}
@@ -143,7 +143,7 @@ func TestNothingWritesAfterPoolCloses(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	for _, d := range []string{poolState, snapDir} {
 		if _, err := os.Lstat(d); err == nil {
-			t.Errorf("%s ถูกเขียนหลังถอดพูล", d)
+			t.Errorf("%s was written after the pool was unmounted", d)
 		}
 	}
 }
@@ -155,7 +155,7 @@ func TestParseScrub(t *testing.T) {
 	}
 	now := time.Now()
 	if (ScrubStatus{Last: now.Add(-29 * 24 * time.Hour)}).due(now) || !(ScrubStatus{Last: now.Add(-31 * 24 * time.Hour)}).due(now) || !(ScrubStatus{Last: now.AddDate(5, 0, 0)}).due(now) {
-		t.Fatal("กำหนดเวลา")
+		t.Fatal("scheduled")
 	}
 }
 

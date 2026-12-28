@@ -27,7 +27,7 @@ func TestDAV(t *testing.T) {
 		t.Helper()
 		r, _ := http.NewRequest(method, ts.URL+(&url.URL{Path: p}).EscapedPath(), strings.NewReader(body))
 		r.Header.Set("X-Tinynas-User", "ann")
-		r.Header.Set("X-Tinynas-Shares", url.QueryEscape(`["รูป"]`))
+		r.Header.Set("X-Tinynas-Shares", url.QueryEscape("[\"รูป\"]"))
 		for i := 0; i < len(hdr); i += 2 {
 			r.Header.Set(hdr[i], hdr[i+1])
 		}
@@ -43,31 +43,31 @@ func TestDAV(t *testing.T) {
 		t.Helper()
 		c, b := do(method, p, body, hdr...)
 		if c != code {
-			t.Errorf("%s %s = %d ต้องเป็น %d: %s", method, p, c, code, b)
+			t.Errorf("%s %s = %d must be %d: %s", method, p, c, code, b)
 		}
 		return b
 	}
 	dest := func(p string) string { return ts.URL + (&url.URL{Path: p}).EscapedPath() }
 
 	if b := want(207, "PROPFIND", "/", "", "Depth", "1"); !strings.Contains(b, url.PathEscape("รูป")) || strings.Contains(b, url.PathEscape("ลับ")) || !strings.Contains(b, "quota-available-bytes") {
-		t.Error("รายชื่อแชร์", b)
+		t.Error("list of shares", b)
 	}
 	want(403, "PROPFIND", "/", "", "Depth", "infinity")
 	for _, m := range []string{"GET", "PROPFIND", "DELETE"} {
 		if c, b := do(m, "/ลับ/x", ""); c != 404 && c != 405 || strings.Contains(b, "secret") {
-			t.Error("เข้าแชร์ที่ไม่มีสิทธิ์", m, c, b)
+			t.Error("entered a share without access", m, c, b)
 		}
 	}
 	if b, _ := os.ReadFile(base + "/ลับ/x"); string(b) != "secret" {
-		t.Fatal("ไฟล์ในแชร์ที่ไม่มีสิทธิ์ถูกแตะ")
+		t.Fatal("a file in a share without access was touched")
 	}
 	if _, b := do("GET", "/รูป/link", ""); strings.Contains(b, "outside") {
-		t.Error("ตามลิงก์ออกนอกแชร์")
+		t.Error("followed a link out of the share")
 	}
 	want(201, "MKCOL", "/รูป/2026", "")
 	want(201, "PUT", "/รูป/2026/a.jpg", "one", "X-OC-Mtime", "1700000000")
 	if fi, err := os.Stat(base + "/รูป/2026/a.jpg"); err != nil || !fi.ModTime().Equal(time.Unix(1700000000, 0)) {
-		t.Error("วันที่ของรูป", err)
+		t.Error("date of the photo", err)
 	}
 	want(201, "PUT", "/รูป/2026/a.jpg", "two")
 	if b := want(200, "GET", "/รูป/2026/a.jpg", ""); b != "two" {
@@ -81,20 +81,20 @@ func TestDAV(t *testing.T) {
 	want(201, "COPY", "/รูป/b.jpg", "", "Destination", dest("/รูป/c.jpg"))
 	for _, d := range []string{"/ลับ/b.jpg", "/b.jpg"} {
 		if c, _ := do("MOVE", "/รูป/b.jpg", "", "Destination", dest(d)); c < 400 {
-			t.Error("ย้ายไปที่ห้าม", d, c)
+			t.Error("moved to a forbidden place", d, c)
 		}
 	}
 	for _, p := range []string{"/รูป", "/"} {
 		if c, _ := do("DELETE", p, ""); c < 400 {
-			t.Error("ลบตัวแชร์ได้", p, c)
+			t.Error("could delete the share itself", p, c)
 		}
 	}
 	if b, _ := os.ReadFile(base + "/รูป/c.jpg"); string(b) != "two" {
-		t.Error("ไฟล์หลังพยายามลบแชร์", string(b))
+		t.Error("file after trying to delete the share", string(b))
 	}
 	want(204, "DELETE", "/รูป/2026", "")
 	if c, _ := do("PUT", "/รูป/.tinynas-upload-x", "x"); c < 400 {
-		t.Error("เขียนชื่อที่สงวน")
+		t.Error("wrote a reserved name")
 	}
 }
 
@@ -117,8 +117,8 @@ func TestReadOnlyShare(t *testing.T) {
 		}
 		r, _ := http.NewRequest(method, esc(p), strings.NewReader(body))
 		r.Header.Set("X-Tinynas-User", "ann")
-		r.Header.Set("X-Tinynas-Shares", url.QueryEscape(`["งาน"]`))
-		r.Header.Set("X-Tinynas-Readonly", url.QueryEscape(`["ดู"]`))
+		r.Header.Set("X-Tinynas-Shares", url.QueryEscape("[\"งาน\"]"))
+		r.Header.Set("X-Tinynas-Readonly", url.QueryEscape("[\"ดู\"]"))
 		if r.Header.Set("Depth", "1"); dest != "" {
 			r.Header.Del("Depth")
 			r.Header.Set("Destination", esc(dest))
@@ -132,10 +132,10 @@ func TestReadOnlyShare(t *testing.T) {
 		return w.StatusCode, string(b)
 	}
 	if c, b := do("PROPFIND", "/", ""); c != 207 || !strings.Contains(b, url.PathEscape("ดู")) || !strings.Contains(b, url.PathEscape("งาน")) {
-		t.Error("ต้องเห็นทั้งสองแชร์", c, b)
+		t.Error("must see both shares", c, b)
 	}
 	if c, b := do("GET", "/ดู/a", ""); c != 200 || b != "ดู" {
-		t.Error("ต้องอ่านได้", c, b)
+		t.Error("must be readable", c, b)
 	}
 	for _, x := range [][3]string{{"PUT", "/ดู/a"}, {"PUT", "/ดู/new"}, {"PUT", "//ดู/./a"}, {"DELETE", "/ดู/a"}, {"DELETE", "/ดู/d"}, {"MKCOL", "/ดู/n"}, {"LOCK", "/ดู/new"}, {"PROPPATCH", "/ดู/a"},
 		{"MOVE", "/ดู/a", "/ดู/b"}, {"MOVE", "/ดู/a", "/งาน/b"}, {"MOVE", "/งาน/a", "/ดู/b"}, {"COPY", "/งาน/a", "/ดู/b"}, {"COPY", "/งาน/a", "/ดู/a"}, {"COPY", "/ดู/a", "/ดู/b"}} {
@@ -144,20 +144,20 @@ func TestReadOnlyShare(t *testing.T) {
 		}
 	}
 	if ents, _ := os.ReadDir(base + "/ดู"); len(ents) != 2 {
-		t.Error("แชร์ที่ดูได้อย่างเดียวถูกเปลี่ยน", ents)
+		t.Error("a view-only share was changed", ents)
 	}
 	if b, _ := os.ReadFile(base + "/ดู/a"); string(b) != "ดู" {
-		t.Error("ไฟล์ถูกเขียนทับ", string(b))
+		t.Error("a file was overwritten", string(b))
 	}
 	if b, _ := os.ReadFile(base + "/งาน/a"); string(b) != "งาน" {
-		t.Error("ต้นทางหาย", string(b))
+		t.Error("the source is gone", string(b))
 	}
 	if c, b := do("COPY", "/ดู/a", "/งาน/b"); c != 201 {
-		t.Error("คัดลอกออกมาได้", c, b)
+		t.Error("could copy out of it", c, b)
 	}
 }
 
-// สายหลุดกลางทางต้องไม่ทับไฟล์เดิม และไม่ทิ้งไฟล์ชั่วคราวไว้
+// a dropped connection must not overwrite the old file or leave a temporary file
 func TestBrokenUploadKeepsOld(t *testing.T) {
 	dir := t.TempDir()
 	os.Mkdir(dir+"/a", 0755)

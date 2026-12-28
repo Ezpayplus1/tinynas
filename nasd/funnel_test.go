@@ -30,7 +30,7 @@ func TestReadProxy(t *testing.T) {
 		t.Fatal(a, err)
 	}
 	if rest, _ := io.ReadAll(r); string(rest) != "TLS" {
-		t.Fatalf("กินข้อมูลที่ตามมา %q", rest)
+		t.Fatalf("ate the data that follows %q", rest)
 	}
 	if a, err := readProxy(strings.NewReader("PROXY TCP6 2001:db8::7 ::1 5 6\r\n")); err != nil || a.String() != "[2001:db8::7]:5" {
 		t.Fatal(a, err)
@@ -38,7 +38,7 @@ func TestReadProxy(t *testing.T) {
 	for _, s := range []string{"", "PROXY", "GET / HTTP/1.1\r\n", "PROXY UNKNOWN\r\n", "PROXY TCP4 1.2.3.4 1.1.1.1 5\r\n", "PROXY TCP4 ::1 1.1.1.1 5 6\r\n", "PROXY TCP6 1.2.3.4 ::1 5 6\r\n",
 		"PROXY TCP4 1.2.3.4 1.1.1.1 70000 6\r\n", "PROXY TCP4 1.2.3 1.1.1.1 5 6\r\n", "PROXY TCP6 fe80::1%eth0 ::1 5 6\r\n", "\x16\x03\x01" + strings.Repeat("x", 500), "PROXY TCP4 1.2.3.4 1.1.1.1 5 6\n"} {
 		if a, err := readProxy(strings.NewReader(s)); err == nil || a.IsValid() {
-			t.Errorf("ต้องปฏิเสธ %q", s)
+			t.Errorf("must refuse %q", s)
 		}
 	}
 }
@@ -53,16 +53,16 @@ func TestCanFunnel(t *testing.T) {
 	}
 	const p = "https://tailscale.com/cap/funnel-ports?ports="
 	if !canFunnel(caps("https", "funnel", p+"443,8443,10000")) || !canFunnel(caps("https", "funnel", p+"80,8000-10000")) || !canFunnel(caps("https", "funnel", p+"443%2C8443%2C10000")) {
-		t.Fatal("ต้องใช้ได้")
+		t.Fatal("must work")
 	}
 	for _, c := range [][]string{{}, {"https", "funnel"}, {"https", p + "8443,10000"}, {"funnel", p + "8443,10000"}, {"https", "funnel", p + "8443"}, {"https", "funnel", p + "1-2,x"}} {
 		if canFunnel(caps(c...)) {
-			t.Error("ต้องใช้ไม่ได้", c)
+			t.Error("must not work", c)
 		}
 	}
 }
 
-// ค่าของเจ้าของเครื่องใน Tailscale ต้องอยู่ครบไม่ว่าเปิดหรือปิดเว็บสาธารณะ
+// the owner's own Tailscale settings must all remain, whether the public website is on or off
 func TestPlanFunnel(t *testing.T) {
 	free := func(uint16) bool { return false }
 	parse := func(s string) (m map[string]any) {
@@ -87,7 +87,7 @@ func TestPlanFunnel(t *testing.T) {
 		{`{"TCP":{` + mine + `},"AllowFunnel":{"old:8443":true}}`, true, free, 8443, `{"TCP":{` + mine + `},"AllowFunnel":{"n:8443":true}}`},
 		{`{"TCP":{"8443":{"HTTPS":true}}}`, true, free, 10000, `{"TCP":{"8443":{"HTTPS":true},"10000":{"TCPForward":"127.0.0.1:41643","ProxyProtocol":1}},"AllowFunnel":{"n:10000":true}}`},
 		{`{}`, true, func(p uint16) bool { return p == 8443 }, 10000, `{"TCP":{"10000":{"TCPForward":"127.0.0.1:41643","ProxyProtocol":1}},"AllowFunnel":{"n:10000":true}}`},
-		// ลิงก์ที่แจกแล้วไม่ย้ายพอร์ต แม้พอร์ตแรกจะว่างขึ้นมา
+		// a link already given out doesn't change its port, even when the first port becomes free
 		{`{"TCP":{"10000":{"TCPForward":"127.0.0.1:41643","ProxyProtocol":1}},"AllowFunnel":{"n:10000":true}}`, true, free, 10000, `{"TCP":{"10000":{"TCPForward":"127.0.0.1:41643","ProxyProtocol":1}},"AllowFunnel":{"n:10000":true}}`},
 		{`{"TCP":{` + mine + `},"AllowFunnel":{"n:8443":true}}`, false, free, 0, `{}`},
 	} {
@@ -95,12 +95,12 @@ func TestPlanFunnel(t *testing.T) {
 		port, err := planFunnel(m, c.on, "n", c.busy)
 		if err != nil || port != c.port || !reflect.DeepEqual(m, parse(c.to)) {
 			b, _ := json.Marshal(m)
-			t.Errorf("ข้อ %d: %d %v\nได้ %s\nต้องได้ %s", i, port, err, b, c.to)
+			t.Errorf("case %d: %d %v\ngot %s\nwant %s", i, port, err, b, c.to)
 		}
 	}
 	m := parse(`{"TCP":{"8443":{"HTTPS":true}}}`)
 	if _, err := planFunnel(m, true, "n", func(p uint16) bool { return p == 10000 }); err == nil || !reflect.DeepEqual(m, parse(`{"TCP":{"8443":{"HTTPS":true}}}`)) {
-		t.Error("พอร์ตเต็มต้องไม่แตะค่าเดิม", err, m)
+		t.Error("with all ports taken the old value must not be touched", err, m)
 	}
 }
 
@@ -113,7 +113,7 @@ func TestPublicManifest(t *testing.T) {
 	}
 }
 
-// siteNAS เปิดประตูจริงบนพอร์ตสุ่ม หลังประตูคือปลั๊กอินที่ตอบสิ่งที่ได้รับกลับมา
+// siteNAS opens the real gate on a random port. Behind it is a plugin that answers with what it received
 type siteNAS struct {
 	*App
 	t    *testing.T
@@ -207,10 +207,10 @@ func TestPublicSite(t *testing.T) {
 	}
 	for _, s := range []string{"secret", "other", "eDp5", "admin", "10.0.0.1"} {
 		if strings.Contains(body, s) {
-			t.Error("หลุดไปถึงปลั๊กอิน", s, body)
+			t.Error("reached the plugin", s, body)
 		}
 	}
-	// หน้าของ NAS ไม่มีอยู่หลังประตูนี้ ทุกที่อยู่ไปที่ปลั๊กอิน
+	// the NAS pages don't exist behind this gate, every address goes to the plugin
 	for _, p := range []string{"/admin", "/api/state", "/files/api/list", "/setup"} {
 		if code, body := n.do("GET", p, "", ""); code != 200 || !strings.Contains(body, `"path":"`+p+`"`) {
 			t.Error(p, code, body)
@@ -228,13 +228,13 @@ func TestPublicSite(t *testing.T) {
 	}
 	start := time.Now()
 	if code, _ := n.do("GET", "/", "Content-Length: 100000\r\n", "x"); code != 413 || time.Since(start) > 3*time.Second {
-		t.Error("ส่งข้อมูลค้าง", code, time.Since(start))
+		t.Error("data left half sent", code, time.Since(start))
 	}
 	n.plugins.mu.Lock()
 	n.plugins.public.h = nil
 	n.plugins.mu.Unlock()
 	if code, _ := n.do("GET", "/", "", ""); code != 503 {
-		t.Error("ปลั๊กอินหยุด", code)
+		t.Error("plugin stopped", code)
 	}
 }
 
@@ -242,7 +242,7 @@ func TestPublicGate(t *testing.T) {
 	n := newSiteNAS(t)
 	if c, err := n.dial(""); err == nil {
 		c.Close()
-		t.Fatal("ไม่มีหัว PROXY ต้องต่อไม่ได้")
+		t.Fatal("must not connect without a PROXY header")
 	}
 	var open []*tls.Conn
 	defer func() {
@@ -260,18 +260,18 @@ func TestPublicGate(t *testing.T) {
 			}
 		}
 		if got != want {
-			t.Fatalf("%s เปิดได้ %d สาย ต้องได้ %d", from, got, want)
+			t.Fatalf("%s could open %d connections, want %d", from, got, want)
 		}
 	}
 	fill("203.0.113.9", gatePerIP)
 	fill("2001:db8::1", gatePerIP)
 	if _, err := n.dial("2001:db8::ffff"); err == nil {
-		t.Fatal("เปลี่ยนที่อยู่ใน /64 เดียวกันต้องนับเป็นคนเดิม")
+		t.Fatal("a new address in the same /64 must count as the same person")
 	}
 	fill("203.0.113.10", gatePerIP)
 	fill("203.0.113.11", gateConns-3*gatePerIP)
 	if _, err := n.dial("203.0.113.12"); err == nil {
-		t.Fatal("เกินเพดานรวม")
+		t.Fatal("over the total limit")
 	}
 	for _, c := range open {
 		c.Close()
@@ -282,12 +282,12 @@ func TestPublicGate(t *testing.T) {
 			c.Close()
 			break
 		} else if time.Now().After(end) {
-			t.Fatal("ปิดสายแล้วต้องคืนที่", err)
+			t.Fatal("closing a connection must give its place back", err)
 		}
 	}
 }
 
-// ดาวน์โหลดที่ช้าแต่ยังรับอยู่ต้องได้ครบ แม้นานกว่าเวลาที่ให้ส่งหัวคำขอ
+// a slow download that is still being read must finish, even if it takes longer than the time allowed for headers
 func TestPublicSlowDownload(t *testing.T) {
 	t.Parallel()
 	n := newSiteNAS(t)
@@ -329,11 +329,11 @@ func TestReachable(t *testing.T) {
 	other := newSiteNAS(t)
 	funnelTest = relay(t, other.addr)
 	if err := n.reachable(siteName, 8443); err == nil {
-		t.Fatal("ใบรับรองของเครื่องอื่นต้องไม่ผ่าน")
+		t.Fatal("a certificate for another machine must not pass")
 	}
 }
 
-// relay ทำแทน Tailscale: เติมหัว PROXY แล้วส่งต่อ
+// relay does what Tailscale does: adds the PROXY header and passes on
 func relay(t *testing.T, to string) string {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -359,7 +359,7 @@ func relay(t *testing.T, to string) string {
 	return l.Addr().String()
 }
 
-// tailscaled จำลอง: เก็บค่าที่ส่งไป รุ่นเก่าไม่รู้จัก ProxyProtocol จึงทิ้งช่องนั้นเงียบ ๆ
+// a fake tailscaled that keeps the settings it gets. Old versions don't know ProxyProtocol and drop that field silently
 func fakeTailscaled(t *testing.T, old bool, start string) (now func() string, posts *int) {
 	conf, posts := start, new(int)
 	l, err := net.Listen("unix", filepath.Join(t.TempDir(), "ts.sock"))
@@ -393,7 +393,7 @@ func TestApplyFunnel(t *testing.T) {
 		}
 	}
 	if *posts != 1 {
-		t.Error("ค่าเดิมต้องไม่เขียนซ้ำ", *posts)
+		t.Error("the same value must not be written again", *posts)
 	}
 	for range 2 {
 		if _, err := a.applyFunnel(false, "n"); err != nil {
@@ -405,11 +405,11 @@ func TestApplyFunnel(t *testing.T) {
 	}
 	const theirs = `{"TCP":{"5432":{"TCPForward":"127.0.0.1:5432"}}}`
 	now, _ = fakeTailscaled(t, true, theirs)
-	if _, err := a.applyFunnel(true, "n"); err == nil || !strings.Contains(err.Error(), "เก่าเกินไป") || now() != theirs {
-		t.Error("รุ่นเก่าต้องบอกให้อัปเดตและไม่ทิ้งอะไรไว้", err, now())
+	if _, err := a.applyFunnel(true, "n"); err == nil || !strings.Contains(err.Error(), "too old") || now() != theirs {
+		t.Error("an old version must ask for an update and leave nothing behind", err, now())
 	}
 	a.closing.Store(true)
 	if _, err := a.applyFunnel(true, "n"); err == nil {
-		t.Error("กำลังปิดต้องไม่เปิดใหม่")
+		t.Error("must not open again while closing")
 	}
 }

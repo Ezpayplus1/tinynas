@@ -1,4 +1,4 @@
-ปรับขนาดหน้าต่างระหว่างพิมพ์แล้วบรรทัดที่พิมพ์ค้างต้องไม่หาย (บนมือถือเกิดทุกครั้งที่แป้นพิมพ์ขึ้น)
+Resizing the window while typing must not lose the unfinished line (on phones this happens every time the keyboard opens)
 
 --- a/libbb/lineedit.c
 +++ b/libbb/lineedit.c

@@ -39,7 +39,7 @@ func TestCheckTargets(t *testing.T) {
 		{pick("sdb:9"), "sdb"}, {pick("sdz:1"), "sdz"}, {pick("sdb:2", "sdb:2"), "sdb sdb"}, {nil, ""}, {pick("sdb:2", "sdc:3"), "sdb"},
 	} {
 		if _, err := checkTargets(ds, c.want, c.confirm); err == nil {
-			t.Errorf("ต้องปฏิเสธ %+v %q", c.want, c.confirm)
+			t.Errorf("must refuse %+v %q", c.want, c.confirm)
 		}
 	}
 }
@@ -73,13 +73,13 @@ func TestDHCP(t *testing.T) {
 		t.Fatal(typ, l, err)
 	}
 	if _, _, err := parseDHCP(full, 8, mac); err == nil {
-		t.Fatal("xid ผิดต้องไม่รับ")
+		t.Fatal("a wrong xid must be refused")
 	}
-	for i := range full { // ข้อความขาดกลางต้องไม่ panic
+	for i := range full { // a message cut in the middle must not panic
 		parseDHCP(full[:i], 7, mac)
 	}
 	if _, _, err := parseDHCP(append(r, 53, 200, 1), 7, mac); err == nil {
-		t.Fatal("ความยาวเกินต้องไม่รับ")
+		t.Fatal("too long must be refused")
 	}
 }
 
@@ -106,6 +106,6 @@ func TestWipe(t *testing.T) {
 	}
 	got, _ := os.ReadFile(p)
 	if len(got) != len(b) || !allZero(got[:2<<20]) || !allZero(got[6<<20:]) || !bytes.Equal(got[2<<20:6<<20], b[2<<20:6<<20]) {
-		t.Error("ต้องล้างเฉพาะ 2 MB แรกและ 2 MB สุดท้าย")
+		t.Error("must wipe only the first 2 MB and the last 2 MB")
 	}
 }

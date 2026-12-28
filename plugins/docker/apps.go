@@ -22,13 +22,13 @@ import (
 	"tinynas-plugins/host"
 )
 
-// แอปหนึ่งตัวคือหนึ่งโฟลเดอร์ใน apps/ ที่มี compose.yaml กับ .env ข้อมูลที่แอปเก็บใน ./ อยู่ในโฟลเดอร์เดียวกัน
+// One app is one folder in apps/ with compose.yaml and .env. Data the app keeps in ./ is in the same folder
 
 const (
 	projectLabel = "com.docker.compose.project"
 	serviceLabel = "com.docker.compose.service"
 	dirLabel     = "com.docker.compose.project.working_dir"
-	portsLabel   = "tinynas.ports" // แอปแบบ network host ใช้บอกพอร์ตที่ให้เปิด
+	portsLabel   = "tinynas.ports" // apps with network host use it to say which ports to open
 )
 
 var (
@@ -39,8 +39,8 @@ var (
 
 type apps struct {
 	conf  host.Config
-	dir   string // จาก dockerd และจากที่นี่เห็นเป็นที่อยู่เดียวกัน
-	tool  string // โปรแกรม compose เปลี่ยนได้ตอนทดสอบ
+	dir   string // the same path from dockerd and from here
+	tool  string // the compose program can be changed in tests
 	d     *engineAPI
 	mu    sync.Mutex
 	jobs  map[string]*job
@@ -54,7 +54,7 @@ type job struct {
 	log  tail
 }
 
-// tail เก็บท้ายข้อความที่ compose พิมพ์
+// tail keeps the end of what compose prints
 type tail struct {
 	mu sync.Mutex
 	b  []byte
@@ -95,7 +95,7 @@ func (s *apps) compose(ctx context.Context, id string, args ...string) *exec.Cmd
 	return c
 }
 
-// plain ตัดหัวที่ compose ใส่มาให้ข้อความอ่านง่ายขึ้น
+// plain cuts the prefix compose adds, so messages are easier to read
 func plain(s string) string {
 	var out []string
 	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
@@ -110,17 +110,17 @@ func plain(s string) string {
 	return s
 }
 
-// project คือส่วนของ compose ที่แปลงแล้วที่ต้องตรวจ
+// project is the part of the converted compose file that has to be checked
 type project struct {
 	Services map[string]struct {
 		Volumes []struct{ Type, Source, Target string }
 	} `json:"services"`
 }
 
-// okPaths คือของในระบบที่คอนเทนเนอร์ขอใช้ได้ตามปกติ
+// okPaths are things of the system that containers may normally ask for
 var okPaths = []string{sock, "/var/run/docker.sock", "/dev", "/etc/localtime", "/etc/timezone", "/proc", "/sys"}
 
-// checkFolders ใช้ใน TinyNAS OS เท่านั้น ที่นั่นนอกจากโฟลเดอร์ของแอปกับแชร์แล้วทุกอย่างอยู่ในแรม
+// checkFolders is only used in TinyNAS OS. There everything except the app's folder and the shares is in memory
 func checkFolders(p project, appDir, sharesDir string, shares []string) error {
 	under := func(p, dir string) bool { return p == dir || strings.HasPrefix(p, dir+"/") }
 	for _, name := range slices.Sorted(func(yield func(string) bool) {
@@ -138,11 +138,11 @@ func checkFolders(p project, appDir, sharesDir string, shares []string) error {
 			if rest, ok := strings.CutPrefix(src, sharesDir+"/"); ok {
 				share, _, _ := strings.Cut(rest, "/")
 				if !slices.Contains(shares, share) {
-					return fmt.Errorf("ปลั๊กอิน Docker ยังไม่ได้รับอนุญาตให้ใช้แชร์ “%s” เลือกแชร์นี้ในการตั้งค่าปลั๊กอินก่อน", share)
+					return fmt.Errorf("The Docker plugin is not allowed to use the share “%s” yet. Choose this share in the plugin's settings first", share)
 				}
 				continue
 			}
-			return fmt.Errorf("%s ใช้โฟลเดอร์ %s ซึ่งไม่มีใน NAS เปลี่ยนเป็น ./ชื่อ เพื่อเก็บไว้กับแอป หรือ ${SHARES}/ชื่อแชร์ เพื่อใช้แชร์", name, v.Source)
+			return fmt.Errorf("%s uses the folder %s, which isn't in the NAS. Change it to ./name to keep it with the app, or ${SHARES}/share-name to use a share", name, v.Source)
 		}
 	}
 	return nil
@@ -156,14 +156,14 @@ func (s *apps) shareNames() []string {
 	return out
 }
 
-// check ให้ compose อ่านไฟล์ที่เพิ่งเขียน แล้วตรวจโฟลเดอร์ที่ขอ
+// check lets compose read the file just written, then checks the folders it asks for
 func (s *apps) check(ctx context.Context, id string) error {
 	var out, bad bytes.Buffer
 	c := s.compose(ctx, id, "config", "--format", "json")
 	c.Stdout, c.Stderr = &out, &bad
 	if err := c.Run(); err != nil {
 		if m := plain(bad.String()); m != "" {
-			return errors.New("ไฟล์ compose ใช้ไม่ได้: " + m)
+			return errors.New("The compose file can't be used: " + m)
 		}
 		return err
 	}
@@ -172,7 +172,7 @@ func (s *apps) check(ctx context.Context, id string) error {
 		return err
 	}
 	if len(p.Services) == 0 {
-		return errors.New("ไฟล์ compose ไม่มี services")
+		return errors.New("The compose file has no services")
 	}
 	if s.conf.Docker.Own {
 		return checkFolders(p, filepath.Join(s.dir, id), s.conf.Docker.Shares, s.shareNames())
@@ -180,33 +180,33 @@ func (s *apps) check(ctx context.Context, id string) error {
 	return nil
 }
 
-// save เขียนไฟล์แล้วตรวจ ถ้าใช้ไม่ได้จะคืนของเดิม
+// save writes the files and checks them. If they can't be used the old ones come back
 func (s *apps) save(ctx context.Context, id, compose, env string, create bool) (err error) {
 	if !appIDRe.MatchString(id) {
-		return errors.New("ชื่อแอปใช้ได้แค่ a-z 0-9 - _ ไม่เกิน 31 ตัว")
+		return errors.New("App names can only use a-z 0-9 - _ and up to 31 characters")
 	}
 	if len(compose) > 256<<10 || len(env) > 64<<10 || strings.TrimSpace(compose) == "" {
-		return errors.New("ไฟล์ compose ว่างหรือใหญ่เกินไป")
+		return errors.New("The compose file is empty or too large")
 	}
 	s.files.Lock()
 	defer s.files.Unlock()
 	at := filepath.Join(s.dir, id)
 	if create {
 		if _, err := os.Lstat(at); err == nil {
-			return errors.New("มีแอปชื่อนี้แล้ว")
+			return errors.New("An app with this name already exists")
 		}
 		l, err := s.d.containers(ctx)
 		if err != nil {
 			return err
 		}
 		if slices.ContainsFunc(l, func(c container) bool { return c.Labels[projectLabel] == id }) {
-			return errors.New("ใน Docker มีโปรเจกต์ชื่อนี้อยู่แล้ว ใช้ชื่ออื่น")
+			return errors.New("Docker already has a project with this name. Use another name")
 		}
 		if err := os.MkdirAll(at, 0755); err != nil {
 			return err
 		}
 	} else if _, err := os.Stat(at + "/compose.yaml"); err != nil {
-		return errors.New("ไม่พบแอปนี้")
+		return errors.New("This app can't be found")
 	}
 	files := map[string]string{at + "/compose.yaml": strings.ReplaceAll(compose, "\r\n", "\n"), at + "/.env": strings.ReplaceAll(env, "\r\n", "\n")}
 	old := map[string][]byte{}
@@ -233,25 +233,25 @@ func (s *apps) save(ctx context.Context, id, compose, env string, create bool) (
 	return s.check(ctx, id)
 }
 
-func writeFile(p string, b []byte) error { // .env มักมีรหัสผ่าน
+func writeFile(p string, b []byte) error { // .env often holds passwords
 	if err := os.WriteFile(p+".new", b, 0600); err != nil {
 		return err
 	}
 	return os.Rename(p+".new", p)
 }
 
-// ---- งานที่ใช้เวลา ----
+// ---- jobs that take time ----
 
 func (s *apps) start(id, kind string, f func(ctx context.Context, log *tail) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if j := s.jobs[id]; j != nil && j.Busy {
-		return errors.New("แอปนี้มีงานทำอยู่ รอให้เสร็จก่อน")
+		return errors.New("This app is busy. Wait for it to finish first")
 	}
 	j := &job{Kind: kind, Busy: true}
 	s.jobs[id] = j
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour) // อิมเมจใหญ่บนเน็ตช้า
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour) // big images on a slow connection
 		defer cancel()
 		err := f(ctx, &j.log)
 		s.mu.Lock()
@@ -277,23 +277,23 @@ func (s *apps) run(ctx context.Context, log *tail, id string, args ...string) er
 	return nil
 }
 
-// explain แปลข้อผิดพลาดที่เจอบ่อย
+// explain puts common errors in plain words
 func explain(l string) string {
 	for has, say := range map[string]string{
-		"address already in use":      "พอร์ตนี้มีโปรแกรมอื่นใช้อยู่ เปลี่ยนเลขพอร์ตด้านหน้า",
-		"port is already allocated":   "พอร์ตนี้มีคอนเทนเนอร์อื่นใช้อยู่ เปลี่ยนเลขพอร์ตด้านหน้า",
-		"no such host":                "NAS ต่ออินเทอร์เน็ตไม่ได้ หรือชื่อเซิร์ฟเวอร์ของอิมเมจผิด",
-		"pull access denied":          "ไม่พบอิมเมจนี้ หรือเป็นอิมเมจส่วนตัว",
-		"manifest unknown":            "ไม่พบอิมเมจรุ่นนี้",
-		"toomanyrequests":             "Docker Hub จำกัดจำนวนครั้ง รอสักพักแล้วลองใหม่",
-		"no space left on device":     "พื้นที่ใน NAS เต็ม",
-		"no matching manifest for":    "อิมเมจนี้ไม่มีแบบ x86-64",
-		"read-only file system":       "แอปขอสร้างโฟลเดอร์นอก NAS ใช้ ./ชื่อ หรือ ${SHARES}/ชื่อแชร์",
-		"Client.Timeout exceeded":     "ต่อเซิร์ฟเวอร์ของอิมเมจไม่ทันเวลา ลองใหม่อีกครั้ง",
-		"error gathering device info": "NAS ไม่มีอุปกรณ์ที่แอปนี้ขอใช้",
+		"address already in use":      "Another program is using this port. Change the first port number",
+		"port is already allocated":   "Another container is using this port. Change the first port number",
+		"no such host":                "The NAS can't reach the internet, or the image's server name is wrong",
+		"pull access denied":          "This image can't be found, or it is private",
+		"manifest unknown":            "This version of the image can't be found",
+		"toomanyrequests":             "Docker Hub limits the number of downloads. Wait a while and try again",
+		"no space left on device":     "The NAS is full",
+		"no matching manifest for":    "This image has no x86-64 version",
+		"read-only file system":       "The app wants to create a folder outside the NAS. Use ./name or ${SHARES}/share-name",
+		"Client.Timeout exceeded":     "The image's server took too long to answer. Try again",
+		"error gathering device info": "The NAS doesn't have the device this app asks for",
 	} {
 		if strings.Contains(l, has) {
-			return say + " (" + l + ")"
+			return say + "\n(" + l + ")"
 		}
 	}
 	return l
@@ -308,10 +308,10 @@ func (s *apps) up(ctx context.Context, log *tail, id string) error {
 
 func (s *apps) act(id, do string) error {
 	if !appIDRe.MatchString(id) {
-		return errors.New("ไม่พบแอปนี้")
+		return errors.New("This app can't be found")
 	}
 	if _, err := os.Stat(filepath.Join(s.dir, id)); err != nil {
-		return errors.New("ไม่พบแอปนี้")
+		return errors.New("This app can't be found")
 	}
 	switch do {
 	case "start":
@@ -326,15 +326,15 @@ func (s *apps) act(id, do string) error {
 			if err := s.up(ctx, log, id); err != nil || !s.conf.Docker.Own {
 				return err
 			}
-			return s.d.call(ctx, "POST", "/images/prune?"+filters("dangling", "true"), nil, nil) // รุ่นเก่าที่ไม่มีใครใช้แล้ว
+			return s.d.call(ctx, "POST", "/images/prune?"+filters("dangling", "true"), nil, nil) // old ones nobody uses any more
 		})
 	case "remove":
 		return s.start(id, do, func(ctx context.Context, log *tail) error { return s.remove(ctx, id) })
 	}
-	return errors.New("ไม่รู้จักคำสั่ง")
+	return errors.New("Unknown command")
 }
 
-// remove ลบผ่าน API โดยตรง ไฟล์ compose ที่เสียแล้วจึงยังลบได้
+// remove deletes directly through the API, so an app with a broken compose file can still be deleted
 func (s *apps) remove(ctx context.Context, id string) error {
 	mine, at := filters("label", projectLabel+"="+id), filepath.Join(s.dir, id)
 	var l []container
@@ -368,7 +368,7 @@ func (s *apps) remove(ctx context.Context, id string) error {
 	}
 	s.files.Lock()
 	defer s.files.Unlock()
-	if os.RemoveAll(at); exists(at) { // มีไฟล์ที่คอนเทนเนอร์สร้างด้วย root
+	if os.RemoveAll(at); exists(at) { // there are files a container made as root
 		return s.d.helper(ctx, s.dir, "rm", id)
 	}
 	return nil
@@ -376,20 +376,20 @@ func (s *apps) remove(ctx context.Context, id string) error {
 
 func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
 
-// ---- แบบฟอร์ม ----
+// ---- the form ----
 
 type form struct {
 	ID    string `json:"id"`
 	Image string `json:"image"`
-	Host  bool   `json:"host"`  // ใช้เครือข่ายของ NAS ตรง ๆ
-	Owner bool   `json:"owner"` // รันเป็นเจ้าของไฟล์ในแชร์
+	Host  bool   `json:"host"`  // uses the NAS network directly
+	Owner bool   `json:"owner"` // runs as the owner of the files in shares
 	Ports []struct {
 		Out   int    `json:"out"`
 		In    int    `json:"in"`
 		Proto string `json:"proto"`
 	} `json:"ports"`
 	Folders []struct {
-		Share string `json:"share"` // ว่าง = เก็บไว้กับแอป
+		Share string `json:"share"` // empty = kept with the app
 		Path  string `json:"path"`
 		In    string `json:"in"`
 		RO    bool   `json:"ro"`
@@ -400,7 +400,7 @@ type form struct {
 	} `json:"env"`
 }
 
-// quote ทำให้ข้อความเป็นค่าเดียวใน YAML เสมอ และไม่ให้ compose แปล $ ในค่าที่ผู้ใช้พิมพ์
+// quote always makes text a single YAML value, and keeps compose from replacing $ in what the user typed
 func quote(s string) string {
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)
@@ -411,10 +411,10 @@ func quote(s string) string {
 
 func (f form) compose(shares []string) (string, error) {
 	if !appIDRe.MatchString(f.ID) {
-		return "", errors.New("ชื่อแอปใช้ได้แค่ a-z 0-9 - _ ไม่เกิน 31 ตัว")
+		return "", errors.New("App names can only use a-z 0-9 - _ and up to 31 characters")
 	}
 	if !imageRe.MatchString(f.Image) {
-		return "", errors.New("ชื่ออิมเมจไม่ถูกต้อง ตัวอย่าง: jellyfin/jellyfin:latest")
+		return "", errors.New("Invalid image name. Example: jellyfin/jellyfin:latest")
 	}
 	var b strings.Builder
 	w := func(format string, a ...any) { fmt.Fprintf(&b, format+"\n", a...) }
@@ -428,10 +428,10 @@ func (f form) compose(shares []string) (string, error) {
 	w("    environment:\n      TZ: \"${TZ}\"\n      PUID: \"${PUID}\"\n      PGID: \"${PGID}\"")
 	for _, e := range f.Env {
 		if !envKeyRe.MatchString(e.Key) || strings.ContainsAny(e.Value, "\x00") {
-			return "", fmt.Errorf("ชื่อตัวแปร “%s” ใช้ไม่ได้", e.Key)
+			return "", fmt.Errorf("The variable name “%s” can't be used", e.Key)
 		}
 		if slices.Contains([]string{"TZ", "PUID", "PGID"}, e.Key) {
-			return "", fmt.Errorf("ตัวแปร %s ใส่ให้อยู่แล้ว", e.Key)
+			return "", fmt.Errorf("The variable %s is already set for you", e.Key)
 		}
 		w("      %s: %s", e.Key, quote(e.Value))
 	}
@@ -441,7 +441,7 @@ func (f form) compose(shares []string) (string, error) {
 			p.Out = p.In
 		}
 		if p.Out < 1 || p.Out > 65535 || p.In < 1 || p.In > 65535 || p.Proto != "tcp" && p.Proto != "udp" {
-			return "", errors.New("เลขพอร์ตต้องอยู่ระหว่าง 1-65535")
+			return "", errors.New("Port numbers must be between 1 and 65535")
 		}
 		ports = append(ports, fmt.Sprintf("      - \"%d:%d/%s\"", p.Out, p.In, p.Proto))
 		direct = append(direct, fmt.Sprintf("%d/%s", p.In, p.Proto))
@@ -455,20 +455,20 @@ func (f form) compose(shares []string) (string, error) {
 		w("    volumes:")
 		for _, v := range f.Folders {
 			if !path.IsAbs(v.In) || path.Clean(v.In) == "/" {
-				return "", errors.New("ที่อยู่ในแอปต้องขึ้นต้นด้วย / เช่น /config")
+				return "", errors.New("The path in the app must start with /, such as /config")
 			}
 			sub := strings.Trim(v.Path, "/")
 			if sub != "" && !filepath.IsLocal(sub) || strings.ContainsAny(v.Path+v.In, "\x00\n") {
-				return "", fmt.Errorf("ชื่อโฟลเดอร์ “%s” ใช้ไม่ได้", v.Path)
+				return "", fmt.Errorf("The folder name “%s” can't be used", v.Path)
 			}
 			src := quote("./" + sub)
 			if v.Share != "" {
 				if !slices.Contains(shares, v.Share) {
-					return "", fmt.Errorf("ปลั๊กอิน Docker ยังไม่ได้รับอนุญาตให้ใช้แชร์ “%s”", v.Share)
+					return "", fmt.Errorf("The Docker plugin is not allowed to use the share “%s” yet", v.Share)
 				}
 				src = `"${SHARES}` + quote("/" + path.Join(v.Share, sub))[1:]
 			} else if sub == "" {
-				return "", errors.New("ใส่ชื่อโฟลเดอร์ที่เก็บไว้กับแอปด้วย เช่น config")
+				return "", errors.New("Enter a name for the folder kept with the app, such as config")
 			}
 			w("      - type: bind\n        source: %s\n        target: %s\n        bind: {create_host_path: true}", src, quote(path.Clean(v.In)))
 			if v.RO {

@@ -30,10 +30,10 @@ func TestSite(t *testing.T) {
 		}
 	}
 	if c, _, l := get(s, "/empty?q=1"); c != 302 || l != "/empty/?q=1" {
-		t.Error("โฟลเดอร์", c, l)
+		t.Error("folder", c, l)
 	}
 	if _, _, l := get(s, "//evil.com/.."); strings.HasPrefix(l, "//") {
-		t.Error("พาออกนอกเว็บ", l)
+		t.Error("led out of the website", l)
 	}
 	for _, p := range []string{"/.env", "/.git/config", "/leak", "/none", "/empty/", "/a.css/", "/../../etc/passwd", "/.well-known/../.env"} {
 		if c, b, _ := get(s, p); c != 404 || strings.Contains(b, "secret") || strings.Contains(b, "root:") {
@@ -45,10 +45,10 @@ func TestSite(t *testing.T) {
 		t.Error("spa", c, b)
 	}
 	if c, _, _ := get(s, "/missing.js"); c != 404 {
-		t.Error("ไฟล์ที่หายใน spa", c)
+		t.Error("a missing file in an spa", c)
 	}
 	os.WriteFile(dir+"/404.html", []byte("mine"), 0644)
 	if c, b, _ := get(site{root, false}, "/none"); c != 404 || b != "mine" {
-		t.Error("404 ของเว็บ", c, b)
+		t.Error("the website's 404", c, b)
 	}
 }

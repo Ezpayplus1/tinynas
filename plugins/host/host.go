@@ -1,4 +1,4 @@
-// Package host คือสิ่งที่ปลั๊กอินใช้คุยกับ TinyNAS ภาษาอื่นทำเองได้ ดู docs/PLUGINS.md
+// Package host is what plugins use to talk to TinyNAS. Other languages can do it themselves, see docs/PLUGINS.md
 package host
 
 import (
@@ -27,14 +27,14 @@ type Share struct {
 type Config struct {
 	Settings map[string]string `json:"settings"`
 	Shares   []Share           `json:"shares"`
-	Docker   *Docker           `json:"docker"` // nil ถ้าไม่ได้ขอสิทธิ์ docker หรือ TinyNAS เก่ากว่า 0.11
+	Docker   *Docker           `json:"docker"` // nil if the docker right wasn't asked for or TinyNAS is older than 0.11
 }
 
 type Docker struct {
-	Own    bool   `json:"own"`    // ปลั๊กอินต้องเปิด dockerd เอง ไม่อย่างนั้นใช้ของเครื่องที่ /run/docker.sock
-	Data   string `json:"data"`   // ที่เก็บของปลั๊กอิน มองจาก dockerd
-	Shares string `json:"shares"` // โฟลเดอร์รวมของแชร์ มองจาก dockerd
-	UID    int    `json:"uid"`    // เจ้าของไฟล์ในแชร์
+	Own    bool   `json:"own"`    // the plugin must start dockerd itself, otherwise use the machine's at /run/docker.sock
+	Data   string `json:"data"`   // the plugin's storage as dockerd sees it
+	Shares string `json:"shares"` // the folder with all shares as dockerd sees it
+	UID    int    `json:"uid"`    // owner of the files in shares
 }
 
 func (c Config) Bool(key string) bool { return c.Settings[key] == "true" }
@@ -51,12 +51,12 @@ func Load() (c Config) {
 		err = json.Unmarshal(b, &c)
 	}
 	if err != nil {
-		log.Fatal("อ่านค่าไม่ได้: ", err)
+		log.Fatal("can't read the settings: ", err)
 	}
 	return c
 }
 
-// Serve เปิดหน้าเว็บบน socket ที่ TinyNAS ส่งต่อมาให้ และปิดอย่างเรียบร้อยเมื่อถูกสั่งหยุด
+// Serve opens the web page on the socket TinyNAS connects to, and closes properly when told to stop
 func Serve(h http.Handler) error {
 	p := os.Getenv("TINYNAS_SOCKET")
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -85,12 +85,12 @@ func Stop() <-chan os.Signal {
 
 var statusMu sync.Mutex
 
-// Status แสดงในหน้าผู้ดูแล ระดับ error จะส่งแจ้งเตือนไปมือถือด้วย
+// Status is shown in the admin page. The level error also sends a notification to phones
 func Status(level, format string, a ...any) {
 	StatusPorts(level, fmt.Sprintf(format, a...), nil)
 }
 
-// StatusPorts บอกด้วยว่าคอนเทนเนอร์เปิดพอร์ตไหนอยู่ เช่น "8096/tcp" ใช้ได้เฉพาะปลั๊กอินที่มีสิทธิ์ docker
+// StatusPorts also tells which ports containers have open, such as "8096/tcp". Only for plugins with the docker right
 func StatusPorts(level, text string, ports []string) {
 	statusMu.Lock()
 	defer statusMu.Unlock()
@@ -101,7 +101,7 @@ func StatusPorts(level, text string, ports []string) {
 	}
 }
 
-// User คืนชื่อผู้ใช้ที่ TinyNAS ตรวจรหัสแล้ว และแชร์ที่คนนั้นมีสิทธิ์ ใช้กับ "auth": "user"
+// User returns the user name whose password TinyNAS checked, and the shares that person may use. For "auth": "user"
 func User(r *http.Request) (name string, shares []string) {
 	s, err := url.QueryUnescape(r.Header.Get("X-Tinynas-Shares"))
 	if err != nil || json.Unmarshal([]byte(s), &shares) != nil {

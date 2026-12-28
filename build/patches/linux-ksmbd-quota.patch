@@ -1,5 +1,5 @@
-TinyNAS: แชร์ที่เต็มตามขีดจำกัดของตัวเองได้ EDQUOT จาก Btrfs เดิม ksmbd ตอบเป็นข้อผิดพลาดที่ Windows อธิบายไม่ได้
-ให้ตอบเหมือนดิสก์เต็ม
+TinyNAS: a share that reached its own limit gets EDQUOT from Btrfs. ksmbd used to answer with an error Windows can't explain,
+so answer as if the disk were full
 --- a/fs/smb/server/smb2pdu.c
 +++ b/fs/smb/server/smb2pdu.c
 @@ -7655,7 +7655,7 @@

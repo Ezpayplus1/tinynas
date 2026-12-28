@@ -20,18 +20,18 @@ import (
 	"golang.org/x/net/webdav"
 )
 
-// ชั้นบนสุดคือรายชื่อแชร์ที่ผู้ใช้คนนั้นมีสิทธิ์ ใต้นั้นคือไฟล์จริงผ่าน os.Root จึงออกนอกแชร์ไม่ได้
+// The top level lists the shares the user may open. Below are the real files through os.Root, so nothing leads out of a share
 
-const uploadPrefix = ".tinynas-upload-" // ชื่อเดียวกับที่ TinyNAS ใช้ ทุกส่วนจึงซ่อนเหมือนกัน
+const uploadPrefix = ".tinynas-upload-" // the same name TinyNAS uses, so every part hides them
 
 type shares map[string]*os.Root
 
 type reqKey struct{}
 
-// request คือข้อมูลของคำขอเดียว ส่งผ่าน context เพราะ webdav ไม่ส่งคำขอมาให้ชั้นไฟล์
+// request is the data of one request, passed in the context because webdav doesn't give the request to the file layer
 type request struct {
-	shares   []string // ทุกแชร์ที่เห็น
-	readonly []string // ส่วนที่ดูได้อย่างเดียว
+	shares   []string // every share it can see
+	readonly []string // those that can only be viewed
 	body     *checkedBody
 	mtime    time.Time
 }
@@ -47,7 +47,7 @@ func reqOf(ctx context.Context) *request {
 	return &request{}
 }
 
-// checkedBody จำว่ารับไฟล์มาครบหรือไม่ เพราะ webdav ปิดไฟล์เหมือนกันทั้งกรณีครบและสายหลุด
+// checkedBody remembers whether the whole file came, because webdav closes the file the same way when the connection dropped
 type checkedBody struct {
 	io.ReadCloser
 	done bool
@@ -61,7 +61,7 @@ func (b *checkedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// split แยกชื่อแชร์กับที่อยู่ข้างใน rel ว่าง = ตัวแชร์เอง
+// split separates the share name from the path inside. Empty rel = the share itself
 func (s shares) split(ctx context.Context, name string) (root *os.Root, share, rel string, err error) {
 	name = strings.Trim(path.Clean("/"+name), "/")
 	share, rel, _ = strings.Cut(name, "/")
@@ -80,7 +80,7 @@ func (s shares) split(ctx context.Context, name string) (root *os.Root, share, r
 	return
 }
 
-// splitWrite ใช้กับทุกคำสั่งที่เปลี่ยนไฟล์
+// splitWrite is used by every command that changes files
 func (s shares) splitWrite(ctx context.Context, name string) (*os.Root, string, string, error) {
 	root, share, rel, err := s.split(ctx, name)
 	if err == nil && root != nil && !reqOf(ctx).canWrite(share) {
@@ -105,7 +105,7 @@ func (s shares) RemoveAll(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	if root == nil || rel == "." { // ห้ามลบตัวแชร์
+	if root == nil || rel == "." { // never delete the share itself
 		return fs.ErrPermission
 	}
 	return root.RemoveAll(rel)
@@ -164,7 +164,7 @@ func (s shares) OpenFile(ctx context.Context, name string, flag int, _ os.FileMo
 	if err != nil {
 		return nil, err
 	}
-	if !fi.IsDir() && !fi.Mode().IsRegular() { // เปิด FIFO แล้วจะค้าง
+	if !fi.IsDir() && !fi.Mode().IsRegular() { // opening a FIFO would hang
 		return nil, fs.ErrPermission
 	}
 	f, err := root.OpenFile(rel, flag&(os.O_WRONLY|os.O_RDWR), 0)
@@ -177,7 +177,7 @@ func (s shares) OpenFile(ctx context.Context, name string, flag int, _ os.FileMo
 	return &file{File: f, name: share, dir: fi.IsDir()}, nil
 }
 
-// ---- ไฟล์และโฟลเดอร์ ----
+// ---- files and folders ----
 
 type named struct {
 	fs.FileInfo
@@ -186,7 +186,7 @@ type named struct {
 
 func (n named) Name() string { return n.name }
 
-// ContentType เดาจากนามสกุลอย่างเดียว ค่าเริ่มต้นของ webdav จะเปิดอ่านทุกไฟล์ในรายการ
+// ContentType only guesses from the extension. webdav's default would open and read every file in the list
 func (n named) ContentType(context.Context) (string, error) {
 	if t := mime.TypeByExtension(path.Ext(n.name)); t != "" {
 		return t, nil
@@ -219,7 +219,7 @@ func (f *file) Readdir(n int) ([]os.FileInfo, error) {
 	return out, err
 }
 
-// DeadProps บอกพื้นที่ว่าง ไม่เช่นนั้น Windows และ Mac จะแสดงขนาดไดรฟ์ผิด
+// DeadProps tells the free space, or Windows and Mac show a wrong drive size
 func (f *file) DeadProps() (map[xml.Name]webdav.Property, error) {
 	if !f.dir {
 		return nil, nil
@@ -242,7 +242,7 @@ func quota(f *os.File) map[xml.Name]webdav.Property {
 	return out
 }
 
-// denyPatch ปฏิเสธการเก็บคุณสมบัติเพิ่ม โดยบอกครบทุกชื่อที่ขอมา ไม่เช่นนั้นโปรแกรมจะคิดว่าเก็บสำเร็จ
+// denyPatch refuses to store extra properties and lists every name that was asked for, or programs would think they were stored
 func denyPatch(patches []webdav.Proppatch) ([]webdav.Propstat, error) {
 	out := webdav.Propstat{Status: http.StatusForbidden}
 	for _, p := range patches {
@@ -271,7 +271,7 @@ func (t *topDir) Write([]byte) (int, error)      { return 0, fs.ErrPermission }
 func (t *topDir) Seek(int64, int) (int64, error) { return 0, fs.ErrInvalid }
 func (t *topDir) Stat() (os.FileInfo, error)     { return topInfo("/"), nil }
 func (t *topDir) DeadProps() (map[xml.Name]webdav.Property, error) {
-	for _, n := range reqOf(t.ctx).shares { // ทุกแชร์อยู่ในพูลเดียวกัน
+	for _, n := range reqOf(t.ctx).shares { // all shares are in the same pool
 		if root := t.s[n]; root != nil {
 			if f, err := root.Open("."); err == nil {
 				defer f.Close()
@@ -292,9 +292,9 @@ func (t *topDir) Readdir(int) (out []os.FileInfo, err error) {
 	return
 }
 
-// ---- รับไฟล์ ----
+// ---- receiving files ----
 
-// upload เขียนชื่อชั่วคราวก่อน แล้วสลับเข้าชื่อจริงเมื่อครบ สายหลุดกลางทางไฟล์เดิมจึงไม่เสีย
+// upload writes under a temporary name first and swaps it in when complete, so a dropped connection doesn't damage the old file
 type upload struct {
 	*os.File
 	ctx     context.Context

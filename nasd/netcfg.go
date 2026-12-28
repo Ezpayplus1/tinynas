@@ -17,48 +17,48 @@ import (
 	"time"
 )
 
-// NetConfig ว่าง = DHCP ทุกพอร์ต ผูกกับ MAC เพราะชื่อพอร์ตเปลี่ยนได้เมื่อเพิ่มการ์ด
+// NetConfig: empty = DHCP on every port. Tied to the MAC because port names can change when a card is added
 type NetConfig struct {
 	MAC     string   `json:"mac,omitempty"`
-	IP      string   `json:"ip,omitempty"` // แบบ 192.168.1.10/24
+	IP      string   `json:"ip,omitempty"` // such as 192.168.1.10/24
 	Gateway string   `json:"gateway,omitempty"`
 	DNS     []string `json:"dns,omitempty"`
 }
 
 const netTrialTime = 2 * time.Minute
 
-// lease ตรวจค่าทั้งหมดและแปลงเป็นรูปแบบเดียวกับที่ได้จาก DHCP
+// lease checks all values and turns them into what DHCP would have given
 func (c NetConfig) lease() (l lease, err error) {
 	p, err := netip.ParsePrefix(c.IP)
 	if err != nil || !p.Addr().Is4() || p.Bits() < 8 || p.Bits() > 30 {
-		return l, errors.New("IP ต้องเป็นแบบ 192.168.1.10/24")
+		return l, errors.New("The IP address must look like 192.168.1.10/24")
 	}
 	ip := p.Addr()
 	inLAN := slices.ContainsFunc([]string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}, func(n string) bool {
 		return netip.MustParsePrefix(n).Contains(ip)
 	})
-	if !inLAN { // ไฟร์วอลล์รับเฉพาะช่วงเหล่านี้ IP อื่นจะล็อกตัวเองออก
-		return l, errors.New("ใช้ได้เฉพาะ IP ในบ้าน (10.x, 172.16-31.x, 192.168.x)")
+	if !inLAN { // the firewall only accepts these ranges, any other IP would lock the user out
+		return l, errors.New("Only home network addresses can be used (10.x, 172.16-31.x, 192.168.x)")
 	}
 	mask := net.CIDRMask(p.Bits(), 32)
 	b, first := ip.As4(), p.Masked().Addr().As4()
 	host := binary.BigEndian.Uint32(b[:]) - binary.BigEndian.Uint32(first[:])
 	if host == 0 || host == 1<<(32-p.Bits())-1 {
-		return l, errors.New("IP นี้เป็นเลขสงวนของวงแลน เลือกเลขอื่น")
+		return l, errors.New("This address is reserved on the network. Choose another one")
 	}
 	l.IP, l.Mask = net.IP(ip.AsSlice()), net.IP(mask)
 	gw, err := netip.ParseAddr(c.Gateway)
 	if err != nil || !p.Contains(gw) || gw == ip {
-		return l, errors.New("เราเตอร์ต้องอยู่วงเดียวกับ IP และไม่ซ้ำกัน")
+		return l, errors.New("The router must be on the same network as the IP address, and not the same address")
 	}
 	l.Router = net.IP(gw.AsSlice())
 	if len(c.DNS) > 3 {
-		return l, errors.New("ใส่ DNS ได้ไม่เกิน 3 ตัว")
+		return l, errors.New("You can enter up to 3 DNS servers")
 	}
 	for _, d := range c.DNS {
 		a, err := netip.ParseAddr(d)
 		if err != nil || !a.Is4() || a.IsUnspecified() || a.IsMulticast() {
-			return l, errors.New("DNS ไม่ถูกต้อง: " + d)
+			return l, errors.New("Invalid DNS server: " + d)
 		}
 		l.DNS = append(l.DNS, net.IP(a.AsSlice()))
 	}
@@ -67,16 +67,16 @@ func (c NetConfig) lease() (l lease, err error) {
 
 type netTrial struct {
 	old, want NetConfig
-	ip        string // ที่อยู่ที่ผู้ใช้ต้องเปิด
+	ip        string // the address the user must open
 	until     time.Time
-	started   bool // ค่าใหม่เริ่มใช้แล้ว คำขอก่อนหน้านี้ไม่นับเป็นการยืนยัน
+	started   bool // the new settings are in use. Requests before this don't count as confirmation
 }
 
 type Network struct {
 	mu      sync.Mutex
 	cfg     NetConfig
-	gen     int // เพิ่มทุกครั้งที่ค่าเปลี่ยน พอร์ตแลนจะเริ่มใหม่
-	applied int // gen ล่าสุดที่ตั้งลงพอร์ตสำเร็จ
+	gen     int // goes up with every change, then the LAN ports start again
+	applied int // last gen that was set on a port successfully
 	trial   *netTrial
 	notice  string
 	standby map[string]string
@@ -110,16 +110,16 @@ func (n *Network) markApplied(gen int) {
 	n.mu.Unlock()
 }
 
-// begin ใช้ค่าใหม่แบบชั่วคราว ถ้าไม่มีใครยืนยันภายในเวลา จะคืนค่าเดิม
+// begin uses new settings for a trial. If nobody confirms in time, the old ones come back
 func (n *Network) begin(want NetConfig, ip string, delay, limit time.Duration) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.trial != nil {
-		return errors.New("กำลังรอยืนยันการเปลี่ยน IP ครั้งก่อนอยู่")
+		return errors.New("The previous IP change is still waiting to be confirmed")
 	}
 	t := &netTrial{old: n.cfg, want: want, ip: ip, until: time.Now().Add(delay + limit)}
 	n.trial, n.notice = t, ""
-	time.AfterFunc(delay, func() { // ให้คำตอบออกไปก่อน
+	time.AfterFunc(delay, func() { // let the answer go out first
 		n.set(want)
 		n.mu.Lock()
 		t.started = true
@@ -130,7 +130,7 @@ func (n *Network) begin(want NetConfig, ip string, delay, limit time.Duration) e
 		expired := n.trial == t
 		if expired {
 			n.trial = nil
-			n.notice = "ไม่มีใครเข้าหน้าเว็บผ่าน " + t.ip + " ภายในเวลา จึงกลับไปใช้ค่าเครือข่ายเดิม"
+			n.notice = "Nobody opened the web page at " + t.ip + " in time, so the old network settings are back"
 		}
 		n.mu.Unlock()
 		if expired {
@@ -141,7 +141,7 @@ func (n *Network) begin(want NetConfig, ip string, delay, limit time.Duration) e
 	return nil
 }
 
-// take รับคำยืนยัน คืน nil ถ้าคำขอนี้ไม่ได้พิสูจน์ว่าที่อยู่ใหม่ใช้ได้
+// take accepts a confirmation. It returns nil if the request doesn't prove that the new address works
 func (n *Network) take(local net.IP) *netTrial {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -150,7 +150,7 @@ func (n *Network) take(local net.IP) *netTrial {
 		return nil
 	}
 	if t.want.IP != "" && local.String() != t.ip && !isVPN(local) {
-		return nil // เข้ามาทางพอร์ตอื่น
+		return nil // came in through another port
 	}
 	n.trial = nil
 	return t
@@ -179,13 +179,13 @@ func (a *App) confirmNet(r *http.Request) {
 			logf("save network: %v", err)
 			a.net.set(t.old)
 			a.net.mu.Lock()
-			a.net.notice = "บันทึกค่าเครือข่ายไม่ได้ จึงกลับไปใช้ค่าเดิม: " + err.Error()
+			a.net.notice = "Couldn't save the network settings, so the old ones are back: " + err.Error()
 			a.net.mu.Unlock()
 		}
 	}()
 }
 
-// ---- พอร์ตแลน ----
+// ---- LAN ports ----
 
 type Port struct {
 	Name    string `json:"name"`
@@ -196,7 +196,7 @@ type Port struct {
 	Gateway string `json:"gateway,omitempty"`
 	Driver  string `json:"driver,omitempty"`
 	Wifi    bool   `json:"wifi,omitempty"`
-	Standby string `json:"standby,omitempty"` // พักไว้เพราะสายแลนพอร์ตนี้ต่อวงเดียวกันอยู่
+	Standby string `json:"standby,omitempty"` // on hold because a cable port is in the same network
 }
 
 func ports() []Port {
@@ -243,7 +243,7 @@ func gateways(route string) map[string]string {
 	return out
 }
 
-// deadNICs คืนรหัส PCI ของการ์ดแลนที่ไม่มีไดรเวอร์ เพื่อแสดงบนจอให้ผู้ใช้แจ้งได้
+// deadNICs returns the PCI ids of network cards without a driver, shown on the screen so users can report them
 func deadNICs() (out []string) {
 	devs, _ := filepath.Glob("/sys/bus/pci/devices/*")
 	for _, d := range devs {
@@ -274,7 +274,7 @@ func arpAnswer(b []byte, want net.IP) bool {
 	return len(b) >= 42 && b[12] == 8 && b[13] == 6 && b[21] == 2 && net.IP(b[28:32]).Equal(want)
 }
 
-// arpFind ถามว่ามีเครื่องไหนใช้ IP นี้อยู่หรือไม่
+// arpFind asks whether another machine uses this IP
 func arpFind(ifc *net.Interface, src, ip net.IP) (bool, error) {
 	fd, err := syscall.Socket(syscall.AF_PACKET, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, int(htons(syscall.ETH_P_ARP)))
 	if err != nil {
@@ -305,15 +305,15 @@ func arpFind(ifc *net.Interface, src, ip net.IP) (bool, error) {
 	return false, nil
 }
 
-// checkNet ตรวจกับวงแลนจริงก่อนใช้ คืน IP ที่ผู้ใช้ต้องเปิดต่อ
+// checkNet checks against the real LAN before use and returns the IP to open next
 func checkNet(c *NetConfig, all []Port) (string, error) {
 	i := slices.IndexFunc(all, func(p Port) bool { return c.MAC == "" && p.IP != "" || c.MAC != "" && strings.EqualFold(p.MAC, c.MAC) })
 	if i < 0 {
-		return "", errors.New("ไม่พบพอร์ตแลนนี้")
+		return "", errors.New("This LAN port can't be found")
 	}
 	port := all[i]
 	if !port.Up {
-		return "", errors.New("พอร์ต " + port.Name + " ไม่ได้เชื่อมต่อ")
+		return "", errors.New("Port " + port.Name + " isn't connected")
 	}
 	ifc, err := net.InterfaceByName(port.Name)
 	if err != nil {
@@ -324,7 +324,7 @@ func checkNet(c *NetConfig, all []Port) (string, error) {
 		xid := rand.Uint32()
 		o, err := dhcpExchange(port.Name, dhcpPacket(dhcpDiscover, xid, ifc.HardwareAddr, nil, nil, nil), xid, ifc.HardwareAddr, dhcpOffer)
 		if err != nil {
-			return "", errors.New("เราเตอร์ไม่แจก IP จึงยังใช้ค่าเดิม")
+			return "", errors.New("The router gave no IP address, so the old settings stay")
 		}
 		return o.IP.String(), nil
 	}
@@ -337,12 +337,12 @@ func checkNet(c *NetConfig, all []Port) (string, error) {
 	src := net.ParseIP(mine)
 	if mine != l.IP.String() {
 		if slices.ContainsFunc(all, func(p Port) bool { return strings.HasPrefix(p.IP, l.IP.String()+"/") }) {
-			return "", errors.New("อีกพอร์ตของ NAS ใช้ IP นี้อยู่")
+			return "", errors.New("Another port of the NAS uses this address")
 		}
 		if used, err := arpFind(ifc, net.IPv4zero, l.IP); err != nil {
 			return "", err
 		} else if used {
-			return "", errors.New("มีเครื่องอื่นใช้ " + l.IP.String() + " อยู่แล้ว เลือกเลขอื่น")
+			return "", errors.New("Another device already uses " + l.IP.String() + ". Choose another address")
 		}
 	}
 	if src == nil {
@@ -351,7 +351,7 @@ func checkNet(c *NetConfig, all []Port) (string, error) {
 	if found, err := arpFind(ifc, src, l.Router); err != nil {
 		return "", err
 	} else if !found {
-		return "", errors.New("ไม่พบเราเตอร์ที่ " + l.Router.String() + " ในวงแลน")
+		return "", errors.New("No router found at " + l.Router.String() + " on the network")
 	}
 	return l.IP.String(), nil
 }

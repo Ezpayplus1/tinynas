@@ -11,14 +11,14 @@ import (
 	"time"
 )
 
-// เตือนเมื่อ NAS ดับ: เครื่องที่ดับไปแล้วเตือนเองไม่ได้ จึงเรียก URL ของบริการเฝ้าดูเป็นระยะ
-// เมื่อเงียบไป บริการนั้นเป็นคนเตือน ใช้ได้กับ Healthchecks, Uptime Kuma และบริการแบบเดียวกัน
+// Warning when the NAS is off: a dead machine can't warn anyone, so it calls the URL of a monitoring service regularly.
+// When it goes silent, that service sends the warning. Works with Healthchecks, Uptime Kuma and similar
 
 const beatEvery = 5 * time.Minute
 
 type Heartbeat struct {
 	mu   sync.Mutex
-	last time.Time // ครั้งล่าสุดที่สำเร็จ
+	last time.Time // last success
 	err  string
 	wake chan struct{}
 }
@@ -26,7 +26,7 @@ type Heartbeat struct {
 func checkWatchURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || len(s) > 500 {
-		return errors.New("ใส่ที่อยู่เต็มที่ได้จากบริการเฝ้าดู ขึ้นต้นด้วย https://")
+		return errors.New("Enter the full address from the monitoring service, starting with https://")
 	}
 	return nil
 }
@@ -42,15 +42,15 @@ func beat(to string) error {
 	res, err := c.Do(r)
 	if err != nil {
 		var ue *url.Error
-		if errors.As(err, &ue) { // ไม่แสดง URL เต็ม เพราะเป็นความลับ
+		if errors.As(err, &ue) { // the full URL isn't shown, because it is a secret
 			err = ue.Err
 		}
-		return fmt.Errorf("ติดต่อบริการเฝ้าดูไม่ได้: %w", err)
+		return fmt.Errorf("Can't reach the monitoring service: %w", err)
 	}
 	io.CopyN(io.Discard, res.Body, 4096)
 	res.Body.Close()
 	if res.StatusCode/100 != 2 {
-		return fmt.Errorf("บริการเฝ้าดูตอบว่า %s", res.Status)
+		return fmt.Errorf("The monitoring service answered %s", res.Status)
 	}
 	return nil
 }
@@ -68,7 +68,7 @@ func (h *Heartbeat) run(a *App) {
 			}
 			h.mu.Unlock()
 		} else {
-			wait = 15 * time.Second // เพิ่งเริ่มระบบ การตั้งค่าอาจยังโหลดไม่เสร็จ
+			wait = 15 * time.Second // just started, the settings may not be loaded yet
 		}
 		select {
 		case <-time.After(wait):
@@ -97,7 +97,7 @@ func (a *App) heartbeatRoutes(post func(string, bool, func(http.ResponseWriter, 
 			if err := checkWatchURL(to); err != nil {
 				return err
 			}
-			if err := beat(to); err != nil { // ลองจริงก่อนบันทึก
+			if err := beat(to); err != nil { // try it before saving
 				return err
 			}
 		}

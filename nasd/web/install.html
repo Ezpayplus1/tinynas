@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ติดตั้ง TinyNAS</title><link rel="icon" href="data:,">
+<html lang="{{lang}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{t:Install TinyNAS}}</title><link rel="icon" href="data:,">
 <style>
 :root{--bg:#f4f5f3;--card:#fff;--ink:#1d2420;--dim:#5e6963;--line:#dce0dc;--go:#1c6b4a;--bad:#a92a20;--badbg:#fbeae8;color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{--bg:#141816;--card:#1d2320;--ink:#e6ebe7;--dim:#9aa69f;--line:#323b36;--go:#58b48a;--bad:#ff8d80;--badbg:#3a201d}}
@@ -14,24 +14,27 @@ button.go{background:var(--go);border-color:var(--go);color:var(--card);font-wei
 :focus-visible{outline:2px solid var(--go);outline-offset:2px}
 .end{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:16px}.warn{background:var(--badbg);color:var(--bad);border-radius:7px;padding:10px 12px;margin:10px 0}
 .bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:12px 0}.bar i{display:block;height:100%;background:var(--go)}code{background:var(--bg);padding:2px 6px;border-radius:4px}
+.lang{float:right}.lang select{font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}
 </style></head><body><main id="app"></main>
 <script>
+/*i18n*/
 const app=document.querySelector('#app');let S,timer,seen='';
 function h(tag,props={},...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(props)){if(k.startsWith('on'))e[k]=v;else if(k==='class')e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...kids.flat(Infinity).filter(x=>x!=null&&x!==false));return e}
-async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch{throw Error('ติดต่อเครื่องไม่ได้')}const j=await r.json().catch(()=>({error:'คำตอบผิดปกติ'}));if(!r.ok)throw Error(j.error);return j}
+async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}catch{throw Error(T('Can\'t reach the machine'))}const j=await r.json().catch(()=>({error:T('Unexpected response')}));if(!r.ok)throw Error(j.error);return j}
 const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+' '+u[i]};
-const head=()=>[h('h1',{},'ติดตั้ง TinyNAS '+(S.installer||'')),h('div',{class:'dim'},'ตัวติดตั้งทำงานในแรม ยังไม่มีอะไรถูกเขียนจนกว่าจะกดยืนยัน')];
-function power(action,text){api('power',{action}).then(()=>{clearTimeout(timer);app.replaceChildren(h('section',{},h('h1',{},text),h('p',{},action==='off'?'ถอด ISO หรือ USB ติดตั้งออก แล้วเปิดเครื่องอีกครั้ง':'เมื่อเครื่องพร้อม เปิดที่อยู่เดิมนี้เพื่อตั้งรหัสผู้ดูแล')))}).catch(e=>alert(e.message))}
-function choose(){const err=h('div',{role:'alert'}),need=h('code',{},'—'),conf=h('input',{type:'text',name:'c',autocomplete:'off',autocapitalize:'off',spellcheck:false,required:true}),go=h('button',{class:'go',type:'submit'},'ล้างไดรฟ์แล้วติดตั้ง');
- const f=h('form',{onsubmit:async e=>{e.preventDefault();const d=S.disks.find(d=>d.name===f.elements.d.value);go.disabled=true;err.className='';err.textContent='';try{if(!d)throw Error('เลือกไดรฟ์ก่อน');await api('install',{disks:[{name:d.name,seq:d.seq}],confirm:conf.value});load()}catch(x){err.className='warn';err.textContent=x.message}go.disabled=false}},
-  h('p',{},'เลือกไดรฟ์ที่จะใช้เป็นระบบ ทั้งลูกจะใช้เก็บไฟล์ไม่ได้ จึงควรเป็น USB หรือดิสก์ลูกเล็ก เลือก USB ที่ใช้ติดตั้งอยู่ก็ได้'),
+const langPick=()=>h('label',{class:'lang'},'🌐 ',h('select',{'aria-label':'Language',onchange:e=>setLang(e.target.value)},Object.entries(LANGS).map(([k,v])=>h('option',{value:k,selected:k===LANG},v))));
+const head=()=>[langPick(),h('h1',{},T`Install TinyNAS ${S.installer||''}`),h('div',{class:'dim'},T('The installer runs in memory. Nothing is written until you confirm'))];
+function power(action,text){api('power',{action}).then(()=>{clearTimeout(timer);app.replaceChildren(h('section',{},h('h1',{},text),h('p',{},action==='off'?T('Remove the installer ISO or USB drive, then turn the machine on again'):T('When it is ready, open this same address to set the admin password'))))}).catch(e=>alert(e.message))}
+function choose(){const err=h('div',{role:'alert'}),need=h('code',{},'—'),conf=h('input',{type:'text',name:'c',autocomplete:'off',autocapitalize:'off',spellcheck:false,required:true}),go=h('button',{class:'go',type:'submit'},T('Erase drive and install'));
+ const f=h('form',{onsubmit:async e=>{e.preventDefault();const d=S.disks.find(d=>d.name===f.elements.d.value);go.disabled=true;err.className='';err.textContent='';try{if(!d)throw Error(T('Choose a drive first'));await api('install',{disks:[{name:d.name,seq:d.seq}],confirm:conf.value});load()}catch(x){err.className='warn';err.textContent=x.message}go.disabled=false}},
+  h('p',{},T('Choose the drive for the system. The whole drive is used and can\'t hold your files, so a USB drive or small disk is best. You can choose the USB drive you are installing from')),
   S.disks.map(d=>h('label',{class:'pick'+(d.blocked?' off':'')},h('input',{type:'radio',name:'d',value:d.name,disabled:!!d.blocked,onchange:()=>{need.textContent=d.name}}),h('div',{},h('b',{},d.name),' '+size(d.size),h('div',{class:'dim'},[d.model,d.serial&&'S/N '+d.serial].filter(Boolean).join(' · ')),d.blocked?h('div',{class:'dim'},d.blocked):d.holds&&h('div',{class:'dim'},d.holds)))),
-  !S.disks.length&&h('div',{class:'warn'},'ไม่พบไดรฟ์ เสียบ USB หรือเพิ่มดิสก์ แล้วรอสักครู่'),
-  h('label',{},'ข้อมูลทั้งหมดในไดรฟ์ที่เลือกจะหายถาวร พิมพ์ ',need,' เพื่อยืนยัน',conf),err,h('div',{class:'end'},h('button',{type:'button',onclick:()=>power('off','กำลังปิดเครื่อง')},'ปิดเครื่อง'),go));return f}
-function draw(){const busy=S.state==='writing'||S.state==='checking',key=busy?'':S.state+JSON.stringify(S.disks)+S.error;if(key&&key===seen)return;seen=key; // ไม่วาดทับช่องที่กำลังพิมพ์
+  !S.disks.length&&h('div',{class:'warn'},T('No drives found. Plug in a USB drive or add a disk, then wait a moment')),
+  h('label',{},T('Everything on the selected drive will be erased for good. Type '),need,T(' to confirm'),conf),err,h('div',{class:'end'},h('button',{type:'button',onclick:()=>power('off',T('Shutting down'))},T('Shut down')),go));return f}
+function draw(){const busy=S.state==='writing'||S.state==='checking',key=busy?'':S.state+JSON.stringify(S.disks)+S.error;if(key&&key===seen)return;seen=key; // don't redraw over a field being typed in
  app.replaceChildren(...head(),h('section',{},
-  busy?[h('p',{role:'status'},(S.state==='writing'?'กำลังเขียนลง ':'กำลังอ่านกลับมาตรวจ ')+S.target+' '+S.pct+'% อย่าถอดหรือปิดเครื่อง'),h('div',{class:'bar'},h('i',{style:'width:'+S.pct+'%'}))]:
-  S.state==='done'?[h('p',{},h('b',{},'ติดตั้งลง '+S.target+' เรียบร้อย')),h('p',{},'ถ้าติดตั้งลง USB ที่ใช้บูตอยู่ กดรีบูตได้เลย ถ้าลงไดรฟ์อื่น กดปิดเครื่องแล้วถอด ISO หรือ USB ติดตั้งออกก่อน ไม่เช่นนั้นจะกลับมาหน้านี้'),h('div',{class:'end'},h('button',{onclick:()=>power('off','กำลังปิดเครื่อง')},'ปิดเครื่อง'),h('button',{class:'go',onclick:()=>power('reboot','กำลังรีบูต')},'รีบูต'))]:
+  busy?[h('p',{role:'status'},T`${S.state==='writing'?T('Writing to '):T('Checking ')}${S.target} ${S.pct}%. Don't unplug it or turn the machine off`),h('div',{class:'bar'},h('i',{style:'width:'+S.pct+'%'}))]:
+  S.state==='done'?[h('p',{},h('b',{},T`Installed on ${S.target}`)),h('p',{},T('If you installed to the USB drive you started from, just reboot. If you used another drive, shut down and remove the installer ISO or USB drive first, or you will end up back here')),h('div',{class:'end'},h('button',{onclick:()=>power('off',T('Shutting down'))},T('Shut down')),h('button',{class:'go',onclick:()=>power('reboot',T('Rebooting'))},T('Reboot')))]:
   [S.error&&h('div',{class:'warn'},S.error),choose()]))}
 async function load(){clearTimeout(timer);try{const s=await api('state');if(!s.installer)return location.reload();S=s;draw()}catch(e){if(!S)app.replaceChildren(h('section',{},e.message))}timer=setTimeout(load,S&&S.pct&&S.state!=='done'?1000:3000)}
 load();

@@ -1,8 +1,8 @@
-# บิลด์และทดสอบ
+# Build, test and translate
 
-## บิลด์
+## Build
 
-ใช้ Ubuntu 24.04, Go 1.27.4 ขึ้นไป และที่ว่างประมาณ 12 GB ไม่ต้องใช้ root ยกเว้นตอนติดตั้งแพ็กเกจ
+Use Ubuntu 24.04, Go 1.27.4 or later and about 12 GB of free space. Only installing the packages needs root.
 
 ```bash
 sudo apt-get install -y $(cat build/packages.txt)
@@ -11,63 +11,77 @@ sudo apt-get install -y $(cat build/packages.txt)
 bash build/build.sh all
 ```
 
-ไฟล์พร้อมแจกอยู่ใน `dist/v<รุ่น>/` ตั้งเลขรุ่นด้วยตัวแปร `VERSION` ค่าเริ่มต้นและรุ่นของซอร์สที่ดาวน์โหลดอยู่ต้นไฟล์ `build/build.sh`
+The files to publish are in `dist/v<version>/`. Set the version with the `VERSION` variable. Its default and the versions of the downloaded sources are at the top of `build/build.sh`.
 
-ทำทีละส่วนได้ เช่น หลังแก้เฉพาะ `nasd`:
+You can build one part at a time, for example after changing only `nasd`:
 
 ```bash
 bash build/build.sh nasd && bash build/build.sh image
 ```
 
-| คำสั่ง | ได้อะไร |
+| Command | Makes |
 |---|---|
-| `tools`, `tailscale`, `nasd` | โปรแกรมแต่ละตัวในอิมเมจ |
-| `image` | `.img` และ `.update` ใช้ผลของคำสั่งแถวบน กับ `kernel` และ `extras` |
-| `iso` | ตัวติดตั้งแบบ ISO (ทดลอง) |
-| `linux` | ตัวติดตั้งบน Linux ที่มีอยู่แล้ว (`.run`) ใช้ผลของ `tools`, `tailscale`, `nasd`, `notices` |
-| `plugins` | ไฟล์ `.tnp` ทุกตัว |
-| `kernel`, `extras` | เคอร์เนล และชุดไดรเวอร์กับ Wi-Fi ที่แตกเมื่อใช้ |
-| `notices`, `sources` | ข้อความใบอนุญาต และซอร์สของส่วนที่เป็น GPL |
-| `samba` | smbd สำหรับปลั๊กอิน Time Machine (`plugins` เรียกให้เอง ใช้เวลา 5-10 นาทีในครั้งแรก) |
-| `dist` | รวมไฟล์ที่แจก |
+| `tools`, `tailscale`, `nasd` | The programs in the image |
+| `image` | The `.img` and `.update` files, from the results of the row above plus `kernel` and `extras` |
+| `iso` | The ISO installer (experimental) |
+| `linux` | The installer for an existing Linux (`.run`), from the results of `tools`, `tailscale`, `nasd` and `notices` |
+| `plugins` | All `.tnp` files |
+| `kernel`, `extras` | The kernel, and the drivers and Wi-Fi parts that are unpacked when needed |
+| `notices`, `sources` | Licence texts, and the sources of the GPL parts |
+| `samba` | smbd for the Time Machine plugin (`plugins` calls it, 5-10 minutes the first time) |
+| `dist` | Collects the files to publish |
 
-## ลายเซ็น
+## Signatures
 
-NAS เชื่อรุ่นใหม่จากปุ่มอัปเดตเฉพาะที่เซ็นด้วยกุญแจคู่กับ `build/release.pub` ซึ่งฝังอยู่ในโปรแกรม เซ็นตอนบิลด์โดยบอกที่อยู่ของกุญแจลับ:
+With the update button, a NAS only trusts versions signed with the key that matches `build/release.pub`, which is built into the program. To sign while building, say where the private key is:
 
 ```bash
 SIGN_KEY=~/tinynas-sign.key bash build/build.sh all
 ```
 
-จะได้ `tinynas.json` (รายการรุ่นและแฮชของทุกไฟล์) กับ `tinynas.json.sig` เพิ่มใน `dist/v<รุ่น>/` ถ้าไม่ใส่ `SIGN_KEY` ก็บิลด์ได้ แต่ NAS จะถือว่าไม่มีลายเซ็น และไม่มีรายการให้ปุ่มอัปเดต
+This adds `tinynas.json` (the list of versions and the hash of every file) and `tinynas.json.sig` to `dist/v<version>/`. Building without `SIGN_KEY` works, but a NAS treats the files as unsigned and the update button has no list to read.
 
-- **ห้ามใส่กุญแจลับใน repository** ใครมีกุญแจนี้ออกรุ่นปลอมให้ทุกเครื่องได้
-- **กุญแจหายแล้วเซ็นรุ่นต่อไปไม่ได้** ต้องสร้างคู่ใหม่ และผู้ใช้ต้องอัปเดตจากไฟล์หนึ่งครั้งเพื่อรับกุญแจใหม่ เก็บสำเนาไว้สองที่
-- fork ไปทำเอง: สร้างคู่ใหม่ แทนที่ `build/release.pub` และแก้ `releaseBase` ใน `nasd/release.go`
+- **Never put the private key in the repository.** Anyone who has it can publish fake versions to every NAS
+- **If the key is lost, you can't sign the next version.** You then need a new pair, and users must update from a file once to get the new key. Keep copies in two places
+- For a fork: make a new pair, replace `build/release.pub` and change `releaseBase` in `nasd/release.go`
 
 ```bash
 go run build/sign.go key ~/tinynas-sign.key > build/release.pub
 ```
 
-## ออกรุ่นใหม่บน GitHub
+## Publish a version on GitHub
 
-1. แท็บ Actions → Build release → Run workflow → ใส่เลขรุ่น (ถ้าจะให้ GitHub เซ็นให้ ใส่เนื้อไฟล์กุญแจลับเป็น secret ชื่อ `SIGN_KEY` ก่อน คนที่แก้ workflow ใน repository ได้จะดึงกุญแจนี้ออกไปได้ ถ้าไม่สบายใจให้บิลด์และเซ็นที่เครื่องตัวเอง)
-2. เมื่อเสร็จจะมี Release แบบร่าง ลองไฟล์กับเครื่องทดสอบก่อน แล้วกด Publish
-3. เมื่อเผยแพร่แล้ว workflow สองตัวทำต่อให้เอง: "Attach GPL sources" แนบซอร์สของส่วนที่เป็น GPL และ "Update installer branch" เปลี่ยนตัวติดตั้งใน branch `installer` ที่ใช้กับ `git clone` เป็นรุ่นนั้น
+1. Actions tab → Build release → Run workflow → enter the version. To let GitHub sign it, first save the content of the private key as a secret named `SIGN_KEY`. Anyone who can change workflows in the repository could extract this key, so build and sign on your own machine if that worries you
+2. When it finishes there is a draft release. Try the files on a test machine, then press Publish
+3. After publishing, two workflows do the rest: "Attach GPL sources" adds the sources of the GPL parts, and "Update installer branch" puts this version in the `installer` branch that `git clone` uses
 
-ถ้าบิลด์เองแล้วแนบไฟล์ใน Release ด้วยมือ ให้แนบทุกไฟล์ใน `dist/v<รุ่น>/` รวมทั้ง `ubuntu-sources.txt` ซึ่ง workflow ใช้หาซอร์สให้ตรงรุ่น
-**`tinynas.json` และ `tinynas.json.sig` ต้องอยู่ใน Release ที่เป็น Latest เสมอ** NAS ของผู้ใช้อ่านจาก `releases/latest/download/` ถ้าขาดจะขึ้นว่าตรวจรุ่นใหม่ไม่ได้ และห้ามเปลี่ยนไฟล์หลังเซ็น เพราะแฮชจะไม่ตรง
-ถ้าขั้นแนบซอร์สล้ม ให้เปิดแท็บ Actions → Attach GPL sources → Run workflow → ใส่ tag เดิม เช่น `v0.9.0` ไฟล์อื่นใน Release ไม่ถูกแตะ
-branch `installer` ถูกเขียนทับทั้ง branch ทุกครั้งและมี commit เดียวเสมอ อย่าเก็บอย่างอื่นไว้ในนั้น ถ้าต้องการย้อนไปรุ่นเก่า ให้รัน "Update installer branch" เองแล้วใส่ tag ของรุ่นนั้น
-ถ้าคลังของ Ubuntu ไม่มีซอร์สรุ่นที่ใช้บิลด์แล้ว สคริปต์จะย้อนหาในคลังย้อนหลังให้ไม่เกินครึ่งปี
+If you build yourself and attach files by hand, attach every file in `dist/v<version>/`, including `ubuntu-sources.txt`, which the workflow uses to find the matching sources.
+**`tinynas.json` and `tinynas.json.sig` must always be in the release marked Latest.** Each NAS reads `releases/latest/download/` and says it can't check for new versions if they are missing. Don't change files after signing, or the hashes won't match.
+If attaching the sources fails, open Actions → Attach GPL sources → Run workflow and enter the same tag, such as `v0.9.0`. Other files in the release aren't touched.
+The `installer` branch is overwritten completely each time and always has one commit, so don't keep anything else in it. To go back to an older version, run "Update installer branch" yourself with that version's tag.
+If the Ubuntu archive no longer has the source version used in the build, the script looks in the archive's history, up to half a year back.
 
-## ทดสอบ
+## Translations
+
+English is written in the code. Other languages are in one file each, `nasd/lang/<code>.json`. To add one, copy `th.json`, translate the values and build. The language menu shows it by itself.
+
+- `name` is how the language calls itself, and `locale` sets the format of dates and numbers
+- `server` has messages from the NAS, `pages` has the text of each web page
+- The keys are the English text and must not change. Keep `{0}` and `{1}`, in any order
+- Plugins keep their translations in `i18n` in their own `plugin.json` ([how](PLUGINS.md#translations))
+- The Linux installer has its messages in `build/linux/install.sh` and `uninstall.sh`, in English and Thai only
+
+Text without a translation shows in English. `go test ./...` in `nasd` and `plugins` checks that nothing is missing or left over.
+
+When you add text to the code: in pages use `T('Text')`, `` T`Text ${value}` `` or `{{t:Text}}` in plain HTML, and in Go write the message in English where it is made. Write plurals as `file(s)`.
+
+## Tests
 
 ```bash
 (cd nasd && go test ./...) && (cd plugins && go test ./...)
 ```
 
-ชุดทดสอบทั้งระบบบูตอิมเมจจริงใน QEMU ไม่ใส่ชื่อชุดคือรันทั้งหมด
+The full tests boot the real image in QEMU. Without suite names, all of them run.
 
 ```bash
 sudo apt-get install -y qemu-system-x86 ovmf smbclient
@@ -76,60 +90,62 @@ sudo apt-get install -y qemu-system-x86 ovmf smbclient
 python3 test/e2e.py access update plug
 ```
 
-บางชุดต้องมีของเพิ่ม:
+Some suites need more:
 
-| ชุด | ต้องมี |
+| Suites | Need |
 |---|---|
-| `docker`, `dockernet`, `dockerui`, `dockerlinux` | `bash build/build.sh plugins` ก่อน โหลด busybox จาก Docker Hub ครั้งแรก `dockernet` และ `dockerui` ต้องมี root และ `dnsmasq-base` ส่วน `dockerlinux` ใช้ `bash test/ubuntu.sh docker` |
-| `wifi`, `wifisame` | `bash build/build.sh testwifi` ก่อน และ Node + Playwright |
-| `ipv6`, `ipv6linux` | `bash test/ubuntu.sh noble` และ `bash build/build.sh plugins` ก่อน |
-| `app`, `funnel`, `linuxfunnel`, `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` ก่อน |
-| `isocd`, `isousb` และแบบ `efi` | `bash build/build.sh iso` ก่อน |
-| `vpn`, `app`, `funnel`, `linuxfunnel` | root, `.cache/hs/headscale`, `.cache/tsbin/{tailscale,tailscaled,derper}` ที่บิลด์จากซอร์ส Tailscale |
-| `app`, `funnel`, `linuxfunnel` | `.cache/hs/pebble` จาก `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
-| `settings`, `quota`, `links`, `ups` | `ups` ใช้ UPS จำลองใน `test/upsim.py` |
-| `release`, `linuxextra*` | `bash build/build.sh testupdates` ก่อน และ Node + Playwright `linuxextra*` ใช้ Ubuntu ที่เตรียมด้วย `bash test/ubuntu.sh` |
-| `timemachine`, `linuxtime` | `bash build/build.sh plugins` ก่อน |
-| `plug` | `litmus` (ไม่มีก็ข้ามส่วนนั้น) |
-| `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
-| `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
+| `docker`, `dockernet`, `dockerui`, `dockerlinux` | `bash build/build.sh plugins` first. They download busybox from Docker Hub the first time. `dockernet` and `dockerui` need root and `dnsmasq-base`, and `dockerlinux` uses `bash test/ubuntu.sh docker` |
+| `wifi`, `wifisame` | `bash build/build.sh testwifi` first, and Node + Playwright |
+| `ipv6`, `ipv6linux` | `bash test/ubuntu.sh noble` and `bash build/build.sh plugins` first |
+| `app`, `funnel`, `linuxfunnel`, `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` first |
+| `isocd`, `isousb` and their `efi` versions | `bash build/build.sh iso` first |
+| `vpn`, `app`, `funnel`, `linuxfunnel` | root, `.cache/hs/headscale`, and `.cache/tsbin/{tailscale,tailscaled,derper}` built from the Tailscale source |
+| `app`, `funnel`, `linuxfunnel` | `.cache/hs/pebble` from `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
+| `lang`, `langth`, `langsetup`, `linuxlang` | `bash build/build.sh plugins` first, and Node + Playwright. `linuxlang` also needs `bash test/ubuntu.sh noble` |
+| `settings`, `quota`, `links`, `ups` | `ups` uses the simulated UPS in `test/upsim.py` |
+| `release`, `linuxextra*` | `bash build/build.sh testupdates` first, and Node + Playwright. `linuxextra*` uses the Ubuntu prepared by `bash test/ubuntu.sh` |
+| `timemachine`, `linuxtime` | `bash build/build.sh plugins` first |
+| `plug` | `litmus` (that part is skipped without it) |
+| `plugbackup`, `plugui` | `.cache/hs/rest-server` from restic/rest-server |
+| `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base`, and Node + Playwright for `plugui` |
 | `termui`, `raidui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped12`, `linuxupdate11` | ไฟล์แจกรุ่นเก่า 0.3.0 และ 0.4.0-0.12.0 ใน `dist/` |
-| `linux*` | `bash test/ubuntu.sh` ก่อน (โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
+| `upgrade`, `shipped`, `shipped5`-`shipped13`, `linuxupdate11` | The published files of 0.3.0 and 0.4.0-0.13.0 in `dist/` |
+| `linux*` | `bash test/ubuntu.sh` first (downloads Ubuntu 24.04 and 26.04 and prepares the machines, uses `xorriso`, `openssh-client` and 5 GB of space). `linuxvpn*` need the same as `vpn`, and `linuxui` needs Node + Playwright |
 
-## แผนที่โค้ด
+## Code map
 
-| ไฟล์ | หน้าที่ |
+| Files | What they do |
 |---|---|
-| `nasd/main.go` | init, ปุ่มเปิดปิด |
-| `nasd/disk.go`, `pool.go`, `raid.go` | ดิสก์, Btrfs และ RAID |
-| `nasd/smb.go` | คุม ksmbd |
-| `nasd/dhcp.go`, `net.go`, `netcfg.go`, `net6.go` | เครือข่าย, IP คงที่, IPv6 |
-| `nasd/wifi.go`, `extras.go`, `build/modindex.py` | Wi-Fi และการโหลดไดรเวอร์เมื่อใช้ |
-| `nasd/update.go`, `fatfix.go`, `build/grub.cfg` | อัปเดตสองช่องและย้อนรุ่น, คืนที่ใน USB หลังไฟดับ |
-| `nasd/hostupdate.go`, `build/linux/guard.sh` | อัปเดตและย้อนรุ่นบน Linux |
-| `nasd/vpn.go`, `firewall.go`, `ntp.go` | Tailscale, ไฟร์วอลล์, เวลา |
-| `nasd/plugin.go` | แพ็กเกจ สิทธิ์ และการเปิดปิดปลั๊กอิน |
-| `nasd/plugin_run.go` | กล่องแยกของปลั๊กอิน (namespace, cgroup) |
-| `nasd/docker.go`, `plugins/docker/` | สิทธิ์ docker: กล่องของ dockerd, เครือข่ายของคอนเทนเนอร์, ส่งต่อ socket ของเครื่อง |
-| `nasd/plugin_web.go` | ตรวจสิทธิ์และส่งต่อหน้าเว็บของปลั๊กอิน |
-| `nasd/funnel.go` | เว็บสาธารณะ: ประตูรับจาก Tailscale Funnel, ค่า serve ใน tailscaled, ลองเข้าจากอินเทอร์เน็ต |
-| `nasd/release.go`, `build/sign.go` | ลายเซ็น, ตรวจรุ่นใหม่, โหลดและติดตั้งรุ่นกับปลั๊กอิน |
-| `nasd/backup.go`, `totp.go` | สำรองการตั้งค่าแบบเข้ารหัส, รหัสสองชั้น |
-| `nasd/links.go`, `web/link.html`, `thumbs.go` | ลิงก์แชร์ชั่วคราว, ภาพตัวอย่างที่ถอดในโปรเซสแยก |
-| `nasd/quota.go` | จำกัดพื้นที่ต่อแชร์ด้วย qgroup และแปลงแชร์เป็น subvolume |
-| `nasd/heartbeat.go`, `ups.go` | เตือนเมื่อ NAS ดับ, UPS ผ่าน USB |
-| `plugins/timemachine/` | Time Machine: ตั้งค่า smbd และประกาศตัวแบบ Bonjour |
-| `nasd/snapshot.go`, `health.go`, `notify.go`, `care.go` | จุดกู้คืน, SMART/scrub, แจ้งเตือน, รอบดูแลประจำ |
-| `nasd/terminal.go`, `web/terminal.html`, `build/busybox.fragment` | Terminal และคำสั่งที่มีให้ใช้ |
-| `nasd/host.go`, `hostdisk.go`, `hostnet.go` | โหมดที่รันบน Linux ที่มีอยู่แล้ว: namespace, ดิสก์ที่เครื่องใช้อยู่, ไฟร์วอลล์เฉพาะพอร์ตของ NAS |
-| `build/linux/` | ตัวติดตั้ง ตัวถอน และบริการ systemd |
-| `nasd/config.go` | การตั้งค่าบน USB |
-| `nasd/files.go`, `web/files.html` | เว็บแอปไฟล์สำหรับผู้ใช้ |
-| `nasd/https.go`, `webapp.go`, `push.go`, `web/sw.js` | แอปบนมือถือ: ใบรับรอง, เซสชันถาวร, Web Push |
-| `nasd/install.go`, `web/install.html`, `build/grub-iso.cfg` | ตัวติดตั้งแบบ ISO |
-| `nasd/web.go`, `web/index.html` | API และหน้าผู้ดูแล |
-| `plugins/` | ปลั๊กอินที่มากับโปรเจกต์ |
-| `build/patches/` | แพตช์ให้ ksmbd ตัดสินสิทธิ์ตาม IP ของ VPN และบอกว่าดิสก์เต็มเมื่อแชร์ถึงขีดจำกัด, Samba รันโดยไม่ใช่ root และ BusyBox ไม่ทิ้งบรรทัดที่พิมพ์ค้างเมื่อจอเปลี่ยนขนาด |
-| `build/xterm.sh` | สร้าง `nasd/web/xterm.js.gz` ใหม่เมื่อเปลี่ยนรุ่นของ xterm.js |
-| `test/` | ชุดทดสอบใน QEMU |
+| `nasd/main.go` | init, power button |
+| `nasd/disk.go`, `pool.go`, `raid.go` | Disks, Btrfs and RAID |
+| `nasd/smb.go` | Controls ksmbd |
+| `nasd/dhcp.go`, `net.go`, `netcfg.go`, `net6.go` | Network, static IP, IPv6 |
+| `nasd/wifi.go`, `extras.go`, `build/modindex.py` | Wi-Fi and loading drivers when needed |
+| `nasd/update.go`, `fatfix.go`, `build/grub.cfg` | Two-slot updates and going back, recovering USB space after a power cut |
+| `nasd/hostupdate.go`, `build/linux/guard.sh` | Updating and going back on Linux |
+| `nasd/vpn.go`, `firewall.go`, `ntp.go` | Tailscale, firewall, clock |
+| `nasd/plugin.go` | Plugin packages, rights, turning on and off |
+| `nasd/plugin_run.go` | The plugin sandbox (namespaces, cgroups) |
+| `nasd/docker.go`, `plugins/docker/` | Docker rights: the dockerd sandbox, container networks, passing on the machine's socket |
+| `nasd/plugin_web.go` | Checks access and passes requests to plugin pages |
+| `nasd/funnel.go` | Public website: the entry from Tailscale Funnel, serve settings in tailscaled, trying it from the internet |
+| `nasd/release.go`, `build/sign.go` | Signatures, checking for new versions, downloading and installing them and plugins |
+| `nasd/i18n.go`, `nasd/lang/`, `plugins/host/lang.go` | Languages |
+| `nasd/backup.go`, `totp.go` | Encrypted settings backup, two-step sign-in |
+| `nasd/links.go`, `web/link.html`, `thumbs.go` | Temporary share links, previews decoded in a separate process |
+| `nasd/quota.go` | Space limits per share with qgroups, turning shares into subvolumes |
+| `nasd/heartbeat.go`, `ups.go` | Alert when the NAS is down, UPS over USB |
+| `plugins/timemachine/` | Time Machine: smbd settings and Bonjour announcements |
+| `nasd/snapshot.go`, `health.go`, `notify.go`, `care.go` | Restore points, SMART/scrub, notifications, regular care |
+| `nasd/terminal.go`, `web/terminal.html`, `build/busybox.fragment` | The terminal and its commands |
+| `nasd/host.go`, `hostdisk.go`, `hostnet.go` | Running on an existing Linux: namespaces, disks in use, a firewall for NAS ports only |
+| `build/linux/` | The installer, uninstaller and systemd service |
+| `nasd/config.go` | Settings on the USB drive |
+| `nasd/files.go`, `web/files.html` | The file app for users |
+| `nasd/https.go`, `webapp.go`, `push.go`, `web/sw.js` | The phone app: certificates, long sessions, Web Push |
+| `nasd/install.go`, `web/install.html`, `build/grub-iso.cfg` | The ISO installer |
+| `nasd/web.go`, `web/index.html` | The API and admin page |
+| `plugins/` | The project's own plugins |
+| `build/patches/` | Patches so that ksmbd decides access by VPN address and reports a full disk when a share reaches its limit, Samba runs without root, and BusyBox keeps a half-typed line when the screen changes size |
+| `build/xterm.sh` | Makes `nasd/web/xterm.js.gz` again for a new xterm.js version |
+| `test/` | Tests in QEMU |

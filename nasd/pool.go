@@ -19,7 +19,7 @@ import (
 
 const dataDir = "/data"
 
-// Pool คือที่เก็บข้อมูล Btrfs หนึ่งชุด
+// Pool is one Btrfs data store
 type Pool struct {
 	mu       sync.Mutex
 	uuid     string
@@ -27,13 +27,13 @@ type Pool struct {
 	state    string // none, opening, ok, degraded, rebuilding, missing, error
 	detail   string
 	progress string
-	busy     bool   // กำลังแปลง RAID หรือกระจายข้อมูล พูลยังใช้งานได้ตามปกติ
-	note     string // ผลของงานนั้นถ้าไม่สำเร็จ
+	busy     bool   // changing RAID or spreading data. The pool works as usual meanwhile
+	note     string // the result of that job if it failed
 	closing  bool
-	event    func(Alert) // แจ้งเหตุการณ์ครั้งเดียว
+	event    func(Alert) // report something once
 
-	hold *os.File // บน Linux ที่มีอยู่แล้ว: เปิดค้างไว้ คนในเครื่องจะได้ umount พูลใต้เราไม่ได้
-	loop *os.File // พูลในไฟล์
+	hold *os.File // on an existing Linux: kept open so people on the machine can't umount the pool under us
+	loop *os.File // a pool in a file
 	file string
 }
 
@@ -41,9 +41,9 @@ type PoolStatus struct {
 	State    string `json:"state"`
 	Detail   string `json:"detail,omitempty"`
 	Progress string `json:"progress,omitempty"`
-	Raid     string `json:"raid"`    // แบบของข้อมูล เช่น raid1
-	Spare    int    `json:"spare"`   // ดิสก์หายเพิ่มได้อีกกี่ลูกโดยข้อมูลยังครบ
-	Fixable  bool   `json:"fixable"` // ดิสก์ขาดอยู่ แต่ใส่ลูกใหม่แล้วข้อมูลกลับมาครบ
+	Raid     string `json:"raid"`    // the data profile, such as raid1
+	Spare    int    `json:"spare"`   // how many more disks can be lost with all data still there
+	Fixable  bool   `json:"fixable"` // a disk is missing, but a new one brings everything back
 	Busy     bool   `json:"busy"`
 	Note     string `json:"note,omitempty"`
 	Errors   uint64 `json:"errors"`
@@ -75,7 +75,7 @@ func (p *Pool) status() PoolStatus {
 	if syscall.Statfs(dataDir, &fs) == nil {
 		s.Total, s.Free = fs.Blocks*uint64(fs.Bsize), fs.Bavail*uint64(fs.Bsize)
 		if s.State == "ok" && fs.Flags&unix.ST_RDONLY != 0 {
-			s.State, s.Detail = "readonly", "ระบบไฟล์พบปัญหาและหยุดเขียนเองเพื่อกันข้อมูลเสียหาย ไฟล์ยังอ่านได้ ลองรีบูต ถ้าเกิดซ้ำให้คัดลอกข้อมูลสำคัญออกแล้วตรวจดิสก์"
+			s.State, s.Detail = "readonly", "The file system found a problem and stopped writing to protect your data. Files can still be read. Try rebooting. If it happens again, copy important data out and check the disks"
 		}
 	}
 	devs, _ := filepath.Glob(filepath.Join(sysBtrfs, uuid, "devinfo", "*"))
@@ -89,7 +89,7 @@ func (p *Pool) status() PoolStatus {
 		spare := lostSpare(deviceUsage())
 		s.Spare = max(0, spare-len(missing))
 		if text, s.Fixable = missingText(len(missing), spare); s.State == "ok" || s.State == "readonly" {
-			s.State, s.Detail = "degraded", text+" (หายระหว่างใช้งาน ให้รีบูตก่อนเปลี่ยนดิสก์)"
+			s.State, s.Detail = "degraded", text+" (lost while running; reboot before replacing the disk)"
 			s.Fixable = false
 		}
 	}
@@ -106,7 +106,7 @@ func sumErrors(s string) (n uint64) {
 	return
 }
 
-// members เลือกดิสก์ของพูล ถ้ามีลูกเก่าที่เคยถูกแทนไปแล้วกลับมา จะใช้ลูกที่ข้อมูลใหม่กว่า
+// members picks the pool's disks. If an old disk that was replaced comes back, the one with newer data is used
 func members(disks []Disk, uuid string) (m map[uint64]Disk, want int) {
 	m = map[uint64]Disk{}
 	var newest uint64
@@ -138,7 +138,7 @@ func btrfsScan(dev string) error {
 	return nil
 }
 
-// open เปิดพูลเดิม รอดิสก์ที่หมุนช้าได้ถึง wait ถ้าดิสก์ขาดจะเปิดแบบอ่านอย่างเดียว
+// open opens an existing pool and waits up to wait for slow disks. With a missing disk it opens read-only
 func (p *Pool) open(uuid string, wait time.Duration) error {
 	p.mu.Lock()
 	p.uuid = uuid
@@ -153,11 +153,11 @@ func (p *Pool) open(uuid string, wait time.Duration) error {
 			break
 		}
 	}
-	target, resuming := m[0] // devid 0 คือลูกใหม่ที่กำลังคัดลอกค้างอยู่ตอนไฟดับ
+	target, resuming := m[0] // devid 0 is a new disk that was still being copied to when the power failed
 	delete(m, 0)
 	if len(m) == 0 {
-		p.set("missing", "ไม่พบดิสก์ของพูล ตรวจสายแล้วรีบูต")
-		return errors.New("ไม่พบดิสก์ของพูล")
+		p.set("missing", "The pool's disks can't be found. Check the cables and reboot")
+		return errors.New("The pool's disks can't be found")
 	}
 	var dev string
 	for _, d := range m {
@@ -181,10 +181,10 @@ func (p *Pool) open(uuid string, wait time.Duration) error {
 		mount = func(dev, _, _ string, flags uintptr, opts string) error { return hosted.mountPool(dev, flags, opts) }
 	}
 	if p.loop != nil {
-		opts = strings.TrimPrefix(opts+",nodiscard", ",") // discard จะคืนเนื้อที่ที่จองไว้ให้เครื่อง
+		opts = strings.TrimPrefix(opts+",nodiscard", ",") // discard would give the reserved space back to the machine
 	}
 	if err := mount(dev, dataDir, "btrfs", flags, opts); err != nil {
-		p.set("error", "เปิดพูลไม่ได้: "+err.Error())
+		p.set("error", "Can't open the pool: "+err.Error())
 		return err
 	}
 	p.mu.Lock()
@@ -220,9 +220,9 @@ func mkfsArgs(names []string, level string) ([]string, error) {
 	return a, nil
 }
 
-// wipe ล้างตารางพาร์ทิชันเดิมที่หัวและท้ายดิสก์ แล้วให้เคอร์เนลลืมพาร์ทิชันเก่า
-// ถ้าเหลือไว้ Linux และ Windows จะยังเห็นพาร์ทิชันเก่าทับอยู่บนพูล และมีคนเผลอเปิดเขียนได้
-// mkfs.btrfs ล้างให้เหมือนกัน แต่สั่ง TRIM ต่อทันที ศูนย์ที่ยังไม่ลงดิสก์จึงหายไป เหลือของเดิมในไดรฟ์ที่ไม่คืนศูนย์หลัง TRIM
+// wipe erases the old partition table at the start and end of the disk, then makes the kernel forget the old partitions.
+// If left there, Linux and Windows would still see old partitions over the pool, and someone could mount them for writing.
+// mkfs.btrfs erases them too, but TRIMs right after, so zeros not on the disk yet are lost and the old data stays on drives that don't return zeros after TRIM
 func wipe(dev string) error {
 	f, err := os.OpenFile(dev, os.O_RDWR|unix.O_EXCL, 0)
 	if err != nil {
@@ -239,7 +239,7 @@ func wipe(dev string) error {
 	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	for range 20 { // udev ของเครื่องอาจกำลังอ่านพาร์ทิชันเก่าอยู่
+	for range 20 { // the machine's udev may be reading the old partition
 		if f, err = os.Open(dev); err != nil {
 			return err
 		}
@@ -250,13 +250,13 @@ func wipe(dev string) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if err != nil { // ตารางบนดิสก์ถูกล้างแล้ว พาร์ทิชันเก่าจะหายไปเองเมื่อรีบูต
+	if err != nil { // the table on the disk is erased, the old partitions go away at the next reboot
 		logf("%s: rescan partitions: %v", dev, err)
 	}
 	return nil
 }
 
-// format ล้างดิสก์แล้วคืน UUID ของพูลใหม่
+// format erases disks and returns the UUID of the new pool
 func format(names []string, level string) (string, error) {
 	args, err := mkfsArgs(names, level)
 	if err != nil {
@@ -274,35 +274,35 @@ func format(names []string, level string) (string, error) {
 	}
 	s := parseSuper(readAt("/dev/"+names[0], superOffset, superSize))
 	if s == nil {
-		return "", errors.New("ฟอร์แมตแล้วแต่อ่าน superblock ไม่ได้")
+		return "", errors.New("Formatted, but the superblock can't be read")
 	}
 	return s.FSID, nil
 }
 
 const poolFlags = syscall.MS_NOATIME | syscall.MS_NODEV | syscall.MS_NOSUID | syscall.MS_NOEXEC
 
-// remount สลับพูลที่ดิสก์ขาดระหว่างอ่านอย่างเดียวกับเขียนได้ skip_balance: งานแปลงที่ค้างอยู่จะแย่งสิทธิ์กับการเปลี่ยนดิสก์
+// remount switches a pool with a missing disk between read-only and writable. skip_balance: an unfinished conversion would compete with replacing the disk
 func (p *Pool) remount(extra uintptr) error {
 	return syscall.Mount("", dataDir, "", syscall.MS_REMOUNT|poolFlags|extra, "degraded,skip_balance")
 }
 
-// replace คัดลอกข้อมูลจากลูกที่เหลือไปยังดิสก์ใหม่ ทำงานเบื้องหลัง
+// replace copies data from the remaining disks to a new one, in the background
 func (p *Pool) replace(name string) error {
 	uuid, state, _ := p.get()
 	if state != "degraded" {
-		return errors.New("พูลไม่ได้อยู่ในสถานะที่ต้องเปลี่ยนดิสก์")
+		return errors.New("The pool isn't in a state where a disk needs replacing")
 	}
 	missing, _ := missingDevs(uuid)
 	if len(missing) == 0 {
-		return errors.New("หาลูกที่หายไปไม่พบ")
+		return errors.New("Can't tell which disk is missing")
 	}
 	if _, ok := missingText(len(missing), lostSpare(deviceUsage())); !ok {
-		return errors.New("ไม่มีสำเนาให้คัดลอกลงดิสก์ใหม่")
+		return errors.New("There is no copy to write to the new disk")
 	}
 	if err := p.remount(0); err != nil {
-		return fmt.Errorf("เปิดเขียนพูลไม่ได้: %w", err)
+		return fmt.Errorf("Can't open the pool for writing: %w", err)
 	}
-	if strings.Contains(balanceStatus(), "Balance on") { // แปลงต่อให้ครบหลังได้ดิสก์ใหม่
+	if strings.Contains(balanceStatus(), "Balance on") { // finish the conversion after getting the new disk
 		if err := run(10*time.Minute, "/bin/btrfs", "balance", "cancel", dataDir); err != nil {
 			return err
 		}
@@ -320,10 +320,10 @@ var pctRe = regexp.MustCompile(`[0-9.]+%`)
 func (p *Pool) rebuild(missing, dev string) {
 	fail := func(err error) {
 		logf("disk replacement: %v", err)
-		p.set("degraded", "เปลี่ยนดิสก์ไม่สำเร็จ: "+err.Error())
-		p.event(Alert{Title: "เปลี่ยนดิสก์ไม่สำเร็จ", Text: err.Error(), Urgent: true})
+		p.set("degraded", "Couldn't replace the disk: "+err.Error())
+		p.event(Alert{Title: "Couldn't replace the disk", Text: err.Error(), Urgent: true})
 	}
-	if dev != "" { // ไม่ใส่ -B: เคอร์เนลทำงานเอง เราเฝ้าดูความคืบหน้า
+	if dev != "" { // no -B: the kernel does the work, we watch the progress
 		if err := run(time.Minute, "/bin/btrfs", "replace", "start", "-f", missing, dev, dataDir); err != nil {
 			fail(err)
 			return
@@ -349,24 +349,24 @@ func (p *Pool) rebuild(missing, dev string) {
 		time.Sleep(2 * time.Second)
 	}
 	uuid, _, _ := p.get()
-	if dev != "" { // ลูกใหม่อาจใหญ่กว่าลูกเดิม
+	if dev != "" { // the new disk may be larger than the old one
 		if err := run(time.Minute, "/bin/btrfs", "filesystem", "resize", missing+":max", dataDir); err != nil {
 			logf("%v", err)
 		}
 	}
 	left, total := missingDevs(uuid)
-	if len(left) > 0 { // แบบสามสำเนาที่หายสองลูก: กลับไปอ่านอย่างเดียวจนกว่าจะครบ
+	if len(left) > 0 { // three copies with two disks lost: back to read-only until complete
 		if err := p.remount(syscall.MS_RDONLY); err != nil {
 			logf("%v", err)
 		}
 		text, _ := missingText(len(left), lostSpare(deviceUsage()))
 		p.set("degraded", text)
-		p.event(Alert{Title: "เปลี่ยนดิสก์แล้วหนึ่งลูก", Text: text, Urgent: true})
+		p.event(Alert{Title: "One disk was replaced", Text: text, Urgent: true})
 		return
 	}
-	// ข้อมูลที่เขียนระหว่างขาดดิสก์อาจมีสำเนาไม่ครบ แปลงกลับให้เหมือนส่วนที่เหลือ
+	// data written while a disk was missing may lack copies, convert it to match the rest
 	name, _, _ := raidOf(uuid)
-	if t, _ := raidTarget(); t != "" { // ดิสก์พังระหว่างแปลง
+	if t, _ := raidTarget(); t != "" { // a disk died during the conversion
 		name = t
 	}
 	if i := findLevel(name); i >= 0 {
@@ -381,7 +381,7 @@ func (p *Pool) rebuild(missing, dev string) {
 	}
 	unix.Removexattr(dataDir, targetAttr)
 	p.set("ok", "")
-	p.event(Alert{Title: "เปลี่ยนดิสก์เสร็จแล้ว", Text: "ข้อมูลกลับมามีสำเนาครบ (" + raidTitle(name) + ")"})
+	p.event(Alert{Title: "Disk replacement finished", Text: "All data has its copies again (" + raidTitle(name) + ")"})
 }
 
 func (p *Pool) close() {
@@ -391,7 +391,7 @@ func (p *Pool) close() {
 		return
 	}
 	p.closing = true
-	if (p.busy || p.state == "rebuilding") && strings.Contains(balanceStatus(), "Balance on") { // พักงานแปลงไว้ คำสั่งที่รออยู่จะจบ พูลจึงถอดได้ เปิดครั้งหน้าเคอร์เนลทำต่อเอง
+	if (p.busy || p.state == "rebuilding") && strings.Contains(balanceStatus(), "Balance on") { // pause the conversion. The waiting command ends, so the pool can be unmounted, and the kernel goes on at the next mount
 		if err := run(5*time.Minute, "/bin/btrfs", "balance", "pause", dataDir); err != nil {
 			logf("%v", err)
 		}
@@ -413,7 +413,7 @@ func (p *Pool) close() {
 	syscall.Sync()
 }
 
-// closeHosted: คนในเครื่องอาจเปิดไฟล์ค้างไว้ บริการต้องหยุดได้อยู่ดี พูลจะปิดจริงเมื่อเขาปิดไฟล์
+// closeHosted: people on the machine may have files open, but the service must still be able to stop. The pool really closes when they close them
 func (p *Pool) closeHosted() {
 	if p.hold != nil {
 		unix.Syncfs(int(p.hold.Fd()))

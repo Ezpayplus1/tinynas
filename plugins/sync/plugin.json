@@ -1,10 +1,18 @@
 {
- "api": 1, "id": "sync", "name": "ซิงก์ไฟล์ (Syncthing)", "version": "1.0.0", "arch": "amd64", "license": "MIT, MPL-2.0 (Syncthing)",
- "description": "ทำให้โฟลเดอร์ในคอม มือถือ และ NAS ตรงกันเองตลอดเวลา ลงแอป Syncthing ในอีกเครื่อง แล้วเพิ่มเครื่องกันในหน้าของปลั๊กอิน",
+ "api": 1, "id": "sync", "name": "File sync (Syncthing)", "version": "1.1.0", "arch": "amd64", "license": "MIT, MPL-2.0 (Syncthing)",
+ "description": "Keeps folders on your computer, phone and NAS the same at all times. Install the Syncthing app on the other device, then add the devices to each other on the plugin's page",
  "exec": ["bin/sync"], "memory_mb": 512, "network": true, "shares": "rw",
- "web": {"port": 8384, "auth": "admin", "open": "เปิดหน้า Syncthing"},
+ "web": {"port": 8384, "auth": "admin", "open": "Open the Syncthing page"},
  "ports": [{"port": 22000, "proto": "tcp", "vpn": true}, {"port": 22000, "proto": "udp", "vpn": true}, {"port": 21027, "proto": "udp", "vpn": false}],
  "settings": [
-  {"key": "private", "label": "ใช้เฉพาะในบ้านและ VPN", "type": "bool", "default": "false", "help": "ไม่ประกาศ IP ให้เซิร์ฟเวอร์ค้นหาของ Syncthing และไม่ส่งข้อมูลผ่านตัวกลาง เครื่องที่อยู่นอกบ้านต้องต่อ VPN และใส่ที่อยู่ของ NAS เอง"}
- ]
+  {"key": "private", "label": "Home and VPN only", "type": "bool", "default": "false", "help": "Doesn't announce the IP address to Syncthing's discovery servers and doesn't use relays. Devices away from home must use VPN and enter the NAS address themselves"}
+ ],
+ "i18n": {"th": {
+  "File sync (Syncthing)": "ซิงก์ไฟล์ (Syncthing)",
+  "Keeps folders on your computer, phone and NAS the same at all times. Install the Syncthing app on the other device, then add the devices to each other on the plugin's page": "ทำให้โฟลเดอร์ในคอม มือถือ และ NAS ตรงกันเองตลอดเวลา ลงแอป Syncthing ในอีกเครื่อง แล้วเพิ่มเครื่องกันในหน้าของปลั๊กอิน",
+  "Open the Syncthing page": "เปิดหน้า Syncthing",
+  "Home and VPN only": "ใช้เฉพาะในบ้านและ VPN",
+  "Doesn't announce the IP address to Syncthing's discovery servers and doesn't use relays. Devices away from home must use VPN and enter the NAS address themselves": "ไม่ประกาศ IP ให้เซิร์ฟเวอร์ค้นหาของ Syncthing และไม่ส่งข้อมูลผ่านตัวกลาง เครื่องที่อยู่นอกบ้านต้องต่อ VPN และใส่ที่อยู่ของ NAS เอง",
+  "Folders to sync must be inside {0}": "โฟลเดอร์ที่ซิงก์ต้องอยู่ใน {0}"
+ }}
 }

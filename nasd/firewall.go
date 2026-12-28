@@ -13,10 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ipFamily คือสิ่งที่ต่างกันระหว่างกฎของ IPv4 กับ IPv6
+// ipFamily is what differs between the IPv4 and IPv6 rules
 type ipFamily struct {
 	table nftables.TableFamily
-	lan   []string // ที่อยู่ที่ถือว่าอยู่ในบ้าน
+	lan   []string // addresses that count as home
 	vpn   string
 	icmp  byte
 }
@@ -26,12 +26,12 @@ const vpnNet6 = "fd7a:115c:a1e0::/48"
 func families(lan6 []string) []ipFamily {
 	return []ipFamily{
 		{nftables.TableFamilyIPv4, []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}, "100.64.0.0/10", 1},
-		// IPv6 ในบ้านส่วนใหญ่เป็นที่อยู่สาธารณะที่เข้าถึงได้จากทั่วโลก นอกจากที่อยู่ภายในจึงรับเฉพาะช่วงที่อยู่ในสายแลนเดียวกันจริง ๆ (lan6)
+		// IPv6 addresses at home are mostly public and reachable from anywhere, so apart from private ones only the ranges on the same LAN are accepted (lan6)
 		{nftables.TableFamilyIPv6, append([]string{"::1/128", "fe80::/10", "fc00::/7"}, lan6...), vpnNet6, 58},
 	}
 }
 
-// fwPort คือพอร์ตที่เปิดรับจากในบ้าน และจาก VPN ถ้า VPN เป็นจริง
+// fwPort is a port open to the home network, and to VPN when vpn is true
 type fwPort struct {
 	Proto byte // 6 = TCP, 17 = UDP
 	Port  uint16
@@ -60,7 +60,7 @@ func matchSrc(cidr string) []expr.Any {
 	}
 }
 
-// matchFragment: เคอร์เนลตรวจกฎของ IPv6 ก่อนต่อชิ้นส่วน ชิ้นหลัง ๆ ไม่มีเลขพอร์ตให้ดู จึงไม่รับเลย (IPv4 ต่อเสร็จก่อนตรวจ)
+// matchFragment: the kernel checks IPv6 rules before joining fragments, and later fragments have no port to look at, so none are accepted (IPv4 is joined first)
 func matchFragment() []expr.Any {
 	return []expr.Any{&expr.Exthdr{DestRegister: 1, Type: 44, Len: 1, Flags: unix.NFT_EXTHDR_F_PRESENT, Op: expr.ExthdrOpIpv6},
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{1}}}
@@ -76,7 +76,7 @@ func matchPort(proto byte, op expr.CmpOp, port uint16) []expr.Any {
 		&expr.Cmp{Op: op, Register: 1, Data: binaryutil.BigEndian.PutUint16(port)})
 }
 
-// matchTCPFlags เทียบ SYN กับ ACK: มีแค่ SYN คือฝั่งโน้นเริ่มต่อเข้ามา อย่างอื่นคือคำตอบของการต่อที่มีอยู่แล้ว
+// matchTCPFlags looks at SYN and ACK: only SYN means the other side is starting a connection. Anything else answers an existing one
 func matchTCPFlags(op expr.CmpOp) []expr.Any {
 	return append(matchProto(6),
 		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 13, Len: 1},
@@ -84,9 +84,9 @@ func matchTCPFlags(op expr.CmpOp) []expr.Any {
 		&expr.Cmp{Op: op, Register: 1, Data: []byte{0x02}})
 }
 
-// firewallRules: ขา VPN เข้าได้แค่เว็บ, SMB, ping และปลั๊กอินที่ผู้ดูแลอนุญาต ขาอื่นเข้าได้เฉพาะ IP ในบ้าน
-// HTTPS มีเฉพาะขา VPN เพราะใบรับรองใช้ได้กับชื่อใน VPN เท่านั้น
-// พอร์ตที่ไม่ได้ประกาศถูกปิดทั้งหมด ปลั๊กอินจึงเปิดรับจากภายนอกโดยที่ผู้ดูแลไม่รู้ไม่ได้
+// firewallRules: over VPN only the web page, SMB, ping and plugins allowed by the admin. Elsewhere only home addresses
+// HTTPS is only for VPN, because the certificate only fits the VPN name
+// Undeclared ports are all closed, so a plugin can't accept connections without the admin knowing
 func firewallRules(f ipFamily, plugins []fwPort) (rules [][]expr.Any) {
 	add := func(verdict expr.VerdictKind, parts ...[]expr.Any) {
 		var r []expr.Any
@@ -103,9 +103,9 @@ func firewallRules(f ipFamily, plugins []fwPort) (rules [][]expr.Any) {
 		}
 	}
 	add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchProto(f.icmp))
-	add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchTCPFlags(expr.CmpOpNeq)) // เช่นสำรองข้อมูลไปอีกเครื่องใน VPN
+	add(expr.VerdictAccept, matchIface(vpnIface), matchSrc(f.vpn), matchTCPFlags(expr.CmpOpNeq)) // such as backing up to another machine on the VPN
 	add(expr.VerdictDrop, matchIface(vpnIface))
-	add(expr.VerdictDrop, matchSrc(f.vpn)) // ที่อยู่ VPN ปลอมจากสายแลน
+	add(expr.VerdictDrop, matchSrc(f.vpn)) // fake VPN addresses from the LAN cable
 	if f.table == nftables.TableFamilyIPv6 {
 		add(expr.VerdictDrop, matchFragment())
 	}
@@ -117,21 +117,21 @@ func firewallRules(f ipFamily, plugins []fwPort) (rules [][]expr.Any) {
 		add(expr.VerdictDrop, matchPort(p.Proto, expr.CmpOpEq, p.Port))
 	}
 	add(expr.VerdictDrop, matchTCPFlags(expr.CmpOpEq))
-	for _, p := range []uint16{68, 41641} { // DHCP และ Tailscale
+	for _, p := range []uint16{68, 41641} { // DHCP and Tailscale
 		add(expr.VerdictAccept, matchPort(17, expr.CmpOpEq, p))
 	}
-	add(expr.VerdictDrop, matchPort(17, expr.CmpOpLt, 32768)) // ตั้งแต่ 32768 คือคำตอบของคำถามที่เครื่องนี้ส่งไป
+	add(expr.VerdictDrop, matchPort(17, expr.CmpOpLt, 32768)) // from 32768 up are answers to questions this machine asked
 	return
 }
 
-// fw คือกฎชุดที่ใช้อยู่ใน TinyNAS OS (บน Linux ที่มีอยู่แล้วเก็บใน Host)
+// fw is the set of rules in use in TinyNAS OS (on an existing Linux it is in Host)
 var fw struct {
 	sync.Mutex
 	set  fwSet
 	lan6 []string
 }
 
-// installFirewall เปลี่ยนกฎทั้งชุดในครั้งเดียว ไม่มีช่วงที่ไม่มีกฎ
+// installFirewall swaps the whole set at once, so there is no moment without rules
 func installFirewall(set fwSet) error {
 	if hosted != nil {
 		return hosted.setPluginPorts(set)
@@ -147,7 +147,7 @@ func installFirewall(set fwSet) error {
 	return err
 }
 
-// followLAN6 ปรับกฎเมื่อผู้ให้บริการเปลี่ยนช่วง IPv6 ของบ้าน
+// followLAN6 updates the rules when the internet provider changes the home IPv6 range
 func followLAN6() {
 	fw.Lock()
 	set, same := fw.set, slices.Equal(fw.lan6, lanPrefixes6())
@@ -159,8 +159,8 @@ func followLAN6() {
 	}
 }
 
-// nftConn: กฎทั้งชุดส่งไปในข้อความเดียว และเคอร์เนลตอบกลับทุกกฎก่อนที่เราจะเริ่มอ่าน
-// บัฟเฟอร์ปกติรับได้ราวสิบพอร์ต ตัวเลขนี้คือเพดาน ไม่ได้จองแรมไว้
+// nftConn: all rules go in one message, and the kernel answers every rule before we start reading.
+// The normal buffer takes about ten ports. This number is a limit, no memory is set aside
 func nftConn() (*nftables.Conn, error) {
 	const size = 16 << 20
 	return nftables.New(nftables.WithSockOptions(func(c *netlink.Conn) error {
@@ -168,7 +168,7 @@ func nftConn() (*nftables.Conn, error) {
 	}))
 }
 
-// writeRules: forward ว่าง = ไม่ยุ่งกับแพ็กเก็ตที่ผ่านเครื่อง
+// writeRules: empty forward = leave passing packets alone
 func writeRules(fams []ipFamily, rules func(ipFamily) [][]expr.Any, forward [][]expr.Any) error {
 	c, err := nftConn()
 	if err != nil {

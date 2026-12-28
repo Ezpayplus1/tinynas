@@ -1,16 +1,16 @@
-# เว็บแอปไฟล์ (0.5.0)
+# The file web app (0.5.0)
 
-**ที่มา:** ผู้ใช้อยากเปิดไฟล์บนมือถือโดยไม่ต้องลงแอปหรือตั้งค่า SMB และสับสนว่ารหัสไหนใช้กับหน้าไหน
+**Why:** the user wants to open files on a phone without installing an app or setting up SMB, and was confused about which password goes with which page.
 
-**ทางเลือก:** (1) หน้าเว็บในตัว `nasd` — เลือกทางนี้ เพราะไม่เพิ่มโปรเซสและใช้ผู้ใช้ชุดเดิม (2) ฝัง File Browser/Nextcloud — กินแรมและมีฐานผู้ใช้แยก (3) แอปมือถือ — ต้องดูแลสองระบบและผ่านสโตร์
+**Options:** (1) A page in `nasd` itself. Chosen, because it adds no process and uses the same users. (2) Embedding File Browser or Nextcloud, which uses memory and has its own users. (3) A phone app, which means two systems to maintain and store reviews.
 
-**ข้อตัดสินใจ**
-- `/` สำหรับผู้ใช้ `/admin` สำหรับผู้ดูแล คุกกี้และเซสชันแยกกัน ใช้ข้ามกันไม่ได้
-- ตรวจสิทธิ์กับการตั้งค่าปัจจุบันทุกคำขอ: เปลี่ยนรหัส ลบผู้ใช้ ถอนแชร์ หรือถอน VPN มีผลทันที
-- เข้าถึงไฟล์ผ่าน `os.Root` เท่านั้น เส้นทางและ symlink จึงออกนอกแชร์ไม่ได้ และไม่ทำงานเมื่อยังไม่เปิดพูล
-- อัปโหลดลงชื่อชั่วคราว → fsync → `link` เป็นชื่อจริง จึงไม่มีไฟล์ครึ่งเดียวและไม่ทับของเดิม
-- เปิดในหน้าเฉพาะชนิดที่ไม่รันสคริปต์ HTML/SVG เป็นดาวน์โหลดเสมอ พร้อม CSP
-- ก่อนถอดดิสก์ตอนปิดเครื่อง ตัดการรับส่งที่ค้างอยู่ก่อน
-- ชื่อผู้ใช้ SMB ไม่แยกตัวพิมพ์ (แพตช์ ksmbd-tools)
+**Decisions**
+- `/` is for users and `/admin` for the admin. Cookies and sessions are separate and don't work on the other
+- Access is checked against the current settings on every request. Changing a password, deleting a user or taking away a share or VPN applies right away
+- Files are only reached through `os.Root`, so paths and symlinks can't leave the share, and nothing works until the pool is open
+- Uploads go to a temporary name → fsync → `link` to the real name, so there are no half files and nothing is overwritten
+- Only types that can't run scripts open in the page. HTML and SVG are always downloaded, and there is a CSP
+- Transfers in progress are cut before the disks are unmounted at shutdown
+- SMB user names ignore case (a ksmbd-tools patch)
 
-**ไม่ทำในรุ่นนี้:** สำรองรูปอัตโนมัติ ภาพตัวอย่าง ลิงก์แชร์ให้คนนอก ใช้งานออฟไลน์ HTTPS ในแลน
+**Not in this version:** automatic photo backup, previews, share links for outsiders, offline use, HTTPS on the local network

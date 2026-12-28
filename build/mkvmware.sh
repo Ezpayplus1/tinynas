@@ -1,7 +1,7 @@
 #!/bin/bash
-# mkvmware.sh tinynas.img out.zip : VM พร้อมเปิดใน VMware Workstation/Player มีดิสก์ข้อมูลเปล่า 8 GB สองลูก
-# Bridged เพื่อให้มือถือในบ้านเข้าถึง VM ได้ (NAT เข้าได้เฉพาะจากคอมที่รัน VMware)
-# ใช้ SATA + e1000e เพราะเคอร์เนลไม่มีไดรเวอร์ LSI/PVSCSI และ vmxnet3 ของ VMware
+# mkvmware.sh tinynas.img out.zip : a VM ready to open in VMware Workstation/Player, with two empty 8 GB data disks
+# Bridged, so phones at home can reach the VM (with NAT only the computer that runs VMware can)
+# SATA + e1000e, because the kernel has no drivers for VMware's LSI/PVSCSI and vmxnet3
 set -euo pipefail
 IMG=$(realpath "$1") ZIP=$(realpath -m "$2") T=$(mktemp -d); D="$T/TinyNAS"; mkdir "$D"
 trap 'rm -rf "$T"' EXIT

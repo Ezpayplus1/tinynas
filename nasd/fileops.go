@@ -15,14 +15,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ---- ย้าย ----
+// ---- moving ----
 
 type movedFile struct {
-	From string `json:"from"` // ที่อยู่เดิมในแชร์ต้นทาง
-	Name string `json:"name"` // ชื่อที่ปลายทาง ต่างจากเดิมถ้าชื่อซ้ำ
+	From string `json:"from"` // the old path in the source share
+	Name string `json:"name"` // the name at the destination, differs if the name was taken
 }
 
-// moveInto ย้ายหนึ่งรายการเข้าโฟลเดอร์ที่เปิดไว้ เคอร์เนลปฏิเสธเองเมื่อมีชื่อนั้นอยู่ จึงไม่มีทางเขียนทับ แม้มีคนสร้างชื่อเดียวกันพร้อมกัน
+// moveInto moves one item into an open folder. The kernel itself refuses if the name exists, so nothing is overwritten even if someone makes the same name at that moment
 func moveInto(src *os.Root, rel string, dst *os.File, across func() (string, error)) (string, error) {
 	fi, err := src.Lstat(rel)
 	if err != nil {
@@ -42,19 +42,19 @@ func moveInto(src *os.Root, rel string, dst *os.File, across func() (string, err
 		return "", err
 	}
 	base, name := path.Base(rel), path.Base(rel)
-	if os.SameFile(a, b) { // ถ้าปล่อยผ่านจะเจอชื่อตัวเองซ้ำแล้วถูกเติมเลข
-		return "", fmt.Errorf("“%s” อยู่ในโฟลเดอร์นี้อยู่แล้ว", base)
+	if os.SameFile(a, b) { // otherwise it would find its own name and add a number
+		return "", fmt.Errorf("“%s” is already in this folder", base)
 	}
 	for n := 1; n < 10000; n++ {
 		try := numbered(base, n)
-		if fi.IsDir() && n > 1 { // จุดในชื่อโฟลเดอร์ไม่ใช่นามสกุล
+		if fi.IsDir() && n > 1 { // a dot in a folder name is not an extension
 			try = base + " (" + strconv.Itoa(n) + ")"
 		}
 		switch err := unix.Renameat2(int(from.Fd()), name, int(dst.Fd()), try, unix.RENAME_NOREPLACE); err {
 		case nil:
 			return try, nil
 		case unix.EEXIST:
-		case unix.EXDEV: // แชร์ที่จำกัดพื้นที่เป็นคนละ subvolume คัดลอกแบบใช้บล็อกร่วมกันแล้วลบต้นทาง
+		case unix.EXDEV: // shares with a size limit are separate subvolumes: copy with shared blocks, then delete the source
 			if name, err = across(); err != nil {
 				return "", err
 			}
@@ -64,23 +64,23 @@ func moveInto(src *os.Root, rel string, dst *os.File, across func() (string, err
 			}
 			n--
 		case unix.EINVAL:
-			return "", fmt.Errorf("ย้าย “%s” เข้าไปในตัวเองไม่ได้", base)
+			return "", fmt.Errorf("Can't move “%s” into itself", base)
 		case unix.ENAMETOOLONG:
-			return "", fmt.Errorf("มี “%s” อยู่แล้ว และชื่อยาวเกินกว่าจะเติมเลข", base)
+			return "", fmt.Errorf("“%s” already exists, and the name is too long to add a number", base)
 		default:
 			return "", err
 		}
 	}
-	return "", errors.New("มีชื่อนี้มากเกินไป")
+	return "", errors.New("Too many items have this name")
 }
 
 func moveAll(src *os.Root, paths []string, dst *os.Root, dir string, room uint64) ([]movedFile, error) {
 	if len(paths) == 0 {
-		return nil, errors.New("ไม่ได้เลือกไฟล์")
+		return nil, errors.New("No files chosen")
 	}
-	for _, p := range paths { // ตรวจทุกเส้นทางก่อนย้ายตัวแรก
+	for _, p := range paths { // check every path before moving the first
 		if rel, err := cleanRel(p); err != nil || rel == "." {
-			return nil, errors.New("เส้นทางไม่ถูกต้อง")
+			return nil, errors.New("Invalid path")
 		}
 	}
 	to, err := dst.Open(dir)
@@ -89,7 +89,7 @@ func moveAll(src *os.Root, paths []string, dst *os.Root, dir string, room uint64
 	}
 	defer to.Close()
 	if fi, err := to.Stat(); err != nil || !fi.IsDir() {
-		return nil, errors.New("ปลายทางไม่ใช่โฟลเดอร์")
+		return nil, errors.New("The destination is not a folder")
 	}
 	out := []movedFile{}
 	for _, p := range paths {
@@ -106,7 +106,7 @@ func moveAll(src *os.Root, paths []string, dst *os.Root, dir string, room uint64
 			}
 		}
 		if err != nil && len(paths) > 1 {
-			return nil, fmt.Errorf("ย้ายได้ %d จาก %d รายการ: %w", len(out), len(paths), friendly(err))
+			return nil, fmt.Errorf("Moved %d of %d items: %w", len(out), len(paths), friendly(err))
 		}
 		if err != nil {
 			return nil, err
@@ -116,7 +116,7 @@ func moveAll(src *os.Root, paths []string, dst *os.Root, dir string, room uint64
 	return out, nil
 }
 
-// copyAcross คัดลอกทั้งรายการไปอีกแชร์ ตรวจก่อนว่าคัดลอกได้ครบ เพราะต้นทางจะถูกลบ
+// copyAcross copies a whole item to another share. It first checks that everything can be copied, because the source will be deleted
 func copyAcross(src *os.Root, rel string, dst *os.Root, to string, room uint64) error {
 	var size uint64
 	err := fs.WalkDir(src.FS(), rel, func(p string, d fs.DirEntry, err error) error {
@@ -128,7 +128,7 @@ func copyAcross(src *os.Root, rel string, dst *os.Root, to string, room uint64) 
 			return err
 		}
 		if !fi.IsDir() && !fi.Mode().IsRegular() {
-			return fmt.Errorf("“%s” เป็นลิงก์หรือไฟล์พิเศษ ย้ายข้ามแชร์นี้ไม่ได้", p)
+			return fmt.Errorf("“%s” is a link or a special file and can't be moved to another share", p)
 		}
 		if fi.Mode().IsRegular() {
 			size += uint64(fi.Size())
@@ -139,25 +139,25 @@ func copyAcross(src *os.Root, rel string, dst *os.Root, to string, room uint64) 
 		return err
 	}
 	if size > room {
-		return errors.New("แชร์ปลายทางมีที่ว่างไม่พอ")
+		return errors.New("The destination share doesn't have enough space")
 	}
 	return new(Snapshots).copyTree(src, dst, rel, to, nil)
 }
 
-// ---- รายละเอียด ----
+// ---- details ----
 
 type fileInfo struct {
 	Dir     bool  `json:"dir"`
-	Size    int64 `json:"size"` // โฟลเดอร์ = รวมทุกอย่างข้างใน
+	Size    int64 `json:"size"` // folder = everything inside it
 	MTime   int64 `json:"mtime"`
-	Created int64 `json:"created,omitempty"` // เวลาที่มาอยู่ใน NAS ไม่ใช่วันถ่ายรูป
+	Created int64 `json:"created,omitempty"` // when it came to the NAS, not when the photo was taken
 	Files   int   `json:"files"`
 	Dirs    int   `json:"dirs"`
-	Hidden  int   `json:"hidden"`            // ขึ้นต้นด้วยจุด หน้าเว็บไม่แสดงแต่กินพื้นที่
-	Partial bool  `json:"partial,omitempty"` // นับไม่ทันเวลา
+	Hidden  int   `json:"hidden"`            // starts with a dot: not shown on the page but uses space
+	Partial bool  `json:"partial,omitempty"` // ran out of time
 }
 
-const infoLimit = 45 * time.Second // ต้องสั้นกว่า stallLimit ซึ่งเป็นเวลาที่การเชื่อมต่อยอมรอ
+const infoLimit = 45 * time.Second // must be shorter than stallLimit, the time a connection may stay silent
 
 func (t *transfers) stopping() bool {
 	t.mu.Lock()
@@ -165,14 +165,14 @@ func (t *transfers) stopping() bool {
 	return t.closing
 }
 
-// describe นับโฟลเดอร์โดยไม่ตาม symlink หยุดเมื่อผู้ใช้ปิดหน้าต่าง หมดเวลา หรือ NAS กำลังปิด
+// describe counts a folder without following symlinks. It stops when the user closes the window, time runs out or the NAS shuts down
 func describe(ctx context.Context, root *os.Root, rel string, stopping func() bool) (out fileInfo, err error) {
 	fi, err := root.Stat(rel)
 	if err != nil {
 		return out, err
 	}
-	if !fi.IsDir() && !fi.Mode().IsRegular() { // ตรวจก่อนเปิด: เปิดไฟล์พิเศษอาจค้าง
-		return out, errors.New("ดูได้เฉพาะไฟล์และโฟลเดอร์")
+	if !fi.IsDir() && !fi.Mode().IsRegular() { // check before opening: opening a special file may hang
+		return out, errors.New("Only works for files and folders")
 	}
 	out = fileInfo{Dir: fi.IsDir(), MTime: fi.ModTime().Unix()}
 	f, err := root.Open(rel)
@@ -197,7 +197,7 @@ func describe(ctx context.Context, root *os.Root, rel string, stopping func() bo
 			out.Partial = true
 			return fs.SkipAll
 		}
-		if err != nil || p == rel { // หายไประหว่างนับ
+		if err != nil || p == rel { // gone while counting
 			return nil
 		}
 		if strings.HasPrefix(d.Name(), uploadPrefix) {

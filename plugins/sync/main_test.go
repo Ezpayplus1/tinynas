@@ -12,14 +12,14 @@ func TestFolderDefault(t *testing.T) {
         <folder id="" label="" path="~" type="sendreceive"><param/></folder></defaults>`
 	shares := []host.Share{{Path: "/shares/รูป & งาน"}, {Path: "/shares/b"}}
 	x = folderDefault(x, shares)
-	if !strings.Contains(x, `label="" path="/shares/รูป &amp; งาน" type`) || !strings.Contains(x, `id="a" path="/shares/x"`) {
+	if !strings.Contains(x, "label=\"\" path=\"/shares/รูป &amp; งาน\" type") || !strings.Contains(x, `id="a" path="/shares/x"`) {
 		t.Fatal(x)
 	}
 	if folderDefault(x, shares) != x {
-		t.Error("ค่าที่อยู่ในแชร์แล้วต้องไม่เปลี่ยน")
+		t.Error("a value already in a share must not change")
 	}
 	if y := folderDefault(x, shares[1:]); !strings.Contains(y, `path="/shares/b"`) {
-		t.Error("แชร์เดิมไม่ได้รับแล้วต้องย้าย", y)
+		t.Error("the old share isn't allowed any more, it must move", y)
 	}
 }
 

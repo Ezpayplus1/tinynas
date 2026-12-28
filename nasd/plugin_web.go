@@ -23,18 +23,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// หน้าเว็บของปลั๊กอิน: nasd เป็นคนเปิดพอร์ต ตรวจสิทธิ์ แล้วจึงส่งต่อทาง unix socket
-// คุกกี้ไม่แยกตามพอร์ต ถ้าให้ปลั๊กอินรับเองมันจะได้คุกกี้ผู้ดูแลไปด้วย
+// Web pages of plugins: nasd opens the port, checks access, then passes requests on through a unix socket.
+// Cookies are not separate per port. If a plugin answered directly it would get the admin's cookie too
 
 const (
 	userHeader   = "X-Tinynas-User"
-	sharesHeader = "X-Tinynas-Shares"   // แชร์ที่แก้ไขได้ เป็น JSON ที่เข้ารหัสแบบ URL เพราะชื่อแชร์เป็นภาษาไทยได้
-	readHeader   = "X-Tinynas-Readonly" // แชร์ที่ดูได้อย่างเดียว แยกไว้เพื่อให้ปลั๊กอินรุ่นเก่าที่ไม่รู้จักมองไม่เห็น แทนที่จะยอมให้เขียน
+	sharesHeader = "X-Tinynas-Shares"   // shares with edit rights, as URL-encoded JSON because share names can be in Thai
+	readHeader   = "X-Tinynas-Readonly" // view-only shares, kept apart so old plugins that don't know this header don't see them, instead of allowing writes
 )
 
-var systemCookies = []string{"s", userCookie, "__Host-s", "__Host-" + userCookie}
+var systemCookies = []string{"s", langCookie, userCookie, "__Host-s", "__Host-" + userCookie}
 
-// dialPlugin ต่อ socket ที่ปลั๊กอินสร้าง โดยยืนยันก่อนว่าไม่ใช่ลิงก์ที่ชี้ไป socket ของระบบ เช่นของ tailscaled
+// dialPlugin connects to the socket the plugin made, after making sure it isn't a link to a system socket such as tailscaled's
 func dialPlugin(ctx context.Context, sock string) (net.Conn, error) {
 	fd, err := unix.Open(sock, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -51,7 +51,7 @@ func dialPlugin(ctx context.Context, sock string) (net.Conn, error) {
 	return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "unix", "/proc/self/fd/"+strconv.Itoa(fd))
 }
 
-// waitPlugin รอปลั๊กอินที่เพิ่งเปิด คนที่กดเข้าทันทีจะได้หน้าจริง ไม่ใช่ข้อความว่ายังไม่พร้อม
+// waitPlugin waits for a plugin that just started, so someone who clicks right away gets the real page instead of "isn't ready"
 func waitPlugin(ctx context.Context, sock string, limit time.Duration) (net.Conn, error) {
 	for end := time.Now().Add(limit); ; {
 		c, err := dialPlugin(ctx, sock)
@@ -66,9 +66,9 @@ func waitPlugin(ctx context.Context, sock string, limit time.Duration) (net.Conn
 	}
 }
 
-// ---- เข้าสู่ระบบแบบ Basic สำหรับโปรแกรมที่ไม่ใช่เบราว์เซอร์ ----
+// ---- Basic sign-in for programs that aren't browsers ----
 
-// goodLogins จำรหัสที่เพิ่งตรวจผ่าน โปรแกรมพวกนี้ส่งรหัสมาทุกคำขอ และการตรวจปกติทำทีละคำขอเพื่อกันการเดา
+// goodLogins remembers passwords that were just checked. These programs send one with every request, and normal checks run one at a time to slow down guessing
 type goodLogins struct {
 	mu sync.Mutex
 	m  map[[32]byte]string
@@ -109,7 +109,7 @@ func (a *App) basicUser(r *http.Request) (User, error) {
 	return u, nil
 }
 
-// ---- ตัวส่งต่อ ----
+// ---- passing requests on ----
 
 type steadyBody struct {
 	io.ReadCloser
@@ -119,7 +119,7 @@ type steadyBody struct {
 func (s steadyBody) Read(b []byte) (int, error) {
 	s.c.SetReadDeadline(time.Now().Add(stallLimit))
 	n, err := s.ReadCloser.Read(b)
-	if err != nil { // รับครบแล้ว ห้ามให้เส้นตายไปตัดงานที่ยังเขียนลงดิสก์อยู่
+	if err != nil { // everything was received, don't let the deadline cut work still being written to disk
 		s.c.SetReadDeadline(time.Time{})
 	}
 	return n, err
@@ -159,14 +159,15 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, "ปลั๊กอินยังไม่พร้อม รอสักครู่แล้วลองใหม่", http.StatusBadGateway)
+			failIn(w, a.lang(r), "The plugin isn't ready yet. Wait a moment and try again", http.StatusBadGateway)
 		},
 	}
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hostOK(r.Host, a.vpn.status().Name) {
-			http.Error(w, "host ไม่ถูกต้อง", http.StatusForbidden)
+			failIn(w, a.lang(r), "Invalid host", http.StatusForbidden)
 			return
 		}
+		r.Header.Set(langHeader, a.lang(r)) // before the cookies are removed
 		r.Header.Del(userHeader)
 		r.Header.Del(sharesHeader)
 		r.Header.Del(readHeader)
@@ -188,8 +189,10 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 				if r.TLS != nil {
 					scheme = "https"
 				}
-				// host ผ่าน hostOK แล้ว จึงมีแต่ตัวอักษรของชื่อหรือ IP
-				fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>TinyNAS</title><p>เข้าสู่ระบบในฐานะผู้ดูแลก่อน แล้วกลับมาเปิดหน้านี้อีกครั้ง<p><a href="%s://%s/admin">ไปหน้าผู้ดูแล</a>`, scheme, host)
+				// host has passed hostOK, so it only has the characters of a name or an IP
+				lang := a.lang(r)
+				fmt.Fprintf(w, `<!doctype html><html lang="%s"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>TinyNAS</title><p>%s<p><a href="%s://%s/admin">%s</a>`,
+					lang, tr(lang, "Sign in as the admin first, then open this page again"), scheme, host, tr(lang, "Go to the admin page"))
 				return
 			}
 		case "user":
@@ -199,7 +202,7 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 				var err error
 				if u, err = a.basicUser(r); err != nil {
 					w.Header().Set("WWW-Authenticate", `Basic realm="TinyNAS", charset="UTF-8"`)
-					http.Error(w, err.Error(), http.StatusUnauthorized)
+					failIn(w, a.lang(r), err.Error(), http.StatusUnauthorized)
 					return
 				}
 			}
@@ -227,7 +230,7 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 		}
 		rp.ServeHTTP(w, r)
 	})
-	// กันหน้าอื่น รวมถึงเว็บของปลั๊กอินตัวอื่นที่ชื่อเครื่องเดียวกันแต่คนละพอร์ต สั่งงานแทนผู้ที่เข้าสู่ระบบอยู่
+	// keeps other pages, including other plugins' websites on the same host name but another port, from giving commands as the signed-in user
 	return http.NewCrossOriginProtection().Handler(h)
 }
 
@@ -242,9 +245,9 @@ func (a *App) servePlugin(p installed, s sandboxSpec) (*http.Server, error) {
 	return srv, nil
 }
 
-// ---- พอร์ตเดียวรับทั้ง HTTP และ HTTPS ----
+// ---- one port for both HTTP and HTTPS ----
 
-// eitherListener ดูไบต์แรก: 0x16 คือเริ่มต่อแบบ TLS เปิดผ่านชื่อ .ts.net จึงได้ HTTPS โดยไม่ต้องใช้อีกพอร์ต
+// eitherListener looks at the first byte: 0x16 starts a TLS connection. Opening by the .ts.net name gives HTTPS without another port
 type eitherListener struct {
 	net.Listener
 	conns chan net.Conn
@@ -270,7 +273,7 @@ func (c *peekedConn) Read(b []byte) (int, error) {
 func newEitherListener(l net.Listener, cfg *tls.Config) *eitherListener {
 	e := &eitherListener{Listener: l, conns: make(chan net.Conn), done: make(chan struct{})}
 	go func() {
-		slots := make(chan struct{}, 256) // การต่อที่เงียบอยู่ต้องไม่สะสมไม่จำกัด
+		slots := make(chan struct{}, 256) // silent connections must not pile up without limit
 		for {
 			c, err := l.Accept()
 			if err != nil {
@@ -323,16 +326,16 @@ func (e *eitherListener) Close() error {
 	return e.Listener.Close()
 }
 
-// ---- API ของผู้ดูแล ----
+// ---- admin API ----
 
 func (a *App) pluginRoutes(m *http.ServeMux, post func(string, bool, func(http.ResponseWriter, req) error), locked func(func(req) error) func(http.ResponseWriter, req) error) {
 	m.HandleFunc("POST /api/plugin/upload", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Content-Type") != "application/octet-stream" {
-			http.Error(w, "ชนิดข้อมูลไม่ถูกต้อง", http.StatusUnsupportedMediaType)
+			fail(w, "Wrong content type", http.StatusUnsupportedMediaType)
 			return
 		}
 		if !a.authed(r) {
-			http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+			deny(w)
 			return
 		}
 		c, done, err := a.transfers.begin(w)
@@ -349,7 +352,7 @@ func (a *App) pluginRoutes(m *http.ServeMux, post func(string, bool, func(http.R
 	})
 	m.HandleFunc("GET /api/plugin/log", func(w http.ResponseWriter, r *http.Request) {
 		if !a.authed(r) {
-			http.Error(w, `{"error":"กรุณาเข้าสู่ระบบ"}`, http.StatusUnauthorized)
+			deny(w)
 			return
 		}
 		reply(w, map[string]string{"log": a.plugins.logOf(r.URL.Query().Get("id"))}, nil)

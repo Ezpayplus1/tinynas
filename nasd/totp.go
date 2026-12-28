@@ -18,18 +18,18 @@ import (
 	"time"
 )
 
-// รหัสสองชั้นของหน้าผู้ดูแล: TOTP ตาม RFC 6238 ใช้กับแอปยืนยันตัวตนทั่วไปได้
+// Two-step sign-in for the admin page: TOTP as in RFC 6238, works with common authenticator apps
 
 const (
 	totpStep   = 30
-	totpReset  = "reset-2fa" // วางไฟล์ชื่อนี้ใน USB แล้วเริ่มใหม่ = ปิดรหัสสองชั้น
+	totpReset  = "reset-2fa" // a file with this name on the USB drive, then a restart = two-step sign-in off
 	totpCodes  = 8
 	totpExpire = 10 * time.Minute
 )
 
 type TOTPConfig struct {
 	Secret []byte   `json:"secret,omitempty"`
-	Codes  []string `json:"codes,omitempty"` // แฮชของรหัสกู้คืนที่ยังไม่ได้ใช้
+	Codes  []string `json:"codes,omitempty"` // hashes of unused recovery codes
 }
 
 func (t TOTPConfig) on() bool { return len(t.Secret) > 0 }
@@ -43,7 +43,7 @@ func totpCode(secret []byte, step int64) string {
 	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(s[s[19]&15:])&0x7fffffff%1000000)
 }
 
-// totpMatch ยอมให้นาฬิกาต่างกันได้หนึ่งช่วง และไม่รับช่วงที่ใช้ไปแล้ว
+// totpMatch allows the clock to be off by one step, and refuses a step that was already used
 func totpMatch(secret []byte, code string, now time.Time, used int64) (int64, bool) {
 	cur := now.Unix() / totpStep
 	for _, s := range []int64{cur, cur - 1, cur + 1} {
@@ -66,13 +66,13 @@ func newRecoveryCodes() (plain, hashed []string) {
 	return
 }
 
-type totpState struct { // คุมด้วย App.login
+type totpState struct { // guarded by App.login
 	used    int64
 	pending []byte
 	until   time.Time
 }
 
-// checkCode ตรวจรหัสชั้นที่สอง ผู้เรียกต้องถือ a.login  คืนแฮชของรหัสกู้คืนถ้าใช้รหัสนั้น
+// checkCode checks the second step. The caller must hold a.login. It returns the hash of the recovery code if one was used
 func (a *App) checkCode(t TOTPConfig, code string) (recovery string, ok bool) {
 	if !t.on() {
 		return "", true
@@ -85,11 +85,11 @@ func (a *App) checkCode(t TOTPConfig, code string) (recovery string, ok bool) {
 		}
 		return "", ok
 	}
-	h := hash64("tinynas recovery " + strings.ReplaceAll(code, "0", "O")) // ในรหัสไม่มีเลขศูนย์ คนมักพิมพ์แทนตัวโอ
+	h := hash64("tinynas recovery " + strings.ReplaceAll(code, "0", "O")) // the codes have no zero, people often type it for the letter O
 	return h, slices.Contains(t.Codes, h)
 }
 
-// signIn ตรวจทุกชั้นพร้อมกัน และไม่บอกว่าชั้นไหนผิด
+// signIn checks both steps together and doesn't say which one was wrong
 func (a *App) signIn(pw, code string) error {
 	c := a.config()
 	recovery, good := func() (string, bool) {
@@ -105,13 +105,13 @@ func (a *App) signIn(pw, code string) error {
 	}()
 	switch {
 	case !good && c.TOTP.on():
-		return errors.New("รหัสผ่านหรือรหัสชั้นที่สองไม่ถูกต้อง")
+		return errors.New("Wrong password or second code")
 	case !good:
-		return errors.New("รหัสผ่านไม่ถูกต้อง")
+		return errors.New("Wrong password")
 	case recovery == "":
 		return nil
 	}
-	// ใช้ได้ครั้งเดียว ต้องลบให้สำเร็จก่อนจึงเข้าได้
+	// works once, it must be deleted successfully before letting anyone in
 	a.op.Lock()
 	defer a.op.Unlock()
 	left := 0
@@ -119,17 +119,17 @@ func (a *App) signIn(pw, code string) error {
 		n := len(c.TOTP.Codes)
 		c.TOTP.Codes = slices.DeleteFunc(slices.Clone(c.TOTP.Codes), func(h string) bool { return h == recovery })
 		if left = len(c.TOTP.Codes); left == n {
-			return errors.New("รหัสกู้คืนนี้ใช้ไปแล้ว")
+			return errors.New("This recovery code was already used")
 		}
 		return nil
 	})
 	if err == nil {
-		a.notifier.event(Alert{Title: "มีคนใช้รหัสกู้คืนเข้าหน้าผู้ดูแล", Text: fmt.Sprintf("เหลืออีก %d ชุด ถ้าไม่ใช่คุณ ให้เปลี่ยนรหัสผู้ดูแลทันที", left), Urgent: true})
+		a.notifier.event(Alert{Title: "Someone used a recovery code to open the admin page", Text: fmt.Sprintf("%d left. If it wasn't you, change the admin password right away", left), Urgent: true})
 	}
 	return err
 }
 
-// saveOnly บันทึกค่าที่ไม่กระทบแชร์ ผู้เรียกต้องถือ a.op
+// saveOnly saves settings that don't affect shares. The caller must hold a.op
 func (a *App) saveOnly(edit func(*Config) error) error {
 	c := a.config()
 	if err := edit(&c); err != nil {
@@ -144,7 +144,7 @@ func (a *App) saveOnly(edit func(*Config) error) error {
 	return nil
 }
 
-// resetTOTP ทำตอนเริ่มระบบ Windows ซ่อนนามสกุล ไฟล์จึงอาจชื่อ reset-2fa.txt
+// resetTOTP runs at startup. Windows hides extensions, so the file may be called reset-2fa.txt
 func (a *App) resetTOTP(c *Config) {
 	files, _ := filepath.Glob(filepath.Join(bootDir, totpReset+"*"))
 	if len(files) == 0 {
@@ -169,7 +169,7 @@ func (a *App) resetTOTP(c *Config) {
 		logf("%v", err)
 	}
 	if was {
-		a.notifier.event(Alert{Title: "ปิดรหัสสองชั้นแล้ว", Text: "พบไฟล์ " + totpReset + " หน้าผู้ดูแลใช้แค่รหัสผ่าน เปิดใหม่ได้ในหน้าผู้ดูแล", Urgent: true})
+		a.notifier.event(Alert{Title: "Two-step sign-in was turned off", Text: "Found the file " + totpReset + ". The admin page now only needs the password. You can turn it on again in the admin page", Urgent: true})
 	}
 }
 
@@ -179,7 +179,7 @@ func (a *App) totpRoutes(m *http.ServeMux, signedIn func(http.ResponseWriter, *h
 			return
 		}
 		if time.Now().Year() < 2026 {
-			reply(w, nil, errors.New("นาฬิกาของ NAS ยังไม่ตรง ต่ออินเทอร์เน็ตแล้วลองใหม่"))
+			reply(w, nil, errors.New("The NAS clock is not set yet. Connect to the internet and try again"))
 			return
 		}
 		s := make([]byte, 20)
@@ -197,7 +197,7 @@ func (a *App) totpRoutes(m *http.ServeMux, signedIn func(http.ResponseWriter, *h
 			return
 		}
 		if !a.checkAdmin(q.Password) {
-			reply(w, nil, errors.New("รหัสผ่านไม่ถูกต้อง"))
+			reply(w, nil, errors.New("Wrong password"))
 			return
 		}
 		a.op.Lock()
@@ -205,13 +205,13 @@ func (a *App) totpRoutes(m *http.ServeMux, signedIn func(http.ResponseWriter, *h
 		a.login.Lock()
 		defer a.login.Unlock()
 		if a.totp.pending == nil || time.Now().After(a.totp.until) {
-			reply(w, nil, errors.New("หมดเวลา เริ่มใหม่อีกครั้ง"))
+			reply(w, nil, errors.New("Time ran out. Start again"))
 			return
 		}
 		step, ok := totpMatch(a.totp.pending, cleanCode(q.Code), time.Now(), 0)
 		if !ok {
 			time.Sleep(500 * time.Millisecond)
-			reply(w, nil, errors.New("รหัส 6 หลักไม่ถูกต้อง ดูว่าเวลาในโทรศัพท์ตรง แล้วใส่รหัสล่าสุด"))
+			reply(w, nil, errors.New("Wrong 6-digit code. Check that your phone's clock is right, then enter the latest code"))
 			return
 		}
 		plain, hashed := newRecoveryCodes()

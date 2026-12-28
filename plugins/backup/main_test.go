@@ -26,15 +26,15 @@ func TestDue(t *testing.T) {
 		now, last, err string
 		want           bool
 	}{
-		{"2027-01-10 12:00", "", "", true},                   // ครั้งแรก
-		{"1970-01-10 12:00", "", "", false},                  // นาฬิกายังไม่ตั้ง
-		{"2027-01-10 18:59", "2027-01-09 19:01", "", false},  // ยังไม่ถึงเวลา
-		{"2027-01-10 19:00", "2027-01-09 19:01", "", true},   // ถึงเวลา
-		{"2027-01-10 19:30", "2027-01-10 19:05", "", false},  // ทำไปแล้ว
-		{"2027-01-12 08:00", "2027-01-09 19:01", "", true},   // เครื่องปิดไปหลายวัน
-		{"2027-01-10 19:30", "2027-01-10 19:05", "x", false}, // เพิ่งล้มเหลว
-		{"2027-01-10 20:10", "2027-01-10 19:05", "x", true},  // ครบชั่วโมงลองใหม่
-		{"2027-01-10 12:00", "2030-01-01 00:00", "", true},   // เวลาที่จดไว้ผิด
+		{"2027-01-10 12:00", "", "", true},                   // first time
+		{"1970-01-10 12:00", "", "", false},                  // clock not set
+		{"2027-01-10 18:59", "2027-01-09 19:01", "", false},  // not time yet
+		{"2027-01-10 19:00", "2027-01-09 19:01", "", true},   // it is time
+		{"2027-01-10 19:30", "2027-01-10 19:05", "", false},  // already done
+		{"2027-01-12 08:00", "2027-01-09 19:01", "", true},   // the machine was off for days
+		{"2027-01-10 19:30", "2027-01-10 19:05", "x", false}, // just failed
+		{"2027-01-10 20:10", "2027-01-10 19:05", "x", true},  // an hour later, try again
+		{"2027-01-10 12:00", "2030-01-01 00:00", "", true},   // the noted time is wrong
 	} {
 		st := saved{Error: c.err}
 		if c.last != "" {
@@ -52,7 +52,7 @@ func TestDestination(t *testing.T) {
 	}
 	for _, x := range [][2]string{{"s3", "ftp://x/b"}, {"s3", "https://x/"}, {"rest", "https://u:p@x/"}, {"rest", "x"}, {"", "https://x/b"}} {
 		if _, err := newRestic(c(x[0], x[1])); err == nil {
-			t.Error("ยอมรับ", x)
+			t.Error("accepted", x)
 		}
 	}
 	r, err := newRestic(c("rest", "http://100.1.2.3:8000/nas"))
@@ -69,7 +69,7 @@ func TestCleanPath(t *testing.T) {
 	}
 }
 
-// ใช้ restic จริงกับที่เก็บในโฟลเดอร์: สำรอง ลบชุดเก่า ตรวจ ดูรายการ และกู้
+// runs the real restic with storage in a folder: back up, delete old ones, check, list and restore
 func TestReach(t *testing.T) {
 	reachPause = 0
 	r := func(u string) error { d, _ := url.Parse(u); return restic{dest: d}.reach(context.Background()) }
@@ -79,7 +79,7 @@ func TestReach(t *testing.T) {
 	if err := r(plain.URL + "/x/"); err != nil {
 		t.Error(err)
 	}
-	for u, want := range map[string]string{secure.URL: "ใบรับรอง", "http://127.0.0.1:1/": "ไม่รับการเชื่อมต่อ"} {
+	for u, want := range map[string]string{secure.URL: "certificate", "http://127.0.0.1:1/": "refused the connection"} {
 		if err := r(u); err == nil || !strings.Contains(err.Error(), want) {
 			t.Error(u, err)
 		}
@@ -90,7 +90,7 @@ func TestResticRoundTrip(t *testing.T) {
 	bin := os.Getenv("RESTIC_BIN")
 	if bin == "" {
 		if bin, _ = exec.LookPath("restic"); bin == "" {
-			t.Skip("ตั้ง RESTIC_BIN เพื่อทดสอบกับ restic จริง")
+			t.Skip("set RESTIC_BIN to test with the real restic")
 		}
 	}
 	dir, ctx := t.TempDir(), context.Background()
@@ -104,7 +104,7 @@ func TestResticRoundTrip(t *testing.T) {
 	}
 	r := restic{bin: bin, env: env("one"), shares: []string{src}, keep: [3]int{1, 0, 0}}
 	if _, err := r.snapshots(ctx); exitCode(err) != 10 {
-		t.Fatal("ยังไม่มีที่เก็บ:", err)
+		t.Fatal("no storage yet:", err)
 	}
 	sum, partial, err := r.backup(ctx, func(float64) {})
 	if err != nil || partial || sum.New != 2 {
@@ -123,7 +123,7 @@ func TestResticRoundTrip(t *testing.T) {
 	}
 	l, err := r.snapshots(ctx)
 	if err != nil || len(l) != 3 {
-		t.Fatal("ต้องเหลือ 3 ชุดล่าสุด:", len(l), err)
+		t.Fatal("the last 3 must remain:", len(l), err)
 	}
 	e, _, err := r.ls(ctx, l[0].ID, src+"/ปี 2026")
 	if err != nil || len(e) != 2 || e[0].Size != 5 {
@@ -134,19 +134,19 @@ func TestResticRoundTrip(t *testing.T) {
 	}
 	got, _ := filepath.Glob(dir + "/one/*")
 	if b, _ := os.ReadFile(dir + "/one/a[1]*.jpg"); string(b) != "hello" || len(got) != 1 {
-		t.Error("กู้ไฟล์เดียว", string(b), got)
+		t.Error("restore one file", string(b), got)
 	}
 	if err := r.restore(ctx, l[0].ID, src, true, dir+"/all"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(dir + "/all/ปี 2026/a1x.jpg"); string(b) != "other" {
-		t.Error("กู้ทั้งโฟลเดอร์", string(b))
+		t.Error("restore a whole folder", string(b))
 	}
 	if err := r.restore(ctx, l[0].ID, src, true, dir+"/all"); err == nil {
-		t.Error("กู้ทับโฟลเดอร์เดิม")
+		t.Error("restored over an existing folder")
 	}
 	r.env = env("two")
 	if _, _, err := r.backup(ctx, func(float64) {}); exitCode(err) != 12 {
-		t.Error("รหัสผิดต้องไม่สร้างที่เก็บใหม่:", err)
+		t.Error("a wrong password must not create new storage:", err)
 	}
 }
