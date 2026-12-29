@@ -25,7 +25,8 @@ def check(v, ok, refuses, until, blob):
     smb = lambda who, cmd, share="งาน": v.smbc(share, *who, cmd)
     until(lambda: smb(W, "ls")[0] == 0, "SMB", 30); f, h = blob(v.work, 3, "งาน.bin"); g = v.work + "/อื่น.bin"; open(g, "wb").write(b"evil" * 1000000)  # larger than a.bin, otherwise reput has nothing to write
     r = smb(W, f'put {f} a.bin; mkdir d; put {f} d/b.bin; mkdir ว่าง'); ok("NT_STATUS" not in r[1], "someone who can edit writes over SMB" + ("" if "NT_STATUS" not in r[1] else r[1]))
-    look = lambda: [smb(W, "recurse; ls")[1].split("\n\t\t")[0], [l for l in smb(W, "allinfo a.bin")[1].splitlines() if "access_time" not in l]]
+    # without "..": that is the folder the shares are in, where the system makes its own folders in the first minute
+    look = lambda: [[l for l in smb(W, "recurse; ls")[1].split("\n\t\t")[0].splitlines() if not l.startswith("  .. ")], [l for l in smb(W, "allinfo a.bin")[1].splitlines() if "access_time" not in l]]
     def sha(who, name):
         o = f"{v.work}/got"; r = smb(who, f"get {name} {o}"); d = subprocess.run(["sha256sum", o], capture_output=True, text=True).stdout.split()[:1]; os.path.exists(o) and os.unlink(o); return d == [h] or r
     ok(sha(R, "a.bin") is True and sha(R, "d/b.bin") is True, "someone who can only view opens files over SMB, every byte intact"); ok(smb(X, "ls")[0] != 0, "someone without access can't get in")

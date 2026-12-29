@@ -101,6 +101,17 @@ func probe() map[string]any {
 	try("unshare user", errno(e))
 	_, _, e = syscall.RawSyscall(syscall.SYS_UNSHARE, syscall.CLONE_NEWNS, 0, 0)
 	try("unshare mnt", errno(e))
+	flags := []uint64{syscall.CLONE_NEWUSER, 0, 0, 0, uint64(syscall.SIGCHLD), 0, 0, 0} // struct clone_args
+	child, _, e := syscall.RawSyscall6(syscall.SYS_CLONE, syscall.CLONE_NEWUSER|uintptr(syscall.SIGCHLD), 0, 0, 0, 0, 0)
+	if child == 0 && e == 0 {
+		syscall.RawSyscall(syscall.SYS_EXIT, 0, 0, 0)
+	}
+	try("clone user", errno(e))
+	child, _, e = syscall.RawSyscall(435, uintptr(unsafe.Pointer(&flags[0])), 64, 0)
+	if child == 0 && e == 0 {
+		syscall.RawSyscall(syscall.SYS_EXIT, 0, 0, 0)
+	}
+	try("clone3 user", errno(e))
 	params := make([]byte, 256)
 	_, _, e = syscall.RawSyscall(425, 4, uintptr(unsafe.Pointer(&params[0])), 0)
 	try("io_uring", errno(e))

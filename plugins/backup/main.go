@@ -47,6 +47,8 @@ type saved struct {
 	LastPrune int64   `json:"last_prune"`
 	Fails     int     `json:"fails"`
 	Error     string  `json:"error"`
+	Damaged   bool    `json:"damaged"` // the last check found damage. That doesn't go away by itself, so it isn't tried again every hour
+	Partial   bool    `json:"partial"` // the last backup left out files it couldn't read
 	History   []entry `json:"history"`
 }
 
@@ -94,7 +96,7 @@ func due(now time.Time, at string, st saved) bool {
 	if last.After(now.Add(time.Hour)) { // a time noted wrongly in the future
 		return true
 	}
-	if st.Error != "" && now.Sub(last) >= retryAfter {
+	if st.Error != "" && !st.Damaged && now.Sub(last) >= retryAfter {
 		return true
 	}
 	t, err := time.Parse("15:04", at)
@@ -140,7 +142,7 @@ func (s *server) finish(kind, text string, err error) {
 	s.report()
 }
 
-// report needs s.mu held. One failure may only be the internet, so the phone is warned after three in a row or more than three days without a backup
+// report needs s.mu held. One failure may only be the internet, so the phone is warned after three in a row or more than three days without a backup. Damage goes there at once
 func (s *server) report() {
 	ago := time.Since(time.Unix(s.st.LastOK, 0))
 	last := "No successful backup yet"
@@ -150,12 +152,14 @@ func (s *server) report() {
 	switch {
 	case s.bad != nil:
 		host.Status("error", "%v", s.bad)
-	case s.st.Error != "" && (s.st.Fails >= 3 || s.st.LastOK > 0 && ago > staleAfter):
+	case s.st.Error != "" && (s.st.Damaged || s.st.Fails >= 3 || s.st.LastOK > 0 && ago > staleAfter):
 		host.Status("error", "Backup failed: %s (%s)", s.st.Error, last)
 	case s.st.Error != "":
 		host.Status("warn", "Backup failed and will be tried again: %s (%s)", s.st.Error, last)
 	case s.job == "backup":
 		host.Status("ok", "Backing up… (%s)", last)
+	case s.st.Partial:
+		host.Status("warn", "%s · Some files could not be read and were not backed up. See the plugin's log", last)
 	default:
 		host.Status("ok", "%s", last)
 	}
@@ -177,33 +181,37 @@ func (s *server) backup() {
 	s.mu.Unlock()
 	sum, partial, err := s.r.backup(s.ctx, func(p float64) { s.mu.Lock(); s.done = p; s.mu.Unlock() })
 	text := fmt.Sprintf("%d new, %d changed, %s sent, out of %d file(s), %s", sum.New, sum.Changed, size(sum.Added), sum.Files, size(sum.Bytes))
-	now := time.Now()
+	now, damaged := time.Now(), false
 	if err == nil {
 		if partial {
 			text += " · Some files could not be read and were not backed up. See the plugin's log"
 		}
 		s.mu.Lock()
-		s.st.LastOK = now.Unix()
-		prune := now.Sub(time.Unix(s.st.LastPrune, 0)) > pruneEvery
+		s.st.LastOK, s.st.Partial = now.Unix(), partial
+		weekly := now.Sub(time.Unix(s.st.LastPrune, 0)) > pruneEvery
 		s.mu.Unlock()
-		if ferr := s.r.forget(s.ctx, prune); ferr != nil { // append-only destinations refuse this. The backup just made is still good
-			text += " · Old backups could not be removed: " + ferr.Error()
-		} else if prune {
-			if err = s.r.check(s.ctx); err != nil {
+		if weekly {
+			if err = s.r.check(s.ctx); err != nil { // not noted as done, so every try checks again and the warning stays until it is good
+				damaged = strings.Contains(err.Error(), "repository contains errors") // otherwise it couldn't check, such as when the internet went down
 				err = fmt.Errorf("The backup check found a problem: %w", err)
 			} else {
 				text += " · The backup was checked, no problems found"
+				s.mu.Lock()
+				s.st.LastPrune = now.Unix()
+				s.mu.Unlock()
 			}
-			s.mu.Lock()
-			s.st.LastPrune = now.Unix()
-			s.mu.Unlock()
+		}
+		if err == nil { // while there is damage, older backups may be the only good ones
+			if ferr := s.r.forget(s.ctx, weekly); ferr != nil { // append-only destinations refuse this. The backup just made is still good
+				text += " · Old backups could not be removed: " + ferr.Error()
+			}
 		}
 	}
 	if s.ctx.Err() != nil { // the NAS is shutting down. This doesn't count as a failure and runs again after start
 		return
 	}
 	s.mu.Lock()
-	s.st.LastTry = now.Unix()
+	s.st.LastTry, s.st.Damaged = now.Unix(), damaged
 	if err != nil {
 		s.st.Error, s.st.Fails = err.Error(), s.st.Fails+1
 	} else {

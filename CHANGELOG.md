@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.14.2
+Fixes for the plugins. **Update two things: the NAS and these four plugins:** WebDAV 1.2.1, Offsite backup 1.1.1, Mac backup 1.1.1 and Docker 1.1.1.
+
+**Files**
+- WebDAV: moving or copying over something that exists could delete it and then fail. Now the old file or folder stays if the new one can't take its place
+- Docker: deleting an app could also delete data left by another project with the same name on the same Linux machine. Such a name can't be used for a new app any more, and containers of other projects are left alone
+
+**Backups**
+- If the weekly check finds damage at the destination, your phone is told at once and the warning stays until a check is good. Before, it was gone after an hour. Old backups aren't deleted in the meantime
+- The weekly check now also runs at destinations that don't allow deleting
+- The plugin shows a warning when some files could not be read. Before, only the history told you
+- Mac backup: the space limit must be from 50 to 100000 GB. An empty one meant no limit, so the Mac could fill the NAS. **If yours is empty or below 50, the plugin stops after the update until you set it**
+
+**Plugins in general**
+- A plugin never runs with rights you haven't approved, even if the power goes out during an update
+- On an existing Linux, plugins and the terminal can no longer create new namespaces, one more way into kernel holes
+- The admin page and the public website no longer hang while a plugin stops. With Docker that took up to half a minute
+- Settings that a new plugin version adds start with their default value
+
+Settings, users and files stay as they were, and you can go back to 0.14.1.
+
 ## 0.14.1
 - When Funnel can't be set up, the message now shows what Tailscale really kept. Before, it always said Tailscale was too old, even in the USB version, which has its own new one
 - The update button always fetches the newest list first. Before, it could fail for up to a day after a new version came out

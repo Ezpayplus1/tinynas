@@ -34,6 +34,8 @@ type request struct {
 	readonly []string // those that can only be viewed
 	body     *checkedBody
 	mtime    time.Time
+	keepOld  bool // MOVE or COPY: RemoveAll sets the old target aside, and settle deletes it or puts it back
+	settle   func(failed bool) error
 }
 
 func (r *request) canWrite(share string) bool {
@@ -108,7 +110,42 @@ func (s shares) RemoveAll(ctx context.Context, name string) error {
 	if root == nil || rel == "." { // never delete the share itself
 		return fs.ErrPermission
 	}
-	return root.RemoveAll(rel)
+	r := reqOf(ctx)
+	if !r.keepOld {
+		return root.RemoveAll(rel)
+	}
+	old := path.Join(path.Dir(rel), "replaced-"+rand.Text()) // not a hidden name, so after a power cut the user can see and rename it
+	if err := root.Rename(rel, old); err != nil {
+		return err
+	}
+	r.settle = func(failed bool) error {
+		if !failed {
+			return root.RemoveAll(old)
+		}
+		return errors.Join(root.RemoveAll(rel), root.Rename(old, rel))
+	}
+	return nil
+}
+
+// checkMove refuses what can never work, such as putting a folder into itself. It returns 0 when webdav may go on
+func (s shares) checkMove(ctx context.Context, move bool, from, to string) int {
+	r1, s1, p1, err := s.split(ctx, from)
+	if err != nil {
+		return http.StatusNotFound
+	}
+	r2, s2, p2, err := s.split(ctx, to)
+	if err != nil {
+		return http.StatusForbidden
+	}
+	a, b := path.Join(s1, p1)+"/", path.Join(s2, p2)+"/"
+	if r1 == nil || r2 == nil || p2 == "." || strings.HasPrefix(a, b) || strings.HasPrefix(b, a) || move && (s1 != s2 || p1 == ".") {
+		return http.StatusForbidden
+	}
+	if _, err := r1.Stat(p1); err != nil {
+		return http.StatusNotFound
+	}
+	reqOf(ctx).keepOld = true
+	return 0
 }
 
 func (s shares) Rename(ctx context.Context, from, to string) error {

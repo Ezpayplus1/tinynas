@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -167,6 +168,19 @@ func fake(t *testing.T, own bool, list string) *server {
 		io.WriteString(w, `{"Config":{"ExposedPorts":{"8123/tcp":{},"5353/udp":{}}}}`)
 	})
 	m.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"Version":"29"}`) })
+	m.HandleFunc("GET /volumes", func(w http.ResponseWriter, r *http.Request) {
+		out := `{"Volumes":[]}`
+		if strings.Contains(r.URL.Query().Get("filters"), "=down\"") {
+			out = `{"Volumes":[{"Name":"down_db"}]}`
+		}
+		io.WriteString(w, out)
+	})
+	m.HandleFunc("GET /networks", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `[]`) })
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		f, _ := os.OpenFile(dir+"/changes", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+		fmt.Fprintln(f, r.Method, r.URL.Path)
+		f.Close()
+	})
 	srv := &http.Server{Handler: m}
 	go srv.Serve(l)
 	t.Cleanup(func() { srv.Close() })
@@ -194,7 +208,7 @@ func TestSaveKeepsWorkingFile(t *testing.T) {
 			t.Errorf("a new app that can't be used must not leave a folder %.10q", bad)
 		}
 	}
-	if s.save(ctx, "web", "good", "", true) == nil || s.save(ctx, "taken", "good", "", true) == nil || s.save(ctx, "none", "good", "", false) == nil || s.save(ctx, "../x", "good", "", true) == nil {
+	if s.save(ctx, "web", "good", "", true) == nil || s.save(ctx, "taken", "good", "", true) == nil || s.save(ctx, "down", "good", "", true) == nil || s.save(ctx, "none", "good", "", false) == nil || s.save(ctx, "../x", "good", "", true) == nil {
 		t.Error("a name in use, a name Docker already has, and a missing app must be refused")
 	}
 	s.conf.Docker.Own = false
@@ -220,6 +234,23 @@ func TestStateAndPorts(t *testing.T) {
 	}
 	if level != "warn" || !strings.Contains(text, "web-x-1") {
 		t.Error(level, text)
+	}
+}
+
+func TestRemoveLeavesOtherProjects(t *testing.T) {
+	const own = `{"Id":"mine","Labels":{"com.docker.compose.project":"down","com.docker.compose.project.working_dir":"APPS/down"}}`
+	for list, want := range map[string]string{
+		`[` + own + `]`: "POST /containers/mine/stop\nDELETE /containers/mine\nDELETE /volumes/down_db\n",
+		`[` + own + `,{"Id":"theirs","Labels":{"com.docker.compose.project":"down","com.docker.compose.project.working_dir":"/home/me/down"}}]`: "POST /containers/mine/stop\nDELETE /containers/mine\n",
+	} {
+		s := fake(t, false, list)
+		os.Mkdir(s.dir+"/down", 0755)
+		if err := s.remove(context.Background(), "down"); err != nil || exists(s.dir+"/down") {
+			t.Error(err)
+		}
+		if b, _ := os.ReadFile(filepath.Dir(s.dir) + "/changes"); string(b) != want {
+			t.Errorf("did:\n%swant:\n%s", b, want)
+		}
 	}
 }
 

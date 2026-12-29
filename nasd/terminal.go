@@ -279,11 +279,6 @@ func startShell() (*termSession, error) {
 			return nil, err
 		}
 	}
-	cg, err := os.Open(termCgroup)
-	if err != nil {
-		return nil, err
-	}
-	defer cg.Close()
 	pty, tty, err := openPTY()
 	if err != nil {
 		return nil, err
@@ -291,7 +286,7 @@ func startShell() (*termSession, error) {
 	defer tty.Close()
 	cmd := exec.Command("/proc/self/exe")
 	cmd.Args = []string{shellArg0}
-	cmd.ExtraFiles = []*os.File{tty, cg}
+	cmd.ExtraFiles = []*os.File{tty}
 	cmd.Stderr = os.Stderr
 	cmd.Env = []string{"PATH=/bin", "HOME=/", "TERM=xterm-256color", "LANG=C.UTF-8", "USER=nas", "PAGER=less", "GOGC=off", "GOMAXPROCS=1",
 		`PS1=\[\e[32m\]nas\[\e[0m\]:\w# `}
@@ -319,7 +314,7 @@ func startShell() (*termSession, error) {
 
 // shellMain sits between nasd and the shell: it collects processes the shell leaves behind and closes everything when the shell ends
 func shellMain() {
-	const tty, cg = 3, 4
+	const tty = 3
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
@@ -330,7 +325,10 @@ func shellMain() {
 		dir = "/"
 	}
 	killer, err := os.OpenFile(termCgroup+"/cgroup.kill", os.O_WRONLY, 0)
-	if err != nil {
+	inside, err2 := os.OpenFile(termCgroup+"/cgroup.procs", os.O_WRONLY, 0)
+	_, own, _ := strings.Cut(sysStr("/proc/self/cgroup"), "0::")
+	outside, err3 := os.OpenFile("/sys/fs/cgroup"+own+"/cgroup.procs", os.O_WRONLY, 0)
+	if err := errors.Join(err, err2, err3); err != nil {
 		logf("terminal: %v", err)
 		os.Exit(1)
 	}
@@ -348,10 +346,16 @@ func shellMain() {
 		}
 		caps = shellCaps
 	}
+	// The shell must begin inside the group. UseCgroupFD needs clone3, which the filter blocks, so go in, start it there and come out
+	if _, err := inside.WriteString("0"); err != nil {
+		logf("terminal: %v", err)
+		os.Exit(1)
+	}
 	pid, err := syscall.ForkExec("/bin/busybox", []string{"-sh"}, &syscall.ProcAttr{Dir: dir, Env: os.Environ(), Files: []uintptr{tty, tty, tty},
-		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0, UseCgroupFD: true, CgroupFD: cg,
+		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0,
 			Credential: &syscall.Credential{Uid: uint32(nasID), Gid: uint32(nasID)}, AmbientCaps: caps}})
-	if err != nil {
+	_, out := outside.WriteString("0")
+	if err := errors.Join(err, out); err != nil {
 		logf("terminal: %v", err)
 		os.Exit(1)
 	}

@@ -1,5 +1,5 @@
 {
- "api": 1, "id": "docker", "name": "Docker", "version": "1.1.0", "arch": "amd64", "license": "MIT, Apache-2.0 (Docker Engine, Compose, containerd, runc), MIT (tini), LGPL-2.1 (libseccomp)",
+ "api": 1, "id": "docker", "name": "Docker", "version": "1.1.1", "arch": "amd64", "license": "MIT, Apache-2.0 (Docker Engine, Compose, containerd, runc), MIT (tini), LGPL-2.1 (libseccomp)",
  "description": "Run apps from Docker images, such as Jellyfin or Home Assistant. Fill in a form or paste a compose file. At least 2 GB of memory is recommended",
  "exec": ["bin/docker"], "memory_mb": 512, "network": true, "shares": "rw", "docker": true,
  "web": {"port": 8200, "auth": "admin", "open": "Open the Docker page"},

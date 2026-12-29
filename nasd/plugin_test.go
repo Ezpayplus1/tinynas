@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -123,17 +124,60 @@ func TestPluginPlan(t *testing.T) {
 
 func TestPluginPermissionsGrow(t *testing.T) {
 	p := demo(t)
-	if newPerms(p) {
-		t.Fatal("the first install does not count as asking for more")
+	on := func(approved []string) bool {
+		t.Helper()
+		p.st = pluginState{Enabled: true, Approved: approved}
+		if err := p.saveState(); err != nil {
+			t.Fatal(err)
+		}
+		q, err := loadPlugin(p.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return q.st.Enabled
 	}
-	p.st.Approved = p.permissions()
-	if newPerms(p) {
-		t.Fatal("same rights")
+	if !on(p.permissions()) {
+		t.Error("same rights, it must stay on")
 	}
-	p.Shares = "rw"
-	if !newPerms(p) {
-		t.Fatal("from ro to rw must ask again")
+	if on(p.permissions()[1:]) || on(nil) { // even when the power went out before the update saved that it is off, and when the old version asked for nothing
+		t.Error("runs with rights nobody approved")
 	}
+	if on(append([]string{"shares:rw"}, p.permissions()[1:]...)) {
+		t.Error("another share mode must ask again")
+	}
+}
+
+func TestDefaultsOfNewSettings(t *testing.T) {
+	p := demo(t)
+	p.Settings = []PluginSetting{{Key: "old", Default: "a"}, {Key: "blank", Default: "b"}, {Key: "added", Default: "c"}}
+	p.st.Settings = map[string]string{"old": "mine", "blank": ""}
+	p.fillDefaults()
+	if want := (map[string]string{"old": "mine", "blank": "", "added": "c"}); !maps.Equal(p.st.Settings, want) {
+		t.Error(p.st.Settings)
+	}
+}
+
+// a plugin that takes long to stop must not hold up the status page and the public site
+func TestSlowStopBlocksNobody(t *testing.T) {
+	done := make(chan struct{})
+	pl := &Plugins{run: map[string]*pluginProc{"slow": {cancel: func() {}, done: done}, "other": {}}}
+	halted := make(chan struct{})
+	go func() { pl.halt("slow"); close(halted) }()
+	for ; ; time.Sleep(time.Millisecond) {
+		pl.mu.Lock() // hangs here if the lock is held while waiting
+		n := len(pl.run)
+		pl.mu.Unlock()
+		if n == 1 {
+			break
+		}
+	}
+	select {
+	case <-halted:
+		t.Error("didn't wait for the plugin to end")
+	default:
+	}
+	close(done)
+	<-halted
 }
 
 func TestPluginClash(t *testing.T) {

@@ -120,6 +120,9 @@ func main() {
 	if len([]rune(pw)) < 8 {
 		log.Fatal("The password must be at least 8 characters long")
 	}
+	if size < 50 || size > 100000 { // Samba takes 0 as no limit at all
+		log.Fatal("The space limit must be from 50 to 100000 GB")
+	}
 	for _, d := range []string{disk, "/data/samba", "/run/private", "/run/lock", "/run/lock/ncalrpc"} {
 		if err := os.MkdirAll(d, 0700); err != nil {
 			log.Fatal(err)

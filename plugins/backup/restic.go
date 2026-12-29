@@ -263,7 +263,8 @@ func (r restic) forget(ctx context.Context, prune bool) error {
 	return r.run(ctx, nil, args...)
 }
 
-func (r restic) check(ctx context.Context) error { return r.run(ctx, nil, "check") }
+// check takes no lock, because locks can never be deleted at some append-only destinations. Only one job runs at a time anyway
+func (r restic) check(ctx context.Context) error { return r.run(ctx, nil, "check", "--no-lock") }
 
 type snapshot struct {
 	ID    string    `json:"id"`

@@ -1,5 +1,5 @@
 {
- "api": 1, "id": "backup", "name": "Offsite backup", "version": "1.1.0", "arch": "amd64", "license": "MIT, BSD-2-Clause (restic)",
+ "api": 1, "id": "backup", "name": "Offsite backup", "version": "1.1.1", "arch": "amd64", "license": "MIT, BSD-2-Clause (restic)",
  "description": "Encrypted daily backup of your shares to the cloud or another machine, in case of disk failure, theft or fire. Only changes are sent",
  "exec": ["bin/backup"], "memory_mb": 768, "network": true, "shares": "ro",
  "web": {"port": 8082, "auth": "admin", "open": "Open the backup page"},

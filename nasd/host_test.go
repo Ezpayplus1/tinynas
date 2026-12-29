@@ -251,6 +251,12 @@ func seccompRun(t *testing.T, nr, arch, arg0 uint32) uint32 {
 			} else {
 				pc += int(i.Jf)
 			}
+		case unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K:
+			if a&i.K != 0 {
+				pc += int(i.Jt)
+			} else {
+				pc += int(i.Jf)
+			}
 		case unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K:
 			if a >= i.K {
 				pc += int(i.Jt)
@@ -272,10 +278,19 @@ func TestSeccompFilter(t *testing.T) {
 			t.Errorf("syscall %d must be blocked", n)
 		}
 	}
-	for _, n := range []uint32{unix.SYS_READ, unix.SYS_OPENAT, unix.SYS_CLONE, unix.SYS_EXECVE, unix.SYS_FUTEX, unix.SYS_EPOLL_PWAIT, unix.SYS_OPENAT2} {
+	for _, n := range []uint32{unix.SYS_READ, unix.SYS_OPENAT, unix.SYS_EXECVE, unix.SYS_FUTEX, unix.SYS_EPOLL_PWAIT, unix.SYS_OPENAT2} {
 		if seccompRun(t, n, x64, 0) != unix.SECCOMP_RET_ALLOW {
 			t.Errorf("syscall %d must work", n)
 		}
+	}
+	const thread, fork = unix.CLONE_VM | unix.CLONE_FS | unix.CLONE_FILES | unix.CLONE_SIGHAND | unix.CLONE_THREAD | unix.CLONE_SYSVSEM | unix.CLONE_SETTLS | unix.CLONE_PARENT_SETTID | unix.CLONE_CHILD_CLEARTID, unix.CLONE_CHILD_SETTID | unix.CLONE_CHILD_CLEARTID | uint32(unix.SIGCHLD)
+	for flags, want := range map[uint32]bool{thread: true, fork: true, unix.CLONE_VFORK | unix.CLONE_VM | uint32(unix.SIGCHLD): true, unix.CLONE_NEWUSER: false, unix.CLONE_NEWNET | uint32(unix.SIGCHLD): false, unix.CLONE_NEWNS | fork: false} {
+		if (seccompRun(t, unix.SYS_CLONE, x64, flags) == unix.SECCOMP_RET_ALLOW) != want {
+			t.Errorf("clone %#x: want %v", flags, want)
+		}
+	}
+	if got := seccompRun(t, unix.SYS_CLONE3, x64, 0); got != unix.SECCOMP_RET_ERRNO|uint32(unix.ENOSYS) {
+		t.Errorf("clone3 must look missing, so programs use clone: %#x", got)
 	}
 	for d, want := range map[uint32]bool{unix.AF_UNIX: true, unix.AF_INET: true, unix.AF_INET6: true, unix.AF_NETLINK: true, unix.AF_ALG: false, unix.AF_VSOCK: false, unix.AF_PACKET: false} {
 		if (seccompRun(t, unix.SYS_SOCKET, x64, d) == unix.SECCOMP_RET_ALLOW) != want {
