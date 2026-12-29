@@ -29,6 +29,11 @@ func handler(s shares) http.Handler {
 		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrExist) && !errors.Is(err, webdav.ErrLocked) {
 			log.Printf("%s: %v", r.Method, err)
 		}
+		if q := reqOf(r.Context()); q.settle != nil {
+			if err := q.settle(err != nil); err != nil {
+				log.Printf("%s: %v", r.Method, err)
+			}
+		}
 	}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, allowed := host.User(r)
@@ -76,7 +81,14 @@ func handler(s shares) http.Handler {
 				w.Header().Set("X-OC-Mtime", "accepted")
 			}
 		}
-		dav.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), reqKey{}, q)))
+		ctx := context.WithValue(r.Context(), reqKey{}, q)
+		if u, err := url.Parse(r.Header.Get("Destination")); err == nil && (r.Method == "MOVE" || r.Method == "COPY") {
+			if code := s.checkMove(ctx, r.Method == "MOVE", r.URL.Path, u.Path); code != 0 {
+				http.Error(w, http.StatusText(code), code)
+				return
+			}
+		}
+		dav.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

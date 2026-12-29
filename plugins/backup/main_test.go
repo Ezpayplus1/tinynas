@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +45,53 @@ func TestDue(t *testing.T) {
 		if got := due(at(c.now), "19:00", st); got != c.want {
 			t.Error(c, got)
 		}
+	}
+}
+
+func TestDamageAndPartialStayVisible(t *testing.T) {
+	d := t.TempDir()
+	t.Setenv("TINYNAS_STATUS", d+"/status")
+	os.WriteFile(d+"/restic", []byte("#!/bin/sh\necho \"$1\" >> "+d+"/calls\ncase $1 in\nbackup) echo '{\"message_type\":\"summary\",\"snapshot_id\":\"x\"}'; [ -f "+d+"/unreadable ] && exit 3;;\ncheck) [ -f "+d+"/damaged ] && echo 'Fatal: repository contains errors' >&2 && exit 1; [ -f "+d+"/offline ] && exit 1;;\nforget) exit 1;;\nesac\nexit 0\n"), 0755)
+	s := &server{ctx: context.Background(), path: d + "/state", r: restic{bin: d + "/restic"}}
+	run := func(flags ...string) (level, calls string) {
+		os.Remove(d + "/calls")
+		for _, f := range []string{"damaged", "offline", "unreadable"} {
+			if os.Remove(d + "/" + f); slices.Contains(flags, f) {
+				os.WriteFile(d+"/"+f, nil, 0644)
+			}
+		}
+		if err := s.begin("backup"); err != nil {
+			t.Fatal(err)
+		}
+		s.backup()
+		b, _ := os.ReadFile(d + "/status")
+		c, _ := os.ReadFile(d + "/calls")
+		var st struct{ Level string }
+		json.Unmarshal(b, &st)
+		return st.Level, string(c)
+	}
+	for i, want := range []string{"warn", "warn", "error"} { // couldn't check: the third in a row goes to the phone
+		if level, calls := run("offline"); level != want || !strings.Contains(calls, "check") || strings.Contains(calls, "forget") {
+			t.Errorf("offline, try %d: %s, ran %q", i+1, level, calls)
+		}
+	}
+	later := time.Now().UTC().Add(2 * time.Hour)
+	at := later.Add(time.Hour).Format("15:04")
+	if !due(later, at, s.st) {
+		t.Error("offline must be tried again after an hour")
+	}
+	s.st = saved{}
+	if level, calls := run("damaged"); level != "error" || strings.Contains(calls, "forget") || due(later, at, s.st) || !due(later.Add(2*time.Hour), at, s.st) {
+		t.Errorf("damage goes to the phone at once and is checked again at the daily time: %s, ran %q", level, calls)
+	}
+	if level, calls := run(); level != "ok" || !strings.Contains(calls, "check") { // forget fails here like at an append-only destination
+		t.Error("repaired:", level, calls)
+	}
+	if level, calls := run("unreadable"); level != "warn" || strings.Contains(calls, "check") {
+		t.Error("some files not read:", level, calls)
+	}
+	if level, _ := run(); level != "ok" {
+		t.Error("all files read again:", level)
 	}
 }
 
@@ -121,6 +170,12 @@ func TestResticRoundTrip(t *testing.T) {
 	if err := r.check(ctx); err != nil {
 		t.Fatal(err)
 	}
+	packs, _ := filepath.Glob(dir + "/repo/data/*/*")
+	os.Rename(packs[0], dir+"/pack")
+	if err := r.check(ctx); err == nil || !strings.Contains(err.Error(), "repository contains errors") { // backup() looks for these words
+		t.Error("a missing file at the destination:", err)
+	}
+	os.Rename(dir+"/pack", packs[0])
 	l, err := r.snapshots(ctx)
 	if err != nil || len(l) != 3 {
 		t.Fatal("the last 3 must remain:", len(l), err)

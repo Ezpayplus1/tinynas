@@ -168,6 +168,6 @@ The Go package [`plugins/host`](../plugins/host/host.go) has functions for all o
 
 Plugins share the kernel with the NAS. The sandbox keeps a buggy or hacked program away from settings, passwords and files outside the shares it was given.
 It doesn't protect against holes in the kernel itself, and a plugin that has both shares and network access can send the files in those shares elsewhere.
-`io_uring`, `ptrace`, `unshare`, `mount`, `bpf` and sockets other than unix and IP don't work. Normal Go, Rust and C programs don't need them or have a fallback.
+`io_uring`, `ptrace`, `unshare`, new namespaces, `mount`, `bpf` and sockets other than unix and IP don't work. Normal Go, Rust and C programs don't need them or have a fallback.
 
 `test/probe` is a plugin that tries to break out. The `plug` and `linuxbox` test suites use it.

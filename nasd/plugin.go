@@ -301,6 +301,9 @@ func loadPlugin(dir string) (p installed, err error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return p, err
 	}
+	if newPerms(p) {
+		p.st.Enabled = false // a new version asks for more, the admin must see that first
+	}
 	return p, nil
 }
 
@@ -558,14 +561,6 @@ func (a *App) syncPlugins() {
 			}
 		}
 	}
-	pl.mu.Lock()
-	defer pl.mu.Unlock()
-	if pl.stopped || a.blocked {
-		return
-	}
-	if pl.run == nil {
-		pl.run = map[string]*pluginProc{}
-	}
 	key := func(id string) string {
 		b, _ := json.Marshal(struct {
 			S sandboxSpec
@@ -573,25 +568,29 @@ func (a *App) syncPlugins() {
 		}{specs[id], want[id].Manifest})
 		return string(b)
 	}
-	var gone []*pluginProc
-	for id, p := range pl.run {
-		if _, ok := want[id]; !ok || p.key != key(id) {
-			p.cancel()
-			gone = append(gone, p)
-			delete(pl.run, id)
-		}
+	if p, ok := want[public.id]; ok {
+		public.h = a.pluginHandler(p, filepath.Join(specs[p.ID].runDir(), "http.sock"))
 	}
-	for _, p := range gone {
-		<-p.done
+	pl.mu.Lock()
+	if pl.stopped || a.blocked {
+		pl.mu.Unlock()
+		return
+	}
+	pl.public = public // before waiting, so a site that was turned off closes at once
+	pl.mu.Unlock()
+	pl.drop(func(id string, p *pluginProc) bool {
+		_, ok := want[id]
+		return !ok || p.key != key(id)
+	})
+	pl.mu.Lock()
+	defer pl.mu.Unlock()
+	if pl.run == nil {
+		pl.run = map[string]*pluginProc{}
 	}
 	for id, p := range pl.run {
 		p.vpn = want[id].st.VPN
 	}
 	pl.declared = ports
-	if p, ok := want[public.id]; ok {
-		public.h = a.pluginHandler(p, filepath.Join(specs[p.ID].runDir(), "http.sock"))
-	}
-	pl.public = public
 	if err := pl.openPorts(); err != nil { // the old rules are still there, so new ports stay closed
 		logf("plugin firewall: %v", err)
 		return
@@ -610,41 +609,39 @@ func (a *App) syncPlugins() {
 	}
 }
 
-func (pl *Plugins) stop() {
+// drop stops some plugins and waits for them. The wait can take half a minute, so it doesn't hold pl.mu, which the status page and visitors
+// of the public site need. The caller must hold a.op, so nothing starts them again meanwhile
+func (pl *Plugins) drop(which func(id string, p *pluginProc) bool) {
+	var gone []*pluginProc
 	pl.mu.Lock()
-	defer pl.mu.Unlock()
-	pl.stopped = true
-	for _, p := range pl.run {
-		p.cancel()
+	for id, p := range pl.run {
+		if which(id, p) {
+			p.cancel()
+			gone = append(gone, p)
+			delete(pl.run, id)
+		}
 	}
-	for _, p := range pl.run {
+	pl.mu.Unlock()
+	for _, p := range gone {
 		<-p.done
 	}
-	clear(pl.run)
+}
+
+func (pl *Plugins) stop() {
+	pl.mu.Lock()
+	pl.stopped = true
+	pl.mu.Unlock()
+	pl.pause()
 }
 
 // pause stops all for a while, syncPlugins starts them again
 func (pl *Plugins) pause() {
-	pl.mu.Lock()
-	defer pl.mu.Unlock()
-	for _, p := range pl.run {
-		p.cancel()
-	}
-	for _, p := range pl.run {
-		<-p.done
-	}
-	clear(pl.run)
+	pl.drop(func(string, *pluginProc) bool { return true })
 }
 
 // halt stops one before its files are changed or deleted. syncPlugins starts it again
 func (pl *Plugins) halt(id string) {
-	pl.mu.Lock()
-	defer pl.mu.Unlock()
-	if p := pl.run[id]; p != nil {
-		p.cancel()
-		<-p.done
-		delete(pl.run, id)
-	}
+	pl.drop(func(x string, _ *pluginProc) bool { return x == id })
 }
 
 func (p *pluginProc) supervise(ctx context.Context, a *App, in installed) {
@@ -787,7 +784,7 @@ type pluginView struct {
 }
 
 func newPerms(p installed) bool {
-	return len(p.st.Approved) > 0 && slices.ContainsFunc(p.permissions(), func(x string) bool { return !slices.Contains(p.st.Approved, x) })
+	return slices.ContainsFunc(p.permissions(), func(x string) bool { return !slices.Contains(p.st.Approved, x) })
 }
 
 func (a *App) pluginViews(lang string) []pluginView {
@@ -800,7 +797,7 @@ func (a *App) pluginViews(lang string) []pluginView {
 	for _, p := range listPlugins(pluginDir) {
 		shown, say := p.Manifest.in(lang)
 		v := pluginView{Manifest: shown, Enabled: p.st.Enabled, VPN: p.st.VPN, Public: p.st.Public && p.canPublic(), UsesVPN: p.usesVPN(), Granted: append([]string{}, p.st.Shares...),
-			Values: map[string]string{}, Secrets: []string{}, Perms: append([]string{}, p.permissions()...), NewPerms: newPerms(p),
+			Values: map[string]string{}, Secrets: []string{}, Perms: append([]string{}, p.permissions()...), NewPerms: p.st.Approved != nil && newPerms(p),
 			NeedPass: p.Docker && !slices.Contains(p.st.Approved, "docker"), State: "off"}
 		if v.Settings == nil {
 			v.Settings = []PluginSetting{} // the page always loops over this list, and null would break the settings form
@@ -942,14 +939,18 @@ func (a *App) receivePlugin(r io.Reader, size int64) (id string, err error) {
 	}
 	if p.st.Settings == nil { // first install
 		p.st = pluginState{VPN: true, Settings: map[string]string{}}
-		for _, s := range p.Settings {
+	}
+	p.fillDefaults()
+	return m.ID, p.saveState()
+}
+
+// fillDefaults is for settings that were never saved, such as those a new version added. Ones left empty are saved as empty
+func (p installed) fillDefaults() {
+	for _, s := range p.Settings {
+		if _, ok := p.st.Settings[s.Key]; !ok {
 			p.st.Settings[s.Key] = s.Default
 		}
 	}
-	if newPerms(p) {
-		p.st.Enabled = false // the new version asks for more, the admin must see that first
-	}
-	return m.ID, p.saveState()
 }
 
 func (a *App) savePlugin(q req) error {
@@ -996,7 +997,7 @@ func (a *App) savePlugin(q req) error {
 				return errors.New("Wrong admin password")
 			}
 		}
-		p.st.Approved = p.permissions()
+		p.st.Approved = append([]string{}, p.permissions()...) // never null, which means it was never turned on
 	}
 	if err := p.saveState(); err != nil {
 		return friendly(err)

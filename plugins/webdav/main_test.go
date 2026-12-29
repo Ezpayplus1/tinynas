@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -154,6 +155,71 @@ func TestReadOnlyShare(t *testing.T) {
 	}
 	if c, b := do("COPY", "/ดู/a", "/งาน/b"); c != 201 {
 		t.Error("could copy out of it", c, b)
+	}
+}
+
+// webdav deletes the target before it moves or copies, so what can't work must be refused before that
+func TestRefusedMoveDeletesNothing(t *testing.T) {
+	base := t.TempDir()
+	s := shares{}
+	for _, n := range []string{"a", "b"} {
+		os.MkdirAll(base+"/"+n+"/dir/sub", 0755)
+		for _, f := range []string{"x", "dir/keep", "dir/sub/f"} {
+			os.WriteFile(base+"/"+n+"/"+f, []byte(n+f), 0644)
+		}
+		s[n], _ = os.OpenRoot(base + "/" + n)
+	}
+	tree := func() (out string) {
+		filepath.WalkDir(base, func(p string, d os.DirEntry, _ error) error {
+			if !d.IsDir() {
+				b, _ := os.ReadFile(p)
+				out += p[len(base):] + "=" + string(b) + "\n"
+			}
+			return nil
+		})
+		return
+	}
+	ts := httptest.NewServer(handler(s))
+	defer ts.Close()
+	do := func(method, from, to string) int {
+		r, _ := http.NewRequest(method, ts.URL+from, nil)
+		r.Header.Set("X-Tinynas-User", "ann")
+		r.Header.Set("X-Tinynas-Shares", `["a","b"]`)
+		r.Header.Set("Destination", ts.URL+to)
+		r.Header.Set("Overwrite", "T")
+		w, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Body.Close()
+		return w.StatusCode
+	}
+	before := tree()
+	for _, x := range [][3]string{{"MOVE", "/a/x", "/b/x"}, {"MOVE", "/a/none", "/a/x"}, {"MOVE", "/none/x", "/a/x"}, {"COPY", "/a/none", "/a/x"}, {"MOVE", "/a/dir/sub", "/a/dir"}, {"COPY", "/a/dir/sub", "/a/dir"},
+		{"COPY", "/a/dir", "/a/dir/"}, {"MOVE", "/a/dir", "/a/dir/sub"}, {"COPY", "/a/dir", "/a/dir/sub"}, {"MOVE", "/a", "/b/dir"}, {"COPY", "/a/x", "/b"}, {"COPY", "/", "/b/dir"}, {"COPY", "/a/dir/../dir/sub", "/a//dir/."}} {
+		if c := do(x[0], x[1], x[2]); c < 400 || tree() != before {
+			t.Fatalf("%v = %d, files now:\n%s", x, c, tree())
+		}
+	}
+	for _, x := range [][3]string{{"COPY", "/a/x", "/b/x"}, {"MOVE", "/a/dir/keep", "/a/x"}, {"COPY", "/a/dir", "/b/dir"}} { // the ones that can work still replace the target
+		if c := do(x[0], x[1], x[2]); c != 204 {
+			t.Error(x, c)
+		}
+	}
+	// one that only fails halfway puts the old target back: webdav stops copying at 1000 folders inside each other
+	os.MkdirAll(base+"/a/deep"+strings.Repeat("/d", 1000), 0755)
+	before = tree()
+	if c := do("COPY", "/a/deep", "/b/dir"); c < 500 || tree() != before {
+		t.Errorf("failed halfway = %d, files now:\n%s", c, tree())
+	}
+	os.RemoveAll(base + "/a/deep")
+	for _, n := range []string{"a", "b"} {
+		if l, _ := filepath.Glob(base + "/" + n + "/replaced-*"); len(l) > 0 {
+			t.Error("left behind:", l)
+		}
+	}
+	if want := "/a/dir/sub/f=adir/sub/f\n/a/x=adir/keep\n/b/dir/sub/f=adir/sub/f\n/b/x=ax\n"; tree() != want {
+		t.Errorf("got:\n%s", tree())
 	}
 }
 

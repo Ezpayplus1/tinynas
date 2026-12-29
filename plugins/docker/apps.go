@@ -199,7 +199,11 @@ func (s *apps) save(ctx context.Context, id, compose, env string, create bool) (
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(l, func(c container) bool { return c.Labels[projectLabel] == id }) {
+		var vols struct{ Volumes []struct{ Name string } } // a project that is down only leaves these. Deleting the app would delete them
+		if err := s.d.call(ctx, "GET", "/volumes?"+filters("label", projectLabel+"="+id), nil, &vols); err != nil {
+			return err
+		}
+		if len(vols.Volumes) > 0 || slices.ContainsFunc(l, func(c container) bool { return c.Labels[projectLabel] == id }) {
 			return errors.New("Docker already has a project with this name. Use another name")
 		}
 		if err := os.MkdirAll(at, 0755); err != nil {
@@ -341,6 +345,9 @@ func (s *apps) remove(ctx context.Context, id string) error {
 	if err := s.d.call(ctx, "GET", "/containers/json?all=1&"+mine, nil, &l); err != nil {
 		return err
 	}
+	all := len(l)
+	l = slices.DeleteFunc(l, func(c container) bool { return c.Labels[dirLabel] != at })
+	shared := len(l) < all // someone started another project with this name outside this page
 	var wg sync.WaitGroup
 	for _, c := range l {
 		wg.Go(func() { s.d.call(ctx, "POST", "/containers/"+c.ID+"/stop?t=10", nil, nil) })
@@ -353,8 +360,10 @@ func (s *apps) remove(ctx context.Context, id string) error {
 	}
 	var nets []struct{ Id string }
 	var vols struct{ Volumes []struct{ Name string } }
-	if err := errors.Join(s.d.call(ctx, "GET", "/networks?"+mine, nil, &nets), s.d.call(ctx, "GET", "/volumes?"+mine, nil, &vols)); err != nil {
-		return err
+	if !shared {
+		if err := errors.Join(s.d.call(ctx, "GET", "/networks?"+mine, nil, &nets), s.d.call(ctx, "GET", "/volumes?"+mine, nil, &vols)); err != nil {
+			return err
+		}
 	}
 	for _, n := range nets {
 		if err := s.d.call(ctx, "DELETE", "/networks/"+n.Id, nil, nil); err != nil {

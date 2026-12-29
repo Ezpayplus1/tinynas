@@ -309,7 +309,9 @@ var denied = []uint32{
 	unix.SYS_SWAPON, unix.SYS_SWAPOFF, unix.SYS_ACCT, unix.SYS_QUOTACTL,
 }
 
-// seccompFilter builds the BPF program: the list above, other ABIs (32-bit and x32), and sockets other than unix, IP and netlink
+const newNamespaces = unix.CLONE_NEWNS | unix.CLONE_NEWCGROUP | unix.CLONE_NEWUTS | unix.CLONE_NEWIPC | unix.CLONE_NEWUSER | unix.CLONE_NEWPID | unix.CLONE_NEWNET
+
+// seccompFilter builds the BPF program: the list above, clone with new namespaces, other ABIs (32-bit and x32), and sockets other than unix, IP and netlink
 func seccompFilter() []unix.SockFilter {
 	const (
 		load, jeq, jge, ret = unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, unix.BPF_RET | unix.BPF_K
@@ -323,6 +325,10 @@ func seccompFilter() []unix.SockFilter {
 	for _, n := range denied {
 		f = append(f, unix.SockFilter{Code: jeq, K: n, Jf: 1}, unix.SockFilter{Code: ret, K: no | uint32(unix.EPERM)})
 	}
+	// clone can make namespaces like unshare. clone3 has its flags in memory, where a filter can't look. After ENOSYS programs use clone
+	f = append(f, unix.SockFilter{Code: jeq, K: unix.SYS_CLONE3, Jf: 1}, unix.SockFilter{Code: ret, K: no | uint32(unix.ENOSYS)},
+		unix.SockFilter{Code: jeq, K: unix.SYS_CLONE, Jf: 4}, unix.SockFilter{Code: load, K: 16}, unix.SockFilter{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, K: newNamespaces, Jf: 1},
+		unix.SockFilter{Code: ret, K: no | uint32(unix.EPERM)}, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW})
 	f = append(f, unix.SockFilter{Code: jeq, K: unix.SYS_SOCKET, Jt: 1}, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW}, unix.SockFilter{Code: load, K: 16})
 	for _, d := range []uint32{unix.AF_UNIX, unix.AF_INET, unix.AF_INET6, unix.AF_NETLINK} {
 		f = append(f, unix.SockFilter{Code: jeq, K: d, Jf: 1}, unix.SockFilter{Code: ret, K: unix.SECCOMP_RET_ALLOW})

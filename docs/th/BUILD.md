@@ -109,7 +109,7 @@ python3 test/e2e.py access update plug
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
 | `termui`, `raidui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped14`, `linuxupdate11` | ไฟล์แจกรุ่นเก่า 0.3.0 และ 0.4.0-0.13.0 ใน `dist/` |
+| `upgrade`, `shipped`, `shipped5`-`shipped15`, `linuxupdate11` | ไฟล์แจกรุ่นเก่า 0.3.0 และ 0.4.0-0.13.0 ใน `dist/` |
 | `linux*` | `bash test/ubuntu.sh` ก่อน (โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
 
 ## แผนที่โค้ด

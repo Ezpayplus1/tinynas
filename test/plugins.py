@@ -108,6 +108,8 @@ def suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U):
         install(v, probe(version="1.2", shares="rw", network=True)); s = view(v, "probe"); ok(not s["enabled"] and s["new_perms"] and s["state"] == "off", "a version that asks for more stays off until the admin confirms")
         enable(v, "probe", ["docs"]); g = json.loads(until(lambda: (r := http_(v, 9000, cookie=c, timeout=30))[0] == 200 and r[1], "the version with a network"))
         ok("write /shares/docs/x" in g["broke"] and "eth0" in g["ifaces"] and not [x for x in g["broke"] if not x.startswith(("connect", "write /shares/docs"))], f"after confirming it only gets what it asked for {g['broke']}")
+        install(v, probe(id="plain", shares="", web=None)); ok(not view(v, "plain")["new_perms"], "a plugin never turned on doesn't say it needs more"); v.post("plugin/save", name="plain", enabled=True, shares=[], settings={}); ok(view(v, "plain")["enabled"], "a plugin that asks for nothing is on")
+        install(v, probe(id="plain", shares="", web=None, network=True, version="1.1")); s = view(v, "plain"); ok(not s["enabled"] and s["new_perms"], "when its new version asks for something it is off and the page says why"); v.post("plugin/remove", name="plain")
         v.post("plugin/remove", name="probe"); ok(view(v, "probe") is None and not quiet(http_, v, 9000, timeout=3), "the port closes after deleting it")
 
         # --- a missing share, reboot, restore points

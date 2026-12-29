@@ -188,7 +188,7 @@ Deleting a file on one side deletes it on the other, so this isn't a backup. Fil
 
 ### Time Machine (Mac backup)
 Available since 0.13, both on USB and on Linux.
-1. Install the "Mac backup (Time Machine)" plugin, set a password and a maximum size, ideally twice the data on the Mac, then turn it on
+1. Install the "Mac backup (Time Machine)" plugin, set a password and a maximum size (at least 50 GB), ideally twice the data on the Mac, then turn it on
 2. On a Mac on the same network: System Settings → General → Time Machine → Add Backup Disk → choose the `TimeMachine` disk, user name `nas` and the password you set. Choose Encrypt Backup too
 
 - **Not yet tried with a real Mac.** It was only tested with Samba's own test programs and Bonjour discovery. The plugin uses port 10445, because 445 belongs to normal SMB. If the Mac doesn't see the disk or can't connect, please open an issue with your macOS version. The first time, make sure a backup finishes and its files open before you rely on it

@@ -1,5 +1,5 @@
 {
- "api": 1, "id": "webdav", "name": "WebDAV", "version": "1.2.0", "arch": "amd64", "license": "MIT",
+ "api": 1, "id": "webdav", "name": "WebDAV", "version": "1.2.1", "arch": "amd64", "license": "MIT",
  "description": "Lets phone apps back up photos by themselves, and connects the NAS as a drive in programs that support WebDAV. Uses the same user names, passwords and share access as SMB",
  "exec": ["bin/webdav"], "memory_mb": 128, "shares": "rw",
  "web": {"port": 8081, "auth": "user"},
