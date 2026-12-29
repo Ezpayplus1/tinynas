@@ -40,9 +40,9 @@ done
 
 [ "$(id -u)" = 0 ] || die "administrator rights are needed, run: sudo sh $0" "ต้องใช้สิทธิ์ผู้ดูแล สั่งแบบนี้: sudo sh $0"
 [ "$(uname -m)" = x86_64 ] || die "this only works on x86-64, this machine is $(uname -m)" "ใช้ได้เฉพาะเครื่อง x86-64 เครื่องนี้เป็น $(uname -m)"
-[ -d /run/systemd/system ] || die "this Linux doesn't use systemd" "ต้องเป็น Linux ที่ใช้ systemd"
+[ -d /run/systemd/system ] || die "this Linux doesn't use systemd" "Linux เครื่องนี้ไม่ได้ใช้ systemd"
 [ -f /sys/fs/cgroup/cgroup.controllers ] || die "this Linux is too old (it doesn't use cgroup v2)" "Linux เครื่องนี้เก่าเกินไป (ไม่ได้ใช้ cgroup v2)"
-if systemd-detect-virt -cq; then die "it doesn't run in a container, install it on the machine itself or in a virtual machine" "รันในคอนเทนเนอร์ไม่ได้ ต้องติดตั้งบนตัวเครื่องหรือเครื่องเสมือน"; fi
+if systemd-detect-virt -cq; then die "it doesn't run in a container, install it on the machine itself or in a virtual machine" "ใช้ในคอนเทนเนอร์ไม่ได้ ต้องติดตั้งบนเครื่องจริงหรือเครื่องเสมือน"; fi
 kernel=$(uname -r); major=${kernel%%.*}; minor=${kernel#*.}; minor=${minor%%[!0-9]*}
 [ "$major" -gt 5 ] || { [ "$major" -eq 5 ] && [ "$minor" -ge 15 ]; } || die "kernel 5.15 or newer is needed, this machine has $kernel" "ต้องใช้เคอร์เนล 5.15 ขึ้นไป เครื่องนี้เป็น $kernel"
 for c in awk getent groupadd gzip modprobe sha256sum tail tar useradd; do
@@ -53,7 +53,7 @@ grep -qw btrfs /proc/filesystems || die "this kernel has no Btrfs" "เคอร
 [ -d /sys/module/nf_tables ] || die "this kernel has no nf_tables, which keeps strangers out" "เคอร์เนลนี้ไม่มี nf_tables ซึ่งใช้กันคนนอกบ้าน"
 
 start=$(awk '/^__PAYLOAD__$/ { print NR + 1; exit }' "$0")
-[ "$(tail -n +"$start" "$0" | sha256sum | cut -c1-64)" = @SHA@ ] || die "the installer file is incomplete, download it again and retry" "ไฟล์ติดตั้งไม่สมบูรณ์ โหลดใหม่แล้วลองอีกครั้ง"
+[ "$(tail -n +"$start" "$0" | sha256sum | cut -c1-64)" = @SHA@ ] || die "the installer file is incomplete, download it again and retry" "ไฟล์ติดตั้งไม่สมบูรณ์ ดาวน์โหลดใหม่แล้วลองอีกครั้ง"
 
 listening() { # is a program listening on this TCP port?
   awk -v p="$(printf ':%04X' "$1")" '$4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }' /proc/net/tcp $([ -r /proc/net/tcp6 ] && echo /proc/net/tcp6)
@@ -120,34 +120,34 @@ if ! urls=$(/opt/tinynas/app/bin/nasd check); then
     systemctl stop tinynas || true
     mv $conf.old $conf; put "$cur"; rm -rf "/opt/tinynas/$next"
     systemctl restart tinynas || true
-    die "the old version is back in use" "กลับไปใช้รุ่นเดิมให้แล้ว"
+    die "the old version is back in use" "กลับมาใช้รุ่นเดิมแล้ว"
   fi
   sh /opt/tinynas/app/uninstall.sh >/dev/null || true
-  die "everything that was installed has been removed" "ถอนสิ่งที่ติดตั้งออกให้แล้ว"
+  die "everything that was installed has been removed" "ถอนทุกอย่างที่ติดตั้งออกแล้ว"
 fi
 rm -f $conf.old
 # Keep the old version so the web page can go back to it. Versions before 0.11 can't be gone back to that way, so they aren't kept
 [ $old = no ] || [ -f "/opt/tinynas/$cur/guard.sh" ] || rm -rf "/opt/tinynas/$cur"
 
 say ""
-say "TinyNAS @VERSION@ is ready. Open it from any device at home" "TinyNAS @VERSION@ พร้อมใช้แล้ว เปิดจากเครื่องไหนในบ้านก็ได้"
+say "TinyNAS @VERSION@ is ready. Open it from any device at home" "TinyNAS @VERSION@ พร้อมใช้แล้ว เปิดได้จากทุกเครื่องในบ้าน"
 say "$urls" | sed 's/^/    /'
 if [ ! -e /sys/class/ksmbd-control ]; then
   say ""; say "Note: this Linux has no ksmbd module, so network drives (SMB) don't work. The files page still does" \
-    "หมายเหตุ: Linux เครื่องนี้ไม่มีโมดูล ksmbd จึงเปิดเป็นไดรฟ์เครือข่าย (SMB) ไม่ได้ หน้าเว็บไฟล์ยังใช้ได้"
+    "หมายเหตุ: Linux เครื่องนี้ไม่มีโมดูล ksmbd จึงเปิดไดรฟ์เครือข่าย (SMB) ไม่ได้ แต่หน้าไฟล์ในเว็บยังใช้ได้"
 elif ! modprobe -q nls_utf8; then
   say ""; say "Note: this Linux lacks the nls_utf8 module. File names that aren't English would be ruined, so network drives (SMB) stay off" \
-    "หมายเหตุ: Linux เครื่องนี้ขาดโมดูล nls_utf8 ชื่อไฟล์ภาษาไทยจะเพี้ยน จึงยังไม่เปิดไดรฟ์เครือข่าย (SMB)"
+    "หมายเหตุ: Linux เครื่องนี้ไม่มีโมดูล nls_utf8 ชื่อไฟล์ภาษาไทยจะเพี้ยน ไดรฟ์เครือข่าย (SMB) จึงยังปิดอยู่"
   if command -v apt-get >/dev/null; then say "Run:" "ให้สั่ง:"; say "    sudo apt install linux-modules-extra-$kernel"; fi
 elif [ $old = no ] && listening 445; then
   say ""; say "Note: another program uses port 445 (usually Samba). TinyNAS network drives open by themselves when the port is free" \
     "หมายเหตุ: พอร์ต 445 มีโปรแกรมอื่นใช้อยู่ (มักเป็น Samba) ไดรฟ์เครือข่ายของ TinyNAS จะเปิดเองเมื่อพอร์ตว่าง"
 fi
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then
-  say ""; say "This machine's ufw firewall is on. If other devices can't connect, run:" "ไฟร์วอลล์ ufw ของเครื่องเปิดอยู่ ถ้าเข้าจากเครื่องอื่นไม่ได้ ให้สั่ง:"
+  say ""; say "This machine's ufw firewall is on. If other devices can't connect, run:" "ไฟร์วอลล์ ufw ของเครื่องเปิดอยู่ ถ้าเครื่องอื่นเข้าไม่ได้ ให้สั่ง:"
   say "    sudo ufw allow $port,$https,445/tcp"
 elif command -v firewall-cmd >/dev/null && firewall-cmd -q --state 2>/dev/null; then
-  say ""; say "This machine's firewalld firewall is on. If other devices can't connect, run:" "ไฟร์วอลล์ firewalld ของเครื่องเปิดอยู่ ถ้าเข้าจากเครื่องอื่นไม่ได้ ให้สั่ง:"
+  say ""; say "This machine's firewalld firewall is on. If other devices can't connect, run:" "ไฟร์วอลล์ firewalld ของเครื่องเปิดอยู่ ถ้าเครื่องอื่นเข้าไม่ได้ ให้สั่ง:"
   say "    sudo firewall-cmd --permanent --add-port=$port/tcp --add-port=$https/tcp --add-port=445/tcp && sudo firewall-cmd --reload"
 fi
 exit 0

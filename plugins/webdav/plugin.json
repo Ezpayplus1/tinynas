@@ -1,14 +1,14 @@
 {
- "api": 1, "id": "webdav", "name": "WebDAV", "version": "1.2.1", "arch": "amd64", "license": "MIT",
+ "api": 1, "id": "webdav", "name": "WebDAV", "version": "1.2.2", "arch": "amd64", "license": "MIT",
  "description": "Lets phone apps back up photos by themselves, and connects the NAS as a drive in programs that support WebDAV. Uses the same user names, passwords and share access as SMB",
  "exec": ["bin/webdav"], "memory_mb": 128, "shares": "rw",
  "web": {"port": 8081, "auth": "user"},
  "i18n": {"th": {
-  "Lets phone apps back up photos by themselves, and connects the NAS as a drive in programs that support WebDAV. Uses the same user names, passwords and share access as SMB": "ให้แอปในโทรศัพท์สำรองรูปเข้ามาเอง และต่อ NAS เป็นไดรฟ์ในโปรแกรมที่รองรับ WebDAV ใช้ชื่อผู้ใช้ รหัส และสิทธิ์แชร์ชุดเดียวกับ SMB",
+  "Lets phone apps back up photos by themselves, and connects the NAS as a drive in programs that support WebDAV. Uses the same user names, passwords and share access as SMB": "ให้แอปในโทรศัพท์สำรองรูปเข้ามาเอง และต่อ NAS เป็นไดรฟ์ในโปรแกรมที่รองรับ WebDAV ชื่อผู้ใช้ รหัสผ่าน และสิทธิ์ในแชร์เป็นชุดเดียวกับ SMB",
   "No user": "ไม่มีผู้ใช้",
   "You can only view this share": "ดูแชร์นี้ได้อย่างเดียว",
-  "This address is for programs that support WebDAV. To open files in a browser, use the TinyNAS page": "ที่อยู่นี้ใช้กับโปรแกรมที่รองรับ WebDAV ถ้าต้องการเปิดไฟล์ในเบราว์เซอร์ ให้เปิดหน้า TinyNAS",
-  "Files can't be sent in parts": "ส่งไฟล์เป็นท่อนไม่ได้",
-  "{0} share(s) ready. Sign in with your NAS user name and password": "พร้อมใช้ {0} แชร์ เข้าด้วยชื่อผู้ใช้และรหัสของ NAS"
+  "This address is for programs that support WebDAV. To open files in a browser, use the TinyNAS page": "ที่อยู่นี้มีไว้สำหรับโปรแกรมที่รองรับ WebDAV ถ้าจะเปิดไฟล์ในเบราว์เซอร์ ให้ใช้หน้า TinyNAS",
+  "Files can't be sent in parts": "ส่งไฟล์แบบแบ่งเป็นส่วนไม่ได้",
+  "{0} share(s) ready. Sign in with your NAS user name and password": "พร้อมใช้ {0} แชร์ เข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่านของ NAS"
  }}
 }

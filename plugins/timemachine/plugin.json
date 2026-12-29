@@ -1,5 +1,5 @@
 {
- "api": 1, "id": "timemachine", "name": "Mac backup (Time Machine)", "version": "1.1.1", "arch": "amd64", "license": "GPL-3.0 (Samba)",
+ "api": 1, "id": "timemachine", "name": "Mac backup (Time Machine)", "version": "1.1.2", "arch": "amd64", "license": "GPL-3.0 (Samba)",
  "description": "Lets Macs at home back up to the NAS with Time Machine. The backups are kept in this plugin, so deleting the plugin deletes them too",
  "exec": ["bin/timemachine"], "memory_mb": 384, "network": true,
  "ports": [{"port": 10445, "proto": "tcp"}, {"port": 5353, "proto": "udp", "vpn": false}],
@@ -10,15 +10,15 @@
  ],
  "i18n": {"th": {
   "Mac backup (Time Machine)": "สำรอง Mac (Time Machine)",
-  "Lets Macs at home back up to the NAS with Time Machine. The backups are kept in this plugin, so deleting the plugin deletes them too": "ให้ Mac ในบ้านสำรองข้อมูลมาที่ NAS ด้วย Time Machine ข้อมูลสำรองอยู่ในปลั๊กอินนี้ ลบปลั๊กอินแล้วข้อมูลสำรองหายไปด้วย",
+  "Lets Macs at home back up to the NAS with Time Machine. The backups are kept in this plugin, so deleting the plugin deletes them too": "ให้ Mac ในบ้านสำรองข้อมูลลง NAS ด้วย Time Machine ข้อมูลสำรองอยู่ในปลั๊กอินนี้ ถ้าลบปลั๊กอิน ข้อมูลสำรองจะหายไปด้วย",
   "Password": "รหัสผ่าน",
-  "Enter it on the Mac with the user name nas. At least 8 characters": "ใส่ใน Mac คู่กับชื่อผู้ใช้ nas อย่างน้อย 8 ตัวอักษร",
+  "Enter it on the Mac with the user name nas. At least 8 characters": "ใช้บน Mac คู่กับชื่อผู้ใช้ nas ต้องยาวอย่างน้อย 8 ตัวอักษร",
   "Space limit (GB)": "ใช้พื้นที่ได้ไม่เกิน (GB)",
-  "At least 50. Twice the size of the data on the Mac is best. When it is full, the Mac removes the oldest backups itself": "อย่างน้อย 50 ควรเป็นสองเท่าของข้อมูลใน Mac เมื่อเต็ม Mac จะลบชุดเก่าสุดเอง",
+  "At least 50. Twice the size of the data on the Mac is best. When it is full, the Mac removes the oldest backups itself": "อย่างน้อย 50 และควรเป็นสองเท่าของข้อมูลใน Mac เมื่อเต็ม Mac จะลบชุดที่เก่าที่สุดเอง",
   "Name shown on the Mac": "ชื่อที่แสดงใน Mac",
   "The password must be at least 8 characters long": "รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร",
-  "The space limit must be from 50 to 100000 GB": "พื้นที่ที่ใช้ได้ต้องอยู่ระหว่าง 50 ถึง 100000 GB",
-  "On the Mac, choose the disk {0} from “{1}”. Used {2} of {3} GB": "ใน Mac เลือกดิสก์ {0} ของ “{1}” ใช้ไป {2} จาก {3} GB",
+  "The space limit must be from 50 to 100000 GB": "พื้นที่ต้องอยู่ระหว่าง 50 ถึง 100000 GB",
+  "On the Mac, choose the disk {0} from “{1}”. Used {2} of {3} GB": "บน Mac ให้เลือกดิสก์ {0} ของ “{1}” ใช้ไปแล้ว {2} จาก {3} GB",
   "smbd stopped: {0}": "smbd หยุดทำงาน: {0}"
  }}
 }

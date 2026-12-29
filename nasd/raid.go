@@ -186,7 +186,7 @@ func (p *Pool) reshape(level string, names []string, disks []Disk) error {
 	case state != "ok" || len(missing) > 0:
 		return errors.New("Storage must be in its normal state first")
 	case file:
-		return errors.New("A pool inside a file can't change to RAID. It must be created from whole disks")
+		return errors.New("Storage inside a file can't change to RAID. It must be created from whole disks")
 	case busy:
 		return errors.New("Data is being rearranged. Wait for it to finish first")
 	}

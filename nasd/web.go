@@ -442,7 +442,7 @@ func (a *App) handler() http.Handler {
 	})
 	post("pool", false, locked(func(q req) error {
 		if _, _, mounted := a.pool.get(); mounted {
-			return errors.New("A pool is already in use")
+			return errors.New("Storage is already in use")
 		}
 		names, err := checkTargets(a.disks(), q.Disks, q.Confirm)
 		if err != nil {
@@ -456,10 +456,10 @@ func (a *App) handler() http.Handler {
 	}))
 	post("pool/import", false, locked(func(q req) error {
 		if _, _, mounted := a.pool.get(); mounted {
-			return errors.New("A pool is already in use")
+			return errors.New("Storage is already in use")
 		}
 		if m, _ := members(a.disks(), q.UUID); len(m) == 0 {
-			return errors.New("This pool can't be found")
+			return errors.New("This storage can't be found")
 		}
 		return a.usePool(q.UUID)
 	}))
@@ -504,7 +504,7 @@ func (a *App) handler() http.Handler {
 	}))
 	post("share", false, locked(func(q req) error {
 		if _, state, mounted := a.pool.get(); !mounted || state == "degraded" {
-			return errors.New("The pool isn't ready for adding or changing shares")
+			return errors.New("The storage isn't ready for adding or changing shares")
 		}
 		if s, ok := a.pool.space(q.Name); ok && q.Limit > 0 && q.Limit < s.Used {
 			return fmt.Errorf("This share already uses %.1f GB. The limit can't be lower", float64(s.Used)/1e9)
