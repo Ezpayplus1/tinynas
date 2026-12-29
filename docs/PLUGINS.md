@@ -58,7 +58,7 @@ tar cf - plugin.json bin licenses.txt | gzip -9 > hello-1.0.0.tnp
 Types of `settings`: `text`, `password`, `number`, `bool`, `select` (with `options`), `time` and `share` (with `mode` set to `ro` or `rw`).
 You can add `required`, `default` and `help`. Values of type `password` are never sent back to the browser. `time` is stored in UTC.
 
-Ask only for the rights you really use. The admin sees the list before turning the plugin on, and if a new version asks for more, the plugin stays off until the admin confirms.
+Ask only for the rights your plugin uses. The admin sees the list before turning the plugin on, and if a new version asks for more, the plugin stays off until the admin confirms.
 
 ## What a plugin sees
 
@@ -130,7 +130,7 @@ Write everything in English and add other languages under `i18n` in `plugin.json
 - For the plugin's own page, use `X-Tinynas-Lang`. In Go, [`plugins/host`](../plugins/host/lang.go) has `Translations`, `Lang`, `Tr`, `Reply` and `Page`, so the page and its messages use the same list. [`plugins/backup`](../plugins/backup) is an example
 
 ## Docker rights
-Available since 0.11. This equals root access, so it needs `network` and `web.auth` set to `admin`. The admin must enter their password to turn it on, and only one such plugin can run at a time.
+Available since 0.11. This right equals root access, so it needs `network` and `web.auth` set to `admin`. The admin must enter their password to turn it on, and only one such plugin can run at a time.
 `/etc/tinynas.json` then also has `docker`:
 
 ```json
@@ -158,8 +158,8 @@ A plugin with the `docker` right can add `"ports": ["8096/tcp"]`. TinyNAS opens 
 
 ## Lifecycle
 
-- Settings changed, an update, or shutting down: you get `SIGTERM` and have 10 seconds
-- It exits or crashes: TinyNAS starts it again and waits longer each time, up to 5 minutes
+- When the settings change, the plugin is updated or the NAS shuts down, you get `SIGTERM` and have 10 seconds
+- If the program exits or crashes, TinyNAS starts it again and waits longer each time, up to 5 minutes
 - stdout and stderr show under "Log" on the admin page. Don't print passwords
 
 The Go package [`plugins/host`](../plugins/host/host.go) has functions for all of this: `Load`, `Serve`, `User`, `Status`, `StatusPorts` and `Stop`.

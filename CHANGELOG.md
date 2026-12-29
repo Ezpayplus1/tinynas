@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.3
+- Clearer wording on the web pages, in notifications, plugins, the Linux installer and the documentation. Most of the changes are in Thai. Nothing works differently
+- All seven plugins have new versions in which only the text changed: Web hosting 1.2.1, WebDAV 1.2.2, Offsite backup 1.1.2, Mac backup 1.1.2, Docker 1.1.2, Media for TVs 1.1.1 and File sync 1.1.1
+
+If you are updating from a version before 0.14.2, read the 0.14.2 notes below first: the Mac backup plugin may need a setting. Settings, users and files stay as they were, and you can go back to 0.14.2.
+
 ## 0.14.2
 Fixes for the plugins. **Update two things: the NAS and these four plugins:** WebDAV 1.2.1, Offsite backup 1.1.1, Mac backup 1.1.1 and Docker 1.1.1.
 
@@ -15,14 +21,14 @@ Fixes for the plugins. **Update two things: the NAS and these four plugins:** We
 
 **Plugins in general**
 - A plugin never runs with rights you haven't approved, even if the power goes out during an update
-- On an existing Linux, plugins and the terminal can no longer create new namespaces, one more way into kernel holes
+- On an existing Linux, plugins and the terminal can no longer create new namespaces, which closes one more way to reach kernel vulnerabilities
 - The admin page and the public website no longer hang while a plugin stops. With Docker that took up to half a minute
 - Settings that a new plugin version adds start with their default value
 
 Settings, users and files stay as they were, and you can go back to 0.14.1.
 
 ## 0.14.1
-- When Funnel can't be set up, the message now shows what Tailscale really kept. Before, it always said Tailscale was too old, even in the USB version, which has its own new one
+- When Funnel can't be set up, the message now shows the settings Tailscale actually kept. Before, it always said Tailscale was too old, even in the USB version, which comes with a recent one
 - The update button always fetches the newest list first. Before, it could fail for up to a day after a new version came out
 - A full disk can no longer damage the list of share links or the settings backup. The old file stays if the new one can't be written
 - On the file page in English, the sign-in form no longer clears what you just typed

@@ -1,13 +1,13 @@
 # TinyNAS user guide
 
-This is for the version that boots from USB. On an existing Linux most things are the same. See the differences in [LINUX.md](LINUX.md).
+This guide is for the version that boots from USB. Most of it also applies to an existing Linux, and [LINUX.md](LINUX.md) lists the differences.
 
-Installing for the first time is covered in the [README](../README.md).
+To install for the first time, see the [README](../README.md).
 
 ## Language
 TinyNAS starts in English. Thai is included.
-- **For the whole NAS:** admin page → "This NAS" → Language. This also sets the language of notifications and what new visitors see. You can also choose it on the first page, before setting the admin password
-- **For one person:** choose it at the bottom of the file page's sign-in page, or in the account menu. It only applies to that browser
+- To change it for the whole NAS, go to the admin page → "This NAS" → Language. This also sets the language of notifications and what new visitors see. You can also choose it on the first page, before setting the admin password
+- To change it only for yourself, choose it at the bottom of the file page's sign-in page, or in the account menu. It only applies to that browser
 
 Names of files, folders and shares never change with the language.
 
@@ -28,7 +28,7 @@ On each phone:
 - Messages are encrypted from the NAS to the phone. Google and Apple, who deliver them, can't read them
 - You stay signed in for 90 days, renewed while you use it, even when the NAS reboots. Changing a password signs that person out on every device and stops their notifications
 - The name `tinynas.<network name>.ts.net` stays in the public certificate log for good. Others can see the name but can't open the NAS
-- Lost phone: admin page → "Phone app" → stop sending to it, change that user's password, and remove the phone on the Tailscale Machines page
+- If you lose a phone, go to the admin page → "Phone app" and stop sending to it, change that user's password, and remove the phone on the Tailscale Machines page
 
 ## Use a phone browser without installing
 1. Connect to your home Wi-Fi and open `http://<IP>`. Sign in with **the user name and password made on the admin page**, not the admin password
@@ -38,17 +38,17 @@ On each phone:
 - Uploading a name that is taken makes a new file with a number. Nothing is overwritten
 - Don't lock the screen or switch apps while uploading. This page doesn't back up photos by itself (use the [WebDAV](#webdav-connect-as-a-drive-and-back-up-phone-photos) plugin for that) and doesn't work offline
 - Some kinds of video don't play in a browser. Download them instead
-- **Trying it in VMware:** set the VM's Network Adapter to **Bridged**. With NAT, phones can't reach it over Wi-Fi (over Tailscale they can)
+- If you are trying it in VMware, set the VM's Network Adapter to **Bridged**. With NAT, phones can't reach it over Wi-Fi (over Tailscale they can)
 
 ## Work with files on the web page
 ![Dragging a file onto a folder](images/move.png)
 
 **Move**
-- Computer: drag a file or folder onto the destination folder, or onto a name in the bar at the top to move it up
+- On a computer, drag a file or folder onto the destination folder, or onto a name in the bar at the top to move it up
 - Hold it over a folder for about a second and the folder opens. Hold it over "All shares" to move to another share
-- Phone: press and hold a file, then drag. Or press, hold and let go to select several, then tap "Move"
-- Select several files on a computer: hold Ctrl (Mac: Cmd) and click, then drag any one of them
-- If the name is taken, a number is added and nothing is overwritten. Moved something by mistake? Press "Undo" right away
+- On a phone, press and hold a file, then drag. Or press, hold and let go to select several, then tap "Move"
+- To select several files on a computer, hold Ctrl (Mac: Cmd) and click, then drag any one of them
+- If the name is taken, a number is added and nothing is overwritten. If you moved something by mistake, press "Undo" right away
 
 **Details:** press ⋯ or right-click a file and choose "Details". For folders it shows the total size and the number of files. The ⓘ icon at the top is for the open folder or the whole share.
 
@@ -62,7 +62,7 @@ Send a file or folder to someone who has no account on the NAS.
 **Anyone with the link can open it until it expires**, so only send it to the people you mean. You can cancel it earlier under "My share links" in the account menu. The admin sees the list of all links and can cancel them, but can't see the links themselves.
 - Only people who "Can edit" a share can make links to it. If that person is deleted or loses access, their links stop working right away
 - By default links open only at home and over VPN
-- **To let people outside open them:** admin page → "Share links" → turn on. VPN must be on first. It uses Tailscale Funnel like the [public website](#let-people-outside-see-it), with the same steps and limits. Outsiders only reach links that exist. The sign-in page and other files stay closed
+- To let people outside open them, go to the admin page → "Share links" → turn on. VPN must be on first. It uses Tailscale Funnel like the [public website](#let-people-outside-see-it), with the same steps and limits. Outsiders only reach links that exist. The sign-in page and other files stay closed
 
 ## Choose a RAID type
 Choose it under "Create storage", or change it later under "Add disks or change RAID". The page shows the space you will get before you confirm.
@@ -123,14 +123,14 @@ Runs apps from Docker images, such as Jellyfin, Home Assistant or Uptime Kuma. 2
 2. Press "Open the Docker page" → add an app, from an example or by filling in the form. If you have a compose file, press "Paste it here"
 3. When it says "Running", press the port number to open the app
 
-This plugin is different from the others. **Whoever controls Docker has full rights over the machine**, so turning it on asks for the admin password. Only use images from sources you trust.
+Unlike the other plugins, **whoever controls Docker has full rights over the machine**, so turning it on asks for the admin password. Only use images from sources you trust.
 
-- **Where apps keep data:** in a compose file use `./name` to keep it with the app, and `${SHARES}/share-name` to use a share you chose
+- In a compose file, use `./name` to keep data with the app, and `${SHARES}/share-name` to use a share you chose
 - **Data kept with an app isn't in restore points**, and it is gone for good when you delete the app or remove the plugin. Let apps keep important files in a share
-- **Ports:** open only at home and over VPN, and closed when the app stops. Ports 80, 443 and 445 belong to the NAS, so use other numbers. Apps see everyone as coming from the NAS's own IP, not their real IP
-- **Apps that use the host network** get the ports their image declares. If one is missing, add it in the form or put `labels: {tinynas.ports: "8123 5353/udp"}` in the compose file
-- **Can't edit an app's files over SMB?** If the image supports `PUID`/`PGID`, they are already set. If not, turn on "Run as the owner of the files in shares" under more options. For files that already exist, press "Fix file ownership in shares"
-- **Update an app:** Manage → update to the new version. Its data is kept
+- An app's ports open only at home and over VPN, and close when the app stops. Ports 80, 443 and 445 belong to the NAS, so use other numbers. Apps see everyone as coming from the NAS's own IP, not their real IP
+- Apps that use the host network get the ports their image declares. If one is missing, add it in the form or put `labels: {tinynas.ports: "8123 5353/udp"}` in the compose file
+- If you can't edit an app's files over SMB, check whether the image supports `PUID`/`PGID`. If it does, they are already set. If not, turn on "Run as the owner of the files in shares" under more options. For files that already exist, press "Fix file ownership in shares"
+- To update an app, go to Manage → update to the new version. Its data is kept
 - All apps together can use about three quarters of the memory. Above that an app is stopped, and file sharing isn't affected
 
 ### Web hosting
@@ -149,18 +149,18 @@ Available since 0.12 with web hosting 1.1.0 or later. It uses Tailscale Funnel, 
 
 - **Anyone with the link can open every file in that share.** Use a share made only for the website, never one with private files. Files whose name starts with a dot aren't sent
 - Outsiders only reach this plugin, and only to read. The admin page, other shares and SMB stay closed
-- **The link is permanent.** It stays the same after restarting the NAS or the plugin, and changes only if you rename the machine or the network in Tailscale
-- **The link ends with a port number**, because on port 443 your own files sent over VPN would also have to go around through Funnel and slow down. If port 8443 is taken, 10000 is used
+- The link is permanent. It stays the same after restarting the NAS or the plugin, and changes only if you rename the machine or the network in Tailscale
+- The link ends with a port number, because on port 443 your own files sent over VPN would also have to go around through Funnel and slow down. If port 8443 is taken, 10000 is used
 - Data passes through Tailscale's servers but is encrypted from the browser to the NAS. Tailscale limits the speed and doesn't say by how much. It suits web pages and pictures, not videos or large files
 - The machine and network names stay in the public certificate log for good, even after you turn this off
-- To stop: clear the checkbox and save. Outsiders lose access right away, and the website still works at home
+- To stop, clear the checkbox and save. Outsiders lose access right away, and the website still works at home
 - It doesn't work with your own VPN server (Headscale), which has no Funnel
 
 ### WebDAV: connect as a drive and back up phone photos
 The address is `http://<IP>:8081/`, with the same user name and password as SMB. Each person only sees their own shares.
 Shares set to "View only" need plugin version 1.1.0 or later. Version 1.0.0 doesn't show them.
-- **Back up photos automatically:** use an app that can send photos to WebDAV, such as PhotoSync (iPhone, Android) or FolderSync (Android)
-- **Away from home:** connect Tailscale and use `http://<100.x IP>:8081/`. If "Phone app" is on, `https://tinynas.<network name>.ts.net:8081/` works too
+- To back up photos automatically, use an app that can send photos to WebDAV, such as PhotoSync (iPhone, Android) or FolderSync (Android)
+- Away from home, connect Tailscale and use `http://<100.x IP>:8081/`. If "Phone app" is on, `https://tinynas.<network name>.ts.net:8081/` works too
 - On the local network, `http://` sends passwords unencrypted. If you don't trust every device at home, use `https://` over Tailscale
 - Windows Explorer doesn't accept passwords over `http://`. Use the `https://` address, or SMB as usual
 
@@ -184,7 +184,7 @@ Keeps folders on your computer, phone and the NAS the same.
 2. Admin page → the file sync plugin → open Syncthing → add the other device by its Device ID, then accept on the other side
 3. Add a folder in Syncthing. Its path must start with `/shares/<share name>/` (filled in for you), or the files won't be in the share
 
-Deleting a file on one side deletes it on the other, so this isn't a backup. Files deleted on the NAS can still be restored from restore points.
+Deleting a file on one side deletes it on the other, so you still need a separate backup. Files deleted on the NAS can be restored from restore points.
 
 ### Time Machine (Mac backup)
 Available since 0.13, both on USB and on Linux.
@@ -213,8 +213,8 @@ With the USB version, plug the UPS's USB cable into the NAS. There is nothing to
 - By default it shuts down at 30% battery, with less than 5 minutes left, or when the UPS says the battery is low. Change this under "Settings". If the UPS doesn't report a percentage, it shuts down after 5 minutes without power
 - If the USB cable comes loose or the UPS is silent for more than a minute during a power cut, it shuts down to be safe
 - It supports UPSes that follow the HID standard (such as many APC, CyberPower and Eaton models) and Megatec types with the `0665:5161` chip, found in many brands. **Tested only with a simulated UPS.** After connecting yours, pull its plug once and check that the admin page says the power is out
-- **To start again when the power returns:** set "Restore on AC Power Loss" to Power On in the BIOS. This works when the UPS runs empty and the NAS really loses power. If the power returns before that, press the power button yourself
-- On an existing Linux use a Linux program such as [NUT](https://networkupstools.org), because shutting down is that machine's own business
+- To start again when the power returns, set "Restore on AC Power Loss" to Power On in the BIOS. This works when the UPS runs empty and the NAS really loses power. If the power returns before that, press the power button yourself
+- On an existing Linux, use a Linux program such as [NUT](https://networkupstools.org), because TinyNAS doesn't shut that machine down
 
 ## Notifications through ntfy
 The main way is the TinyNAS app above. Use ntfy when you can't install the app:
@@ -229,8 +229,8 @@ Admin page → "This NAS" → Two-step sign-in for this page → turn on → sca
 
 - It is only for the admin page. People who open files sign in as before
 - A recovery code works in place of the 6 digits, once each
-- Lost your phone and have no recovery codes: turn the NAS off, plug the USB drive into a computer, make an empty file named `reset-2fa.txt` at the top level and boot again. The second step is then off and the password is the same (on Linux: `sudo touch /var/lib/tinynas/reset-2fa`, then `sudo systemctl restart tinynas`)
-- The code is always wrong although the app is right: the clock on the phone or the NAS is off by more than half a minute. Set the phone's time to automatic
+- If you lost your phone and have no recovery codes, turn the NAS off, plug the USB drive into a computer, make an empty file named `reset-2fa.txt` at the top level and boot again. The second step is then off and the password is the same (on Linux: `sudo touch /var/lib/tinynas/reset-2fa`, then `sudo systemctl restart tinynas`)
+- If the code is always wrong although the app is right, the clock on the phone or the NAS is off by more than half a minute. Set the phone's time to automatic
 
 ## Back up and restore settings
 The backup has the users, shares, access, links, VPN identity and all settings. **It doesn't have the files in shares.** It is encrypted with the admin password on the day it was made.
@@ -253,7 +253,7 @@ Admin page → "This NAS" → Terminal → enter the admin password again
 - The files of each share are in `/data/<share name>`. Files you create here can be opened and edited over SMB
 - You can close the page while a command runs, such as copying a large file. When you open it again you are back where you were. Without a running command, it closes after 15 minutes without typing
 - On phones there is a bar with Esc, Tab, Ctrl and arrow keys. If your phone keyboard types the wrong thing, use the "Type or paste" button
-- Copy: select text and press Ctrl+C. With nothing selected, Ctrl+C stops the command
+- To copy, select text and press Ctrl+C. With nothing selected, Ctrl+C stops the command
 - The system runs from memory. Changes outside `/data` are gone after a reboot, and programs downloaded to `/data` can't run (scripts can, with `sh file`)
 
 | To | Command |
@@ -275,14 +275,14 @@ Available since 0.11. A cable is much faster and steadier, so use Wi-Fi only whe
 2. The NAS really connects before saving. If the password is wrong or it can't connect, it goes back to the old settings
 3. Once connected, unplug the cable and open the web page at the new IP it shows
 
-**A machine without a network port:** plug the USB drive into a computer and make a file named `wifi.txt` at the top level, with the Wi-Fi name on the first line and the password on the second. Then boot. The NAS reads the file and deletes it.
+**If the machine has no network port**, plug the USB drive into a computer and make a file named `wifi.txt` at the top level, with the Wi-Fi name on the first line and the password on the second. Then boot. The NAS reads the file and deletes it.
 
 - It supports common Intel, Realtek, MediaTek and Qualcomm Atheros cards with WPA2, WPA3 and networks without a password. Company Wi-Fi with a user name, and WEP, aren't supported
 - It remembers one network. When a cable to the same network is plugged in, the cable is used first, and it switches back to Wi-Fi when the cable is unplugged
 - **Not yet tried with real cards**, only simulated ones. If yours doesn't work, please open an issue with the message on the page
 
 ## IPv6
-There is nothing to set. If your router gives out IPv6, the NAS takes an address and shows it under "Network". The web page, SMB, plugins and Docker apps open over IPv6 at home.
+You don't have to set anything. If your router gives out IPv6, the NAS takes an address and shows it under "Network". The web page, SMB, plugins and Docker apps then open over IPv6 at home.
 
 IPv6 addresses are usually public, so the firewall only accepts devices on the same network and VPN. People on the internet can't get in, and when your provider changes the address range, the rules follow.
 Static addresses can only be set for IPv4, and networks with only IPv6 aren't supported yet.
@@ -292,7 +292,7 @@ Static addresses can only be set for IPv4, and networks with only IPv6 aren't su
 2. Open the new address and sign in within 2 minutes to confirm. If you don't, the NAS goes back to the old settings
 
 It doesn't accept an IP another device is using, or a router that doesn't answer.
-**If you can't get in later, for example after changing routers:** turn the NAS off, plug the USB drive into a computer, make an empty file named `reset-network.txt` at the top level and boot again. The NAS gets its IP from the router again, and other settings are kept.
+**If you can't get in later, for example after changing routers**, turn the NAS off, plug the USB drive into a computer, make an empty file named `reset-network.txt` at the top level and boot again. The NAS gets its IP from the router again, and other settings are kept.
 
 ## Updating (from 0.4.0)
 1. Admin page → "System version" → if there is a new version, press "Download version X" and reboot into it (since 0.13). Or press "Update from file" and choose `tinynas-X.update` yourself

@@ -16,9 +16,9 @@ rmdir /srv/tinynas 2>/dev/null || [ ! -d /srv/tinynas ] || left=yes
 if getent passwd tinynas >/dev/null; then userdel tinynas || true; fi
 rm -rf /opt/tinynas
 say "TinyNAS has been removed. Your files and settings are still here, and work again right after reinstalling" \
-  "ถอน TinyNAS แล้ว ข้อมูลและการตั้งค่ายังอยู่ ติดตั้งใหม่แล้วใช้ต่อได้ทันที"
+  "ถอน TinyNAS แล้ว ข้อมูลและการตั้งค่ายังอยู่ ถ้าติดตั้งใหม่จะใช้ต่อได้ทันที"
 say "    Settings: /var/lib/tinynas" "    การตั้งค่า: /var/lib/tinynas"
 [ -z "$file" ] || say "    Storage file: $file" "    ไฟล์ที่เก็บข้อมูล: $file"
 [ -z "${left-}" ] || say "    /srv/tinynas isn't empty. It has files that were put there while TinyNAS wasn't running, so it stays" \
   "    /srv/tinynas ไม่ว่าง มีไฟล์ที่ถูกวางไว้ตอน TinyNAS ไม่ได้เปิดอยู่ จึงไม่ลบให้"
-say "To erase them for good, delete the items above yourself" "ถ้าต้องการลบทิ้งถาวร ให้ลบรายการข้างบนเอง"
+say "To erase them for good, delete the items above yourself" "ถ้าจะลบถาวร ให้ลบรายการข้างบนเอง"

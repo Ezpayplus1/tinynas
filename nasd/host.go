@@ -436,7 +436,7 @@ func (h *Host) mountPool(dev string, flags uintptr, opts string) error {
 	var in, out syscall.Stat_t
 	if err := errors.Join(syscall.Stat(dataDir, &in), syscall.Stat(hostRoot+hostPool, &out)); err != nil || in.Dev != out.Dev {
 		syscall.Unmount(dataDir, 0)
-		return fmt.Errorf("The pool didn't appear at %s on the machine", hostPool) // otherwise SMB would write to the machine's disk instead
+		return fmt.Errorf("The storage didn't appear at %s on the machine", hostPool) // otherwise SMB would write to the machine's disk instead
 	}
 	return nil
 }

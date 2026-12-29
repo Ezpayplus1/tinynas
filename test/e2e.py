@@ -579,8 +579,8 @@ def shipped11(v):
     def more(new, old):
         web = lambda: next(p for p in v.get("status")["plugins"] if p["id"] == "web"); on = lambda what: until(lambda: web()["state"] == "running", what, 40)
         v.upload(open(os.path.join(ROOT, "dist/v0.11.0/web-1.0.0.tnp"), "rb").read(), path="plugin/upload"); v.post("plugin/save", name="web", enabled=True, vpn=True, public=True, shares=[], settings=dict(site="docs")); on("web 1.0.0")
-        ok(not web()["public"] and "site" not in web(), "the old plugin can't be made public, not even directly through the API"); v.upload(plugins.tnp("web"), path="plugin/upload"); on("web 1.2.0"); p = web()
-        ok(p["version"] == "1.2.0" and p["enabled"] and not p["new_perms"] and not p["public"] and p["values"]["site"] == "docs", "the updated plugin goes on with its old settings and isn't public yet")
+        ok(not web()["public"] and "site" not in web(), "the old plugin can't be made public, not even directly through the API"); v.upload(plugins.tnp("web"), path="plugin/upload"); on("web 1.2.1"); p = web()
+        ok(p["version"] == "1.2.1" and p["enabled"] and not p["new_perms"] and not p["public"] and p["values"]["site"] == "docs", "the updated plugin goes on with its old settings and isn't public yet")
         v.post("plugin/save", name="web", enabled=True, vpn=True, public=True, shares=[], settings=dict(site="docs")); ok(web()["public"], "it can be made public")
         switch(v); settled(v, old); smb_ready(v); on("the website in the old version"); ok(True, f"back to {old} and the website at home still works"); switch(v); settled(v, new); smb_ready(v); on("the website"); ok(web()["public"], "back on the new version the settings are still there")
     v.fwd = [8080]; shipped(v, "0.11.0", more)
@@ -601,7 +601,7 @@ def shipped13(v):
         thai = lang.THAI.search; page = lambda: urllib.request.urlopen(f"http://{v.addr}:{v.web}/admin", timeout=30).read().decode(); plug = lambda: next(p for p in v.get("status")["plugins"] if p["id"] == "backup")
         ok('<html lang="en"' in page() and v.get("status")["lang"] == "en", "in English after updating from 0.13"); v.upload(open(os.path.join(ROOT, "dist/v0.13.0/backup-1.0.0.tnp"), "rb").read(), path="plugin/upload")
         st = dict(kind="rest", url="http://127.0.0.1:9/", password="vault-pass-1", at="03:30"); v.post("plugin/save", name="backup", enabled=True, vpn=False, shares=["docs"], settings=st, password=PW); until(lambda: plug()["state"] == "running", "backup 1.0.0", 60); ok(thai(plug()["name"]), "a plugin from 0.13 still works, in Thai")
-        v.upload(plugins.tnp("backup"), path="plugin/upload"); until(lambda: plug()["state"] == "running" and plug()["version"] == "1.1.1", "backup 1.1.1", 60); p = plug(); ok(not thai(json.dumps(p, ensure_ascii=False)) and p["values"]["url"] == st["url"], "after updating it is in English with its old settings")
+        v.upload(plugins.tnp("backup"), path="plugin/upload"); until(lambda: plug()["state"] == "running" and plug()["version"] == "1.1.2", "backup 1.1.2", 60); p = plug(); ok(not thai(json.dumps(p, ensure_ascii=False)) and p["values"]["url"] == st["url"], "after updating it is in English with its old settings")
         v.post("lang", lang="th"); ok('<html lang="th"' in page() and thai(plug()["name"]), "Thai can be chosen"); switch(v); settled(v, old); smb_ready(v); until(lambda: plug()["state"] == "running", "the new plugin in the old version", 60); ok(thai(page()), f"back to {old}, and the new plugin runs there too")
         switch(v); settled(v, new); smb_ready(v); ok('<html lang="th"' in page() and v.get("status")["lang"] == "th", "back on the new version it is still in Thai")
     shipped(v, "0.13.0", more)
@@ -613,8 +613,9 @@ def shipped15(v):
         dav = lambda: next(p for p in v.get("status")["plugins"] if p["id"] == "webdav"); on = lambda ver, what: until(lambda: (p := dav())["state"] == "running" and p["version"] == ver, what, 60)
         switch(v); settled(v, old); smb_ready(v); v.upload(open(os.path.join(ROOT, "dist/v0.14.1/webdav-1.2.0.tnp"), "rb").read(), path="plugin/upload"); v.post("plugin/save", name="webdav", enabled=True, vpn=True, public=False, shares=["docs"], settings={}); on("1.2.0", "WebDAV in the old version")
         switch(v); settled(v, new); smb_ready(v); on("1.2.0", "the plugin after updating the NAS"); ok(not dav()["new_perms"], "the plugin stays on after updating the NAS")
-        v.upload(plugins.tnp("webdav"), path="plugin/upload"); on("1.2.1", "the updated plugin"); ok(dav()["granted"] == ["docs"], "the updated plugin stays on with its share")
+        v.upload(plugins.tnp("webdav"), path="plugin/upload"); on("1.2.2", "the updated plugin"); ok(dav()["granted"] == ["docs"], "the updated plugin stays on with its share")
     shipped(v, "0.14.1", more)
+def shipped16(v): shipped(v, "0.14.2")
 
 def access2(v):
     """rights per person and moving files"""
@@ -758,7 +759,7 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [browser]", l, flush=True)
     ok(r.returncode == 0, "the app in the browser " + r.stderr[-800:])
 
-ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, shipped12=shipped12, shipped13=shipped13, shipped14=shipped14, shipped15=shipped15, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, shipped12=shipped12, shipped13=shipped13, shipped14=shipped14, shipped15=shipped15, shipped16=shipped16, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
 import net6, wifi, plugins, term, hosted, perms, docker, funnel, extra, lang
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))

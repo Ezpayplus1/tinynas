@@ -73,7 +73,7 @@ English is written in the code. Other languages are in one file each, `nasd/lang
 
 Text without a translation shows in English. `go test ./...` in `nasd` and `plugins` checks that nothing is missing or left over.
 
-When you add text to the code: in pages use `T('Text')`, `` T`Text ${value}` `` or `{{t:Text}}` in plain HTML, and in Go write the message in English where it is made. Write plurals as `file(s)`.
+When you add text to a page, use `T('Text')`, `` T`Text ${value}` `` or `{{t:Text}}` in plain HTML. In Go, write the message in English where it is made. Write plurals as `file(s)`.
 
 ## Tests
 
@@ -109,7 +109,7 @@ Some suites need more:
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` from restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base`, and Node + Playwright for `plugui` |
 | `termui`, `raidui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped15`, `linuxupdate11` | The published files of 0.3.0 and 0.4.0-0.13.0 in `dist/` |
+| `upgrade`, `shipped`, `shipped5`-`shipped16`, `linuxupdate11` | The published files of 0.3.0 and 0.4.0-0.13.0 in `dist/` |
 | `linux*` | `bash test/ubuntu.sh` first (downloads Ubuntu 24.04 and 26.04 and prepares the machines, uses `xorriso`, `openssh-client` and 5 GB of space). `linuxvpn*` need the same as `vpn`, and `linuxui` needs Node + Playwright |
 
 ## Code map

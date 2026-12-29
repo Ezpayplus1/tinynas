@@ -2,7 +2,7 @@
 
 ## บิลด์
 
-ใช้ Ubuntu 24.04, Go 1.27.4 ขึ้นไป และที่ว่างประมาณ 12 GB ไม่ต้องใช้ root ยกเว้นตอนติดตั้งแพ็กเกจ
+ใช้ Ubuntu 24.04, Go 1.27.4 ขึ้นไป และที่ว่างประมาณ 12 GB ใช้ root เฉพาะตอนติดตั้งแพ็กเกจ
 
 ```bash
 sudo apt-get install -y $(cat build/packages.txt)
@@ -11,9 +11,9 @@ sudo apt-get install -y $(cat build/packages.txt)
 bash build/build.sh all
 ```
 
-ไฟล์พร้อมแจกอยู่ใน `dist/v<รุ่น>/` ตั้งเลขรุ่นด้วยตัวแปร `VERSION` ค่าเริ่มต้นและรุ่นของซอร์สที่ดาวน์โหลดอยู่ต้นไฟล์ `build/build.sh`
+ไฟล์พร้อมแจกจะอยู่ใน `dist/v<รุ่น>/` เลขรุ่นตั้งด้วยตัวแปร `VERSION` ค่าเริ่มต้นและรุ่นของซอร์สที่ดาวน์โหลดอยู่ต้นไฟล์ `build/build.sh`
 
-ทำทีละส่วนได้ เช่น หลังแก้เฉพาะ `nasd`:
+จะบิลด์ทีละส่วนก็ได้ เช่น หลังแก้เฉพาะ `nasd`:
 
 ```bash
 bash build/build.sh nasd && bash build/build.sh image
@@ -33,17 +33,17 @@ bash build/build.sh nasd && bash build/build.sh image
 
 ## ลายเซ็น
 
-NAS เชื่อรุ่นใหม่จากปุ่มอัปเดตเฉพาะที่เซ็นด้วยกุญแจคู่กับ `build/release.pub` ซึ่งฝังอยู่ในโปรแกรม เซ็นตอนบิลด์โดยบอกที่อยู่ของกุญแจลับ:
+ปุ่มอัปเดตจะรับเฉพาะรุ่นที่เซ็นด้วยกุญแจซึ่งเข้าคู่กับ `build/release.pub` ที่ฝังอยู่ในโปรแกรม ถ้าจะเซ็นตอนบิลด์ ให้บอกที่อยู่ของกุญแจลับ:
 
 ```bash
 SIGN_KEY=~/tinynas-sign.key bash build/build.sh all
 ```
 
-จะได้ `tinynas.json` (รายการรุ่นและแฮชของทุกไฟล์) กับ `tinynas.json.sig` เพิ่มใน `dist/v<รุ่น>/` ถ้าไม่ใส่ `SIGN_KEY` ก็บิลด์ได้ แต่ NAS จะถือว่าไม่มีลายเซ็น และไม่มีรายการให้ปุ่มอัปเดต
+ใน `dist/v<รุ่น>/` จะมี `tinynas.json` (รายการรุ่นและแฮชของทุกไฟล์) กับ `tinynas.json.sig` เพิ่มมา ถ้าไม่ใส่ `SIGN_KEY` ก็บิลด์ได้ แต่ NAS จะถือว่าไฟล์ไม่มีลายเซ็น และปุ่มอัปเดตจะไม่มีรายการให้อ่าน
 
-- **ห้ามใส่กุญแจลับใน repository** ใครมีกุญแจนี้ออกรุ่นปลอมให้ทุกเครื่องได้
-- **กุญแจหายแล้วเซ็นรุ่นต่อไปไม่ได้** ต้องสร้างคู่ใหม่ และผู้ใช้ต้องอัปเดตจากไฟล์หนึ่งครั้งเพื่อรับกุญแจใหม่ เก็บสำเนาไว้สองที่
-- fork ไปทำเอง: สร้างคู่ใหม่ แทนที่ `build/release.pub` และแก้ `releaseBase` ใน `nasd/release.go`
+- **ห้ามใส่กุญแจลับใน repository** เพราะคนที่ได้กุญแจนี้ไปจะออกรุ่นปลอมให้ NAS ทุกเครื่องได้
+- **ถ้ากุญแจหาย จะเซ็นรุ่นต่อไปไม่ได้** ต้องสร้างคู่ใหม่ และผู้ใช้ต้องอัปเดตจากไฟล์หนึ่งครั้งเพื่อรับกุญแจใหม่ จึงควรเก็บสำเนาไว้สองที่
+- ถ้า fork ไปทำเอง ให้สร้างคู่ใหม่ แทนที่ `build/release.pub` และแก้ `releaseBase` ใน `nasd/release.go`
 
 ```bash
 go run build/sign.go key ~/tinynas-sign.key > build/release.pub
@@ -51,29 +51,29 @@ go run build/sign.go key ~/tinynas-sign.key > build/release.pub
 
 ## ออกรุ่นใหม่บน GitHub
 
-1. แท็บ Actions → Build release → Run workflow → ใส่เลขรุ่น (ถ้าจะให้ GitHub เซ็นให้ ใส่เนื้อไฟล์กุญแจลับเป็น secret ชื่อ `SIGN_KEY` ก่อน คนที่แก้ workflow ใน repository ได้จะดึงกุญแจนี้ออกไปได้ ถ้าไม่สบายใจให้บิลด์และเซ็นที่เครื่องตัวเอง)
-2. เมื่อเสร็จจะมี Release แบบร่าง ลองไฟล์กับเครื่องทดสอบก่อน แล้วกด Publish
-3. เมื่อเผยแพร่แล้ว workflow สองตัวทำต่อให้เอง: "Attach GPL sources" แนบซอร์สของส่วนที่เป็น GPL และ "Update installer branch" เปลี่ยนตัวติดตั้งใน branch `installer` ที่ใช้กับ `git clone` เป็นรุ่นนั้น
+1. ไปที่แท็บ Actions → Build release → Run workflow แล้วใส่เลขรุ่น ถ้าจะให้ GitHub เซ็นให้ ต้องใส่เนื้อไฟล์กุญแจลับเป็น secret ชื่อ `SIGN_KEY` ไว้ก่อน แต่คนที่แก้ workflow ใน repository ได้จะดึงกุญแจนี้ออกไปได้ ถ้าไม่สบายใจ ให้บิลด์และเซ็นที่เครื่องตัวเอง
+2. เมื่อเสร็จแล้วจะมี Release แบบร่าง ให้ลองไฟล์กับเครื่องทดสอบก่อน แล้วค่อยกด Publish
+3. หลังเผยแพร่ workflow สองตัวจะทำส่วนที่เหลือ "Attach GPL sources" แนบซอร์สของส่วนที่เป็น GPL ส่วน "Update installer branch" เปลี่ยนตัวติดตั้งใน branch `installer` ที่ใช้กับ `git clone` เป็นรุ่นนั้น
 
-ถ้าบิลด์เองแล้วแนบไฟล์ใน Release ด้วยมือ ให้แนบทุกไฟล์ใน `dist/v<รุ่น>/` รวมทั้ง `ubuntu-sources.txt` ซึ่ง workflow ใช้หาซอร์สให้ตรงรุ่น
-**`tinynas.json` และ `tinynas.json.sig` ต้องอยู่ใน Release ที่เป็น Latest เสมอ** NAS ของผู้ใช้อ่านจาก `releases/latest/download/` ถ้าขาดจะขึ้นว่าตรวจรุ่นใหม่ไม่ได้ และห้ามเปลี่ยนไฟล์หลังเซ็น เพราะแฮชจะไม่ตรง
-ถ้าขั้นแนบซอร์สล้ม ให้เปิดแท็บ Actions → Attach GPL sources → Run workflow → ใส่ tag เดิม เช่น `v0.9.0` ไฟล์อื่นใน Release ไม่ถูกแตะ
-branch `installer` ถูกเขียนทับทั้ง branch ทุกครั้งและมี commit เดียวเสมอ อย่าเก็บอย่างอื่นไว้ในนั้น ถ้าต้องการย้อนไปรุ่นเก่า ให้รัน "Update installer branch" เองแล้วใส่ tag ของรุ่นนั้น
-ถ้าคลังของ Ubuntu ไม่มีซอร์สรุ่นที่ใช้บิลด์แล้ว สคริปต์จะย้อนหาในคลังย้อนหลังให้ไม่เกินครึ่งปี
+ถ้าบิลด์เองและแนบไฟล์ด้วยมือ ให้แนบทุกไฟล์ใน `dist/v<รุ่น>/` รวมทั้ง `ubuntu-sources.txt` ซึ่ง workflow ใช้หาซอร์สให้ตรงรุ่น
+**`tinynas.json` และ `tinynas.json.sig` ต้องอยู่ใน Release ที่เป็น Latest เสมอ** เพราะ NAS ทุกเครื่องอ่านจาก `releases/latest/download/` ถ้าขาดไปจะขึ้นว่าตรวจรุ่นใหม่ไม่ได้ และห้ามเปลี่ยนไฟล์หลังเซ็น เพราะแฮชจะไม่ตรง
+ถ้าแนบซอร์สไม่สำเร็จ ให้เปิด Actions → Attach GPL sources → Run workflow แล้วใส่ tag เดิม เช่น `v0.9.0` ไฟล์อื่นใน Release จะไม่ถูกแตะ
+branch `installer` ถูกเขียนทับทั้งหมดทุกครั้งและมี commit เดียวเสมอ จึงอย่าเก็บอย่างอื่นไว้ในนั้น ถ้าต้องการย้อนไปรุ่นเก่า ให้รัน "Update installer branch" เองแล้วใส่ tag ของรุ่นนั้น
+ถ้าคลังของ Ubuntu ไม่มีซอร์สรุ่นที่ใช้บิลด์แล้ว สคริปต์จะไปหาในคลังย้อนหลังให้ ไม่เกินครึ่งปี
 
 ## คำแปล
 
-ในโค้ดเขียนเป็นภาษาอังกฤษ ภาษาอื่นอยู่ในไฟล์ `nasd/lang/<รหัส>.json` ภาษาละไฟล์ ถ้าจะเพิ่มภาษา ให้คัดลอก `th.json` แปลค่าข้างใน แล้วบิลด์ เมนูภาษาจะแสดงให้เอง
+ข้อความในโค้ดเป็นภาษาอังกฤษ ส่วนภาษาอื่นอยู่ใน `nasd/lang/<รหัส>.json` ภาษาละไฟล์ ถ้าจะเพิ่มภาษา ให้คัดลอก `th.json` แปลค่าข้างใน แล้วบิลด์ เมนูภาษาจะแสดงให้เอง
 
 - `name` คือชื่อที่ภาษานั้นเรียกตัวเอง ส่วน `locale` กำหนดรูปแบบวันที่และตัวเลข
 - `server` คือข้อความจาก NAS ส่วน `pages` คือข้อความของแต่ละหน้าเว็บ
-- กุญแจคือข้อความอังกฤษ ห้ามแก้ และต้องคง `{0}` กับ `{1}` ไว้ สลับลำดับได้
+- กุญแจคือข้อความอังกฤษ ห้ามแก้ และต้องเก็บ `{0}` กับ `{1}` ไว้ แต่สลับลำดับได้
 - ปลั๊กอินเก็บคำแปลใน `i18n` ของ `plugin.json` ตัวเอง ([วิธีทำ](PLUGINS.md#คำแปล))
 - ข้อความของตัวติดตั้งบน Linux อยู่ใน `build/linux/install.sh` และ `uninstall.sh` มีเฉพาะอังกฤษและไทย
 
-ข้อความที่ไม่มีคำแปลจะแสดงเป็นอังกฤษ `go test ./...` ใน `nasd` และ `plugins` ตรวจว่าไม่มีคำที่ขาดหรือเหลือค้าง
+ข้อความที่ไม่มีคำแปลจะแสดงเป็นอังกฤษ คำสั่ง `go test ./...` ใน `nasd` และ `plugins` จะตรวจว่าไม่มีข้อความที่ขาดหรือเหลือค้าง
 
-เวลาเพิ่มข้อความในโค้ด: ในหน้าเว็บใช้ `T('Text')`, `` T`Text ${value}` `` หรือ `{{t:Text}}` ใน HTML ธรรมดา ส่วนใน Go เขียนข้อความเป็นอังกฤษตรงที่สร้าง พหูพจน์เขียนเป็น `file(s)`
+เวลาเพิ่มข้อความในหน้าเว็บ ให้ใช้ `T('Text')`, `` T`Text ${value}` `` หรือ `{{t:Text}}` ใน HTML ธรรมดา ส่วนใน Go ให้เขียนข้อความเป็นอังกฤษตรงจุดที่สร้าง พหูพจน์เขียนเป็น `file(s)`
 
 ## ทดสอบ
 
@@ -81,7 +81,7 @@ branch `installer` ถูกเขียนทับทั้ง branch ทุ�
 (cd nasd && go test ./...) && (cd plugins && go test ./...)
 ```
 
-ชุดทดสอบทั้งระบบบูตอิมเมจจริงใน QEMU ไม่ใส่ชื่อชุดคือรันทั้งหมด
+ชุดทดสอบทั้งระบบจะบูตอิมเมจจริงใน QEMU ถ้าไม่ใส่ชื่อชุดจะรันทั้งหมด
 
 ```bash
 sudo apt-get install -y qemu-system-x86 ovmf smbclient
@@ -94,7 +94,7 @@ python3 test/e2e.py access update plug
 
 | ชุด | ต้องมี |
 |---|---|
-| `docker`, `dockernet`, `dockerui`, `dockerlinux` | `bash build/build.sh plugins` ก่อน โหลด busybox จาก Docker Hub ครั้งแรก `dockernet` และ `dockerui` ต้องมี root และ `dnsmasq-base` ส่วน `dockerlinux` ใช้ `bash test/ubuntu.sh docker` |
+| `docker`, `dockernet`, `dockerui`, `dockerlinux` | `bash build/build.sh plugins` ก่อน ครั้งแรกจะดาวน์โหลด busybox จาก Docker Hub `dockernet` และ `dockerui` ต้องมี root และ `dnsmasq-base` ส่วน `dockerlinux` ใช้ `bash test/ubuntu.sh docker` |
 | `wifi`, `wifisame` | `bash build/build.sh testwifi` ก่อน และ Node + Playwright |
 | `ipv6`, `ipv6linux` | `bash test/ubuntu.sh noble` และ `bash build/build.sh plugins` ก่อน |
 | `app`, `funnel`, `linuxfunnel`, `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` ก่อน |
@@ -109,8 +109,8 @@ python3 test/e2e.py access update plug
 | `plugbackup`, `plugui` | `.cache/hs/rest-server` จาก restic/rest-server |
 | `pluglan`, `plugui` | root, `iproute2`, `dnsmasq-base` และ Node + Playwright สำหรับ `plugui` |
 | `termui`, `raidui` | Node + Playwright |
-| `upgrade`, `shipped`, `shipped5`-`shipped15`, `linuxupdate11` | ไฟล์แจกรุ่นเก่า 0.3.0 และ 0.4.0-0.13.0 ใน `dist/` |
-| `linux*` | `bash test/ubuntu.sh` ก่อน (โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
+| `upgrade`, `shipped`, `shipped5`-`shipped16`, `linuxupdate11` | ไฟล์แจกรุ่นเก่า 0.3.0 และ 0.4.0-0.13.0 ใน `dist/` |
+| `linux*` | `bash test/ubuntu.sh` ก่อน (ดาวน์โหลด Ubuntu 24.04 และ 26.04 แล้วเตรียมเครื่อง ใช้ `xorriso`, `openssh-client` และที่ว่าง 5 GB) `linuxvpn*` ต้องมีของเหมือน `vpn` และ `linuxui` ต้องมี Node + Playwright |
 
 ## แผนที่โค้ด
 
@@ -129,7 +129,7 @@ python3 test/e2e.py access update plug
 | `nasd/docker.go`, `plugins/docker/` | สิทธิ์ docker: กล่องของ dockerd, เครือข่ายของคอนเทนเนอร์, ส่งต่อ socket ของเครื่อง |
 | `nasd/plugin_web.go` | ตรวจสิทธิ์และส่งต่อหน้าเว็บของปลั๊กอิน |
 | `nasd/funnel.go` | เว็บสาธารณะ: ประตูรับจาก Tailscale Funnel, ค่า serve ใน tailscaled, ลองเข้าจากอินเทอร์เน็ต |
-| `nasd/release.go`, `build/sign.go` | ลายเซ็น, ตรวจรุ่นใหม่, โหลดและติดตั้งรุ่นกับปลั๊กอิน |
+| `nasd/release.go`, `build/sign.go` | ลายเซ็น, ตรวจรุ่นใหม่, ดาวน์โหลดและติดตั้งรุ่นใหม่กับปลั๊กอิน |
 | `nasd/i18n.go`, `nasd/lang/`, `plugins/host/lang.go` | ภาษา |
 | `nasd/backup.go`, `totp.go` | สำรองการตั้งค่าแบบเข้ารหัส, รหัสสองชั้น |
 | `nasd/links.go`, `web/link.html`, `thumbs.go` | ลิงก์แชร์ชั่วคราว, ภาพตัวอย่างที่ถอดในโปรเซสแยก |
@@ -141,7 +141,7 @@ python3 test/e2e.py access update plug
 | `nasd/host.go`, `hostdisk.go`, `hostnet.go` | โหมดที่รันบน Linux ที่มีอยู่แล้ว: namespace, ดิสก์ที่เครื่องใช้อยู่, ไฟร์วอลล์เฉพาะพอร์ตของ NAS |
 | `build/linux/` | ตัวติดตั้ง ตัวถอน และบริการ systemd |
 | `nasd/config.go` | การตั้งค่าบน USB |
-| `nasd/files.go`, `web/files.html` | เว็บแอปไฟล์สำหรับผู้ใช้ |
+| `nasd/files.go`, `web/files.html` | หน้าไฟล์สำหรับผู้ใช้ |
 | `nasd/https.go`, `webapp.go`, `push.go`, `web/sw.js` | แอปบนมือถือ: ใบรับรอง, เซสชันถาวร, Web Push |
 | `nasd/install.go`, `web/install.html`, `build/grub-iso.cfg` | ตัวติดตั้งแบบ ISO |
 | `nasd/web.go`, `web/index.html` | API และหน้าผู้ดูแล |

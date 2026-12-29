@@ -156,8 +156,8 @@ func (p *Pool) open(uuid string, wait time.Duration) error {
 	target, resuming := m[0] // devid 0 is a new disk that was still being copied to when the power failed
 	delete(m, 0)
 	if len(m) == 0 {
-		p.set("missing", "The pool's disks can't be found. Check the cables and reboot")
-		return errors.New("The pool's disks can't be found")
+		p.set("missing", "The storage disks can't be found. Check the cables and reboot")
+		return errors.New("The storage disks can't be found")
 	}
 	var dev string
 	for _, d := range m {
@@ -184,7 +184,7 @@ func (p *Pool) open(uuid string, wait time.Duration) error {
 		opts = strings.TrimPrefix(opts+",nodiscard", ",") // discard would give the reserved space back to the machine
 	}
 	if err := mount(dev, dataDir, "btrfs", flags, opts); err != nil {
-		p.set("error", "Can't open the pool: "+err.Error())
+		p.set("error", "Can't open the storage: "+err.Error())
 		return err
 	}
 	p.mu.Lock()
@@ -290,7 +290,7 @@ func (p *Pool) remount(extra uintptr) error {
 func (p *Pool) replace(name string) error {
 	uuid, state, _ := p.get()
 	if state != "degraded" {
-		return errors.New("The pool isn't in a state where a disk needs replacing")
+		return errors.New("The storage isn't in a state where a disk needs replacing")
 	}
 	missing, _ := missingDevs(uuid)
 	if len(missing) == 0 {
@@ -300,7 +300,7 @@ func (p *Pool) replace(name string) error {
 		return errors.New("There is no copy to write to the new disk")
 	}
 	if err := p.remount(0); err != nil {
-		return fmt.Errorf("Can't open the pool for writing: %w", err)
+		return fmt.Errorf("Can't open the storage for writing: %w", err)
 	}
 	if strings.Contains(balanceStatus(), "Balance on") { // finish the conversion after getting the new disk
 		if err := run(10*time.Minute, "/bin/btrfs", "balance", "cancel", dataDir); err != nil {

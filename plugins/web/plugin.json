@@ -1,5 +1,5 @@
 {
- "api": 1, "id": "web", "name": "Web hosting", "version": "1.2.0", "arch": "amd64", "license": "MIT",
+ "api": 1, "id": "web", "name": "Web hosting", "version": "1.2.1", "arch": "amd64", "license": "MIT",
  "description": "Serves a ready-made website (HTML, CSS, JavaScript, images) from the chosen share. Put files in the share and the website changes right away",
  "exec": ["bin/web"], "memory_mb": 64,
  "web": {"port": 8080, "auth": "none", "public": true, "open": "Open website"},
@@ -9,15 +9,15 @@
  ],
  "i18n": {"th": {
   "Web hosting": "โฮสต์เว็บ",
-  "Serves a ready-made website (HTML, CSS, JavaScript, images) from the chosen share. Put files in the share and the website changes right away": "เปิดเว็บสำเร็จรูป (HTML, CSS, JavaScript, รูป) จากแชร์ที่เลือก วางไฟล์ลงแชร์แล้วเว็บเปลี่ยนทันที",
+  "Serves a ready-made website (HTML, CSS, JavaScript, images) from the chosen share. Put files in the share and the website changes right away": "เปิดเว็บแบบ static (HTML, CSS, JavaScript, รูป) จากแชร์ที่เลือก วางไฟล์ลงแชร์แล้วเว็บเปลี่ยนทันที",
   "Open website": "เปิดเว็บ",
   "Share with the website files": "แชร์ที่เก็บไฟล์เว็บ",
-  "Every file in this share can be opened without signing in. Use a separate share only for the website": "ทุกไฟล์ในแชร์นี้จะเปิดดูได้โดยไม่ต้องเข้าสู่ระบบ ใช้แชร์แยกสำหรับเว็บเท่านั้น",
+  "Every file in this share can be opened without signing in. Use a separate share only for the website": "ใครก็เปิดทุกไฟล์ในแชร์นี้ได้โดยไม่ต้องเข้าสู่ระบบ จึงควรแยกแชร์ไว้สำหรับเว็บโดยเฉพาะ",
   "Single-page app (React, Vue)": "เว็บแบบหน้าเดียว (React, Vue)",
-  "Addresses without a real file open index.html": "เปิดที่อยู่ที่ไม่มีไฟล์จริงแล้วให้ไปที่ index.html",
+  "Addresses without a real file open index.html": "ที่อยู่ที่ไม่มีไฟล์จริงจะเปิด index.html แทน",
   "Read-only": "อ่านได้อย่างเดียว",
   "Page not found": "ไม่พบหน้านี้",
-  "Serving the website from the share {0}": "เปิดเว็บจากแชร์ {0}",
+  "Serving the website from the share {0}": "กำลังเปิดเว็บจากแชร์ {0}",
   "The website is ready": "เว็บพร้อมแล้ว",
   "Put a file named index.html in the chosen share, then open this page again": "วางไฟล์ index.html ลงในแชร์ที่เลือกไว้ แล้วเปิดหน้านี้ใหม่"
  }}

@@ -159,7 +159,7 @@ func (a *App) useFile(path string, gb uint64) error {
 	c, size := a.config(), int64(gb)*1e9/4096*4096
 	_, state, up := a.pool.get()
 	if up && (c.File == "" || state != "ok") {
-		return errors.New("A pool is already in use")
+		return errors.New("Storage is already in use")
 	}
 	places := hostPlaces()
 	if up {
