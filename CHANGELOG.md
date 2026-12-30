@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.16.0
+- **Name your NAS** in any language. It shows on the web pages, in the app and in notifications. A name with only a-z, 0-9, spaces and - is also given to your router. The name in VPN stays, so links and installed apps keep working
+- **Everyone chooses their own look** in the app: seven colors, and always light or always dark. It stays on that device and nobody else sees it
+- **Themes** you can add from a CSS file or write yourself, and turn on and off one by one. If one breaks the page, press and hold the app icon → "Turn off all themes", or open `/?plain`
+- **See files as a grid** with bigger pictures
+- On the admin page, each admin device can have two columns on a big screen, and its own order of sections. A hidden section comes back while it has a warning
+
+[The guide](docs/GUIDE.md#name-and-look) has an example theme. Until you change something, the pages look as before. The plugins didn't change.
+
+Settings, users and files stay as they were, and you can go back to 0.14.3. If you change settings there, the name is lost. Version 0.15.0 was never published. If you tried it, choose the look again, because it was kept on the NAS then.
+
 ## 0.14.3
 - Clearer wording on the web pages, in notifications, plugins, the Linux installer and the documentation. Most of the changes are in Thai. Nothing works differently
 - All seven plugins have new versions in which only the text changed: Web hosting 1.2.1, WebDAV 1.2.2, Offsite backup 1.1.2, Mac backup 1.1.2, Docker 1.1.2, Media for TVs 1.1.1 and File sync 1.1.1

@@ -18,6 +18,7 @@ Inside is a Linux kernel and one Go program running as PID 1, with Btrfs, SMB (k
 - Sends files to others with temporary links that expire by themselves. Each share can have a space limit
 - Hosts a website from the NAS and gives you a link anyone can open (off by default)
 - Has a file page for computers and phones, with previews, uploads and drag to move. You can install it as an app (PWA) that sends notifications
+- Lets you name the NAS. Everyone can choose their own colors and themes in the app, or write a theme
 - Has a terminal on the admin page with more than 100 commands for files, disks and the network
 - Tells you about new versions and updates with one button, from signed files. If a new version doesn't work fully, the old one comes back by itself
 - Keeps an encrypted backup of its settings on the data disks, so you can restore everything if the USB drive fails

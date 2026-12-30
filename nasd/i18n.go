@@ -273,7 +273,7 @@ func webPage(name string, page []byte, lang string) []byte {
 		dict = map[string]string{}
 	}
 	js := func(v any) string { b, _ := json.Marshal(v); return string(b) }
-	s := strings.Replace(string(page), "/*i18n*/", "const LANG="+js(lang)+",LOCALE="+js(l.Locale)+",LANGS="+js(names)+",L="+js(dict)+pageScript, 1)
+	s := strings.Replace(string(page), "/*i18n*/", "const /*name*/LANG="+js(lang)+",LOCALE="+js(l.Locale)+",LANGS="+js(names)+",L="+js(dict)+pageScript, 1)
 	s = pageTextRe.ReplaceAllStringFunc(s, func(m string) string {
 		en := m[len("{{t:") : len(m)-2]
 		if out := dict[en]; out != "" {

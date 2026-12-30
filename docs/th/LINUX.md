@@ -24,7 +24,7 @@ branch `installer` มีแค่ตัวติดตั้งสำเร็�
 ถ้าไม่ใช้ git ให้ดาวน์โหลด `tinynas-*-linux.run` จากหน้า [Releases](../../../../releases) แล้วรันในโฟลเดอร์ที่เก็บไฟล์ไว้
 
 ```bash
-sudo sh tinynas-0.14.3-linux.run
+sudo sh tinynas-0.16.0-linux.run
 ```
 
 เมื่อติดตั้งเสร็จ

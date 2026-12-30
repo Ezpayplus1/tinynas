@@ -11,6 +11,54 @@ TinyNAS starts in English. Thai is included.
 
 Names of files, folders and shares never change with the language.
 
+## Name and look
+**Name.** The admin sets it for everyone, on the admin page under "This NAS". Use any language, up to 30 characters. It shows on the web pages, in the app and at the start of notifications. If it has up to 15 characters and only a-z, 0-9, spaces and -, the router sees it too: `My NAS` becomes `my-nas`. Opening `http://my-nas` or `\\my-nas` works only if your router gives out names for the devices at home. If it doesn't, keep using the IP. The names in VPN and on public links don't change. On an existing Linux, the name of the machine doesn't change either.
+
+An app that is already installed may keep the old name on the phone until you install it again.
+
+**Look.** Everyone chooses their own. In the app or on the file page, tap the account button → "Look". On the admin page it is under "This NAS" → "Customize". Changes show at once and stay on that device, so nobody else sees them. If you use two devices, or both the home address and the VPN address, set it on each. People who share one browser share its look. You can choose:
+- One of seven colors, and a light or dark background, or the same as the device
+- Themes, each with its own on and off switch
+- On the admin page: two columns on a big screen, which sections to show, and in what order. A hidden section comes back while it has a warning. "This NAS" can't be hidden
+- Files as a grid with bigger pictures, with the button next to the sort menu
+
+The terminal, the installer, plugin pages and share links stay as they are.
+
+### Themes
+A theme is a CSS file of up to 200 KB. Open one with "Add a theme", or tap "Write a theme" to start from an example. Several can be on together, and the lower one in the list wins. Adding a file with the same name replaces the old theme. The name comes from `@name` in the file, or else from the file name.
+
+This example changes the colors for light and dark, and makes the corners almost square:
+
+```css
+/* @name Square */
+:root { --bg: #fdf6e3; --card: #fffbf0; --ink: #3b3a36; --dim: #6b6759; --line: #e4dcc4; --go: #8a5a00 }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #17191f; --card: #20232b; --ink: #e8e6df; --dim: #a5a29a; --line: #353945; --go: #e0b050 }
+}
+section, dialog, button, ul.grid li { border-radius: 2px }
+h1 { font-family: Georgia, serif }
+```
+
+| Name | Used for |
+|---|---|
+| `--bg` | The page background and input fields |
+| `--card` | Boxes, and the text on colored buttons |
+| `--ink`, `--dim` | Text, and less important text |
+| `--line` | Borders |
+| `--go` | Main buttons, links and marks |
+| `--bad`, `--badbg` | Warnings: text and background |
+
+Pictures must be inside the CSS as `data:` URLs. Fonts and files from other websites are blocked. A theme can hide or cover anything on the page, so only use one you wrote or trust.
+
+Themes made for Discord or other apps won't work, because their pages are built differently. Only CSS works. Scripts would be able to read your files, so they aren't supported.
+
+When you turn on a theme, the browser asks whether to keep it. Choose Cancel if something is missing, and the theme turns off. If a theme causes trouble later, turn all of them off:
+- Android and computers: press and hold (or right-click) the app icon → "Turn off all themes"
+- In a browser: open the NAS address followed by `/?plain`
+- iPhone: delete the app and add it again
+
+Your themes stay in the list, except when you delete the app. They aren't in the settings backup, so keep the files.
+
 ## Install as a phone app and get notifications
 Phones only allow installed apps and notifications for pages with a real certificate, so the app uses the name `tinynas.<network name>.ts.net`, which only opens over Tailscale.
 

@@ -33,7 +33,7 @@ func smbRoot() string {
 func smbConf(c Config) string {
 	var b strings.Builder
 	b.WriteString(`[global]
-	netbios name = TINYNAS
+	netbios name = ` + strings.ToUpper(lanName(c.Name)) + `
 	server string = TinyNAS
 	workgroup = WORKGROUP
 	map to guest = never

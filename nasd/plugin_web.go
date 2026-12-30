@@ -163,7 +163,7 @@ func (a *App) pluginHandler(p installed, sock string) http.Handler {
 		},
 	}
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hostOK(r.Host, a.vpn.status().Name) {
+		if !a.hostOK(r.Host) {
 			failIn(w, a.lang(r), "Invalid host", http.StatusForbidden)
 			return
 		}

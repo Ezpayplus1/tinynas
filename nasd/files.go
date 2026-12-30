@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -505,7 +507,8 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /app.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Write(webPage("manifest", manifestJSON, pageLang(w)))
+		name, _ := json.Marshal(a.config().name())
+		w.Write(bytes.ReplaceAll(webPage("manifest", manifestJSON, pageLang(w)), []byte(`"TinyNAS"`), name))
 	})
 	page("/icon-180.png", "image/png", icon180)
 	page("/icon-192.png", "image/png", icon192)
@@ -518,7 +521,7 @@ func (a *App) fileRoutes(m *http.ServeMux) {
 	})
 	m.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if !a.toHTTPS(w, r) {
-			servePage(w, "files", filesHTML, "; img-src 'self' data:; media-src 'self'; manifest-src 'self'; worker-src 'self'")
+			a.servePage(w, "files", filesHTML, "; img-src 'self' data:; media-src 'self'; manifest-src 'self'; worker-src 'self'")
 		}
 	})
 

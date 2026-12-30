@@ -24,7 +24,7 @@ The `installer` branch only holds the ready-made installer of the latest version
 Without git: download `tinynas-*-linux.run` from [Releases](../../../releases) and run it in the folder where you saved it.
 
 ```bash
-sudo sh tinynas-0.14.3-linux.run
+sudo sh tinynas-0.16.0-linux.run
 ```
 
 After installing

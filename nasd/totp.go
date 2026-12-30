@@ -141,6 +141,7 @@ func (a *App) saveOnly(edit func(*Config) error) error {
 	a.mu.Lock()
 	a.cfg = c
 	a.mu.Unlock()
+	nasName.Store(&c.Name)
 	return nil
 }
 
