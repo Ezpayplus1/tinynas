@@ -86,6 +86,7 @@ type Config struct {
 	Watch     string       `json:"watch,omitempty"` // URL of the service that watches whether the NAS is alive, see heartbeat.go
 	UPS       UPSConfig    `json:"ups,omitzero"`
 	Links     LinkConfig   `json:"links,omitzero"`
+	Name      string       `json:"name,omitempty"`     // empty = TinyNAS
 	Lang      string       `json:"lang,omitempty"`     // empty = English, see i18n.go
 	NoCheck   bool         `json:"no_check,omitempty"` // don't look for new versions
 }

@@ -21,6 +21,8 @@ dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);co
 .qr{display:block;width:200px;max-width:100%;image-rendering:pixelated;background:#fff;padding:8px;border-radius:8px}a{color:var(--go)}ul{margin:6px 0;padding-left:22px}pre{max-height:50vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:10px;border-radius:7px;font-size:13px}select{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}.files{max-height:45vh;overflow:auto;margin:8px 0}.mark{color:var(--go);font-size:14px}button.link{border:0;padding:0;color:var(--go);text-align:left}
 @media(max-width:480px){.row>div{flex-basis:100%}}
 .lang{display:block;margin:0;text-align:center}.row .lang{text-align:right}.lang select{width:auto}
+@media(min-width:1000px){main.wide{max-width:1280px;columns:2;column-gap:14px}.wide header{column-span:all}.wide section{break-inside:avoid}.wide .row>div{min-width:120px}}
+input{accent-color:var(--go)}.dots{display:flex;flex-wrap:wrap;gap:0 18px;border:0;padding:0;margin:10px 0}.dots label{align-items:center}.dots i{width:18px;height:18px;border-radius:50%}textarea{font:13px/1.5 ui-monospace,monospace;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:inherit}summary{cursor:pointer;font-weight:600;padding:6px 0}h3{font-size:16px;margin:18px 0 4px}.theme .pick{flex:1;min-width:0;margin:0;overflow-wrap:anywhere}
 </style></head><body><main id="app"></main><dialog id="dlg"></dialog>
 <script>
 /*i18n*/
@@ -31,6 +33,7 @@ async function api(path,body){let r;try{r=await fetch('/api/'+path,body?{method:
  const j=await r.json().catch(()=>({error:T('Unexpected response')}));if(r.status===401){start();throw Error(T('Please sign in'))}if(!r.ok)throw Error(j.error);return j}
 const size=n=>{const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1000&&i<4){n/=1000;i++}return n.toFixed(n<10&&i?1:0)+' '+u[i]};
 const diskName=d=>[h('b',{},d.name),' ',size(d.size),h('div',{class:'dim'},[d.model,d.serial&&'S/N '+d.serial].filter(Boolean).join(' · ')||T('unknown version'))];
+/*look.js*/
 let timer,S,qrOpen=false;
 const port=()=>S.host&&S.host.http!==80?':'+S.host.http:'';
 
@@ -47,12 +50,13 @@ const confirmBox=(title,text,okText,path,body)=>form(title,h('p',{},text),okText
 // each browser remembers its own choice. onpick also saves it as the language of the NAS
 const langPick=onpick=>h('label',{class:'lang'},'🌐 ',h('select',{'aria-label':'Language',onchange:async e=>{try{if(onpick)await onpick(e.target.value);setLang(e.target.value)}catch(x){alert(x.message)}}},Object.entries(LANGS).map(([k,v])=>h('option',{value:k,selected:k===LANG},v))));
 async function start(){clearTimeout(timer);let s;try{s=await api('state')}catch{s={fatal:T('Can\'t reach the NAS. Trying again…')}}
+ if(!s.auth)app.className='';
  if(s.fatal){app.replaceChildren(h('section',{},h('h2',{},'TinyNAS'),h('p',{},s.fatal)));timer=setTimeout(start,3000);return}
  if(closeOnReturn){if(dlg.open&&(s.auth||s.setup)){timer=setTimeout(start,2000);return} // Still the old one that is about to stop. The new one doesn't know this sign-in
   closeOnReturn=false;dlg.close()}
  if(s.auth)return refresh();
  if(s.setup)form(T('Set the admin password'),[h('p',{class:'dim'},T('You will use it to open this page from now on')),newPw()],T('Get started'),f=>api('setup',{password:samePw(f)}),{cancel:false,target:app}),app.append(h('section',{},h('h2',{},T('Used TinyNAS before?')),h('p',{class:'dim'},T('If you have a settings backup, or the old data disks are connected, you can bring back your users, shares and VPN')),h('div',{class:'end'},h('button',{onclick:()=>restoreForm(true)},T('Restore settings')))));
- else form(T('TinyNAS for admins'),[h('p',{class:'dim'},T('Have a user name and want to open files? '),h('a',{href:'/'},T('Go here'))),field(T('Admin password'),'pw','password',{autocomplete:'current-password'}),s.totp&&codeField()],T('Sign in'),f=>api('login',{password:f.pw.value,code:s.totp?f.code.value:''}),{cancel:false,target:app});
+ else form(T`${NAS} for admins`,[h('p',{class:'dim'},T('Have a user name and want to open files? '),h('a',{href:'/'},T('Go here'))),field(T('Admin password'),'pw','password',{autocomplete:'current-password'}),s.totp&&codeField()],T('Sign in'),f=>api('login',{password:f.pw.value,code:s.totp?f.code.value:''}),{cancel:false,target:app});
  app.append(langPick())}
 const codeField=()=>field(T('Code from your authenticator app, or a recovery code'),'code','text',{autocomplete:'one-time-code',autocapitalize:'characters',spellcheck:false});
 // Used on a new machine without a password, and from the admin page
@@ -285,9 +289,8 @@ function placeForm(){const ps=S.host.places,box=h('div',{}),fit=()=>box.replaceC
 function growForm(){const now=Math.round(S.disks.find(d=>d.use==='pool').size/1e9),max=now+growRoom();form(T('Add space'),[h('p',{class:'dim'},T`${now} GB now. You can keep working while it grows`),gbField(max,now+1)],T('Make larger'),f=>api('pool/file',{size:+f.gb.value}))}
 const states={none:T('No storage yet'),opening:T('Opening the disks…'),ok:T('Normal'),degraded:T('Disk missing'),readonly:T('Writing stopped'),rebuilding:T('Copying to the new disk'),missing:T('Disks not found'),error:T('Error')};
 function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,ip=S.ips[0]||location.hostname,found=Object.entries(S.found);
- app.replaceChildren(
- h('header',{},h('h1',{},'TinyNAS'),h('a',{href:'/'},T('Open files')),h('span',{},T`Memory ${size(S.mem_used)} / ${size(S.mem_total)}`),h('span',{},T`Up ${Math.floor(S.uptime/3600)} h ${Math.floor(S.uptime%3600/60)} min`)),
- h('section',{},h('h2',{},T('Storage')),
+ const box={},top=h('header',{},h('h1',{},NAS),h('a',{href:'/'},T('Open files')),h('span',{},T`Memory ${size(S.mem_used)} / ${size(S.mem_total)}`),h('span',{},T`Up ${Math.floor(S.uptime/3600)} h ${Math.floor(S.uptime%3600/60)} min`));
+ box.storage=h('section',{},h('h2',{},T('Storage')),
   mounted?[h('div',{},T`${size(p.total-p.free)} of ${size(p.total)} · ${S.host&&S.host.file?T`Inside the file ${S.host.file}, no copies`:raidName(p.raid||'single',S.disks.filter(d=>d.use==='pool').length)}`),h('div',{class:'bar'},h('i',{style:'width:'+Math.max(1,100*(1-p.free/p.total))+'%'}))]:h('p',{class:'dim'},states[p.state]),
   p.state==='rebuilding'&&h('p',{},states.rebuilding+' '+(p.progress||'')),
   p.busy&&h('p',{role:'status'},T`Rearranging data for the chosen RAID, ${p.progress||''}. You can keep working as usual`),
@@ -301,21 +304,32 @@ function draw(){const p=S.pool,free=S.disks.filter(d=>!d.use),mounted=p.total>0,
    !mounted&&p.state!=='opening'&&[found.map(([id,l])=>h('button',{onclick:()=>form(T('Use existing data'),h('p',{},T`Opens ${l} found on the disks without erasing anything. Then add shares with the old folder names to see the files`),T('Turn on'),()=>api('pool/import',{uuid:id}))},T`Use existing ${l}`)),
     free.length>0&&h('button',{class:'go',onclick:()=>raidForm(free)},S.host?T('Use whole empty disks'):T('Create storage')),
     S.host&&!S.host.file&&S.host.places.length>0&&h('button',{class:free.length?'':'go',onclick:placeForm},T('Use free space on this machine'))],
-   mounted&&S.host&&S.host.file&&h('button',{disabled:!growRoom(),onclick:growForm},T('Add space')))),
- h('section',{},h('h2',{},T('Shares')),S.host&&S.host.smb&&h('div',{class:'warn'},S.host.smb),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+whoText(s)),s.limit>0&&h('div',{class:!s.busy&&s.used>s.limit*.95?'warn':'dim'},s.busy?T`Preparing the ${size(s.limit)} limit. Not active yet`:T`${size(s.used)} of ${size(s.limit)} used`)),
+   mounted&&S.host&&S.host.file&&h('button',{disabled:!growRoom(),onclick:growForm},T('Add space'))));
+ box.shares=h('section',{},h('h2',{},T('Shares')),S.host&&S.host.smb&&h('div',{class:'warn'},S.host.smb),S.shares.map(s=>h('div',{class:'row'},h('div',{},h('b',{},s.name),h('div',{class:'dim'},'\\\\'+ip+'\\'+s.name+' · '+whoText(s)),s.limit>0&&h('div',{class:!s.busy&&s.used>s.limit*.95?'warn':'dim'},s.busy?T`Preparing the ${size(s.limit)} limit. Not active yet`:T`${size(s.used)} of ${size(s.limit)} used`)),
    h('button',{onclick:()=>shareForm(s)},T('Access')),h('button',{class:'bad',onclick:()=>confirmBox(T`Stop sharing ${s.name}?`,T('Files stay on the disks. Add a share with the same name to open it again. Connected people are disconnected for a moment'),T('Stop sharing'),'share/delete',{name:s.name})},T('Stop sharing')))),
   S.host&&S.shares.length>0&&h('p',{class:'dim'},T`On this Linux machine itself, open smb://localhost. The files are in ${S.host.dir}`),
   !S.shares.length&&h('p',{class:'dim'},!mounted?T('Create storage first'):S.users.length?T('No shares yet'):T('Add a user first, then add a share')),
-  h('div',{class:'end'},h('button',{class:'go',disabled:!mounted||p.state==='degraded',onclick:()=>shareForm()},T('Add share')))),
- snapBox(), linksBox(), vpnBox(), appBox(), pluginBox(), notifyBox(),
- h('section',{},h('h2',{},T('Users')),S.users.map(({name:u,vpn})=>h('div',{class:'row'},h('div',{},h('b',{},u),h('div',{class:'dim'},vpn?T('At home and over VPN'):T('At home only'))),h('button',{onclick:()=>confirmBox(vpn?T`Turn off VPN for ${u}?`:T`Turn on VPN for ${u}?`,vpn?T`${u} will only be able to open files at home. Connected people are disconnected for a moment`:T`${u} will be able to open files from anywhere over VPN, with the same password`,vpn?T('Turn off VPN'):T('Turn on VPN'),'user/vpn',{name:u,enabled:!vpn})},vpn?T('Turn off VPN'):T('Turn on VPN')),h('button',{onclick:()=>userForm(u)},T('Change password')),h('button',{class:'bad',onclick:()=>confirmBox(T`Delete user ${u}?`,T('Files in shares are not deleted'),T('Delete user'),'user/delete',{name:u})},T('Delete')))),
-  h('div',{class:'end'},h('button',{class:'go',onclick:()=>userForm()},T('Add user')))),
- ...(S.host?[]:[netBox()]), updateBox(),
- h('section',{},h('h2',{},T('This NAS')),h('div',{class:'row'},h('div',{},T('Language'),h('div',{class:'dim'},T('For this page, notifications and new visitors. Each person can choose their own on the files page'))),langPick(l=>api('lang',{lang:l}))),guardRows(),h('div',{class:'end',style:'justify-content:flex-start;flex-wrap:wrap;margin:12px 0 0'},
+  h('div',{class:'end'},h('button',{class:'go',disabled:!mounted||p.state==='degraded',onclick:()=>shareForm()},T('Add share'))));
+ Object.assign(box,{snaps:snapBox(),links:linksBox(),vpn:vpnBox(),app:appBox(),plugins:pluginBox(),notify:notifyBox(),update:updateBox()});if(!S.host)box.net=netBox();
+ box.users=h('section',{},h('h2',{},T('Users')),S.users.map(({name:u,vpn})=>h('div',{class:'row'},h('div',{},h('b',{},u),h('div',{class:'dim'},vpn?T('At home and over VPN'):T('At home only'))),h('button',{onclick:()=>confirmBox(vpn?T`Turn off VPN for ${u}?`:T`Turn on VPN for ${u}?`,vpn?T`${u} will only be able to open files at home. Connected people are disconnected for a moment`:T`${u} will be able to open files from anywhere over VPN, with the same password`,vpn?T('Turn off VPN'):T('Turn on VPN'),'user/vpn',{name:u,enabled:!vpn})},vpn?T('Turn off VPN'):T('Turn on VPN')),h('button',{onclick:()=>userForm(u)},T('Change password')),h('button',{class:'bad',onclick:()=>confirmBox(T`Delete user ${u}?`,T('Files in shares are not deleted'),T('Delete user'),'user/delete',{name:u})},T('Delete')))),
+  h('div',{class:'end'},h('button',{class:'go',onclick:()=>userForm()},T('Add user'))));
+ box.nas=h('section',{},h('h2',{},T('This NAS')),h('div',{class:'row'},h('div',{},T('Name'),h('div',{class:'dim'},S.host?NAS:T`${NAS} · on the home network: ${S.lan}`)),h('button',{onclick:nameForm},T('Change name'))),h('div',{class:'row'},h('div',{},T('Look'),h('div',{class:'dim'},T('Colors, sections, columns and themes, only for you on this device'))),h('button',{onclick:lookForm},T('Customize'))),h('div',{class:'row'},h('div',{},T('Language'),h('div',{class:'dim'},T('For this page, notifications and new visitors. Each person can choose their own on the files page'))),langPick(l=>api('lang',{lang:l}))),guardRows(),h('div',{class:'end',style:'justify-content:flex-start;flex-wrap:wrap;margin:12px 0 0'},
    h('button',{onclick:()=>{location.href='/admin/terminal'}},'Terminal'),
   !S.host&&h('button',{onclick:()=>confirmBox(T('Shut down?'),T('All connections will be dropped'),T('Shut down'),'power',{action:'off'})},T('Shut down')),
   S.host?h('button',{onclick:()=>confirmBox(T('Restart TinyNAS?'),T('Connections to the NAS drop for a moment. This Linux machine does not reboot'),T('Restart'),'power',{action:'reboot'})},T('Restart TinyNAS')):h('button',{onclick:()=>confirmBox(T('Reboot?'),T('All connections will drop for a moment'),T('Reboot'),'power',{action:'reboot'})},T('Reboot')),
   h('button',{onclick:()=>form(T('Change admin password'),[field(T('Old password'),'old','password',{autocomplete:'current-password'}),newPw(T('New password (at least 8 characters)'))],T('Change'),f=>api('admin',{old:f.old.value,password:samePw(f)}))},T('Change admin password')),
-  h('button',{onclick:()=>api('logout',{}).then(start)},T('Sign out'))),h('p',{class:'dim'},'TinyNAS '+S.version+' · '+[...S.ips,...S.ips6].join(', '))))}
+  h('button',{onclick:()=>api('logout',{}).then(start)},T('Sign out'))),h('p',{class:'dim'},'TinyNAS '+S.version+' · '+[...S.ips,...S.ips6].join(', ')));
+ app.className=LOOK.wide?'wide':'';app.replaceChildren(top,...sections().filter(([k])=>box[k]&&(!LOOK.hidden.includes(k)||box[k].querySelector('.warn'))).map(([k])=>box[k]))}
+
+// ---- the name, and the order of the sections ----
+const sectionNames={storage:T('Storage'),shares:T('Shares'),snaps:T('Restore deleted or changed files'),links:T('Share links'),vpn:T('Access from anywhere (VPN)'),app:T('Phone app'),plugins:T('Plugins'),notify:T('Notifications'),users:T('Users'),net:T('Network'),update:T('System version'),nas:T('This NAS')};
+function sections(){const all=Object.keys(sectionNames);return[...LOOK.order.filter(k=>sectionNames[k]),...all.filter(k=>!LOOK.order.includes(k))].map(k=>[k,sectionNames[k]])}
+function nameForm(){form(T('Name of this NAS'),[h('label',{},T('Name'),h('input',{name:'name',required:true,maxLength:30,value:NAS,autocomplete:'off'})),h('p',{class:'dim'},T('Shown on the web pages, in the app and in notifications. Any language works')),!S.host&&h('p',{class:'dim'},T('A name of up to 15 characters with only a-z, 0-9, spaces and - is also used on the home network')),h('p',{class:'dim'},T('The name in VPN stays the same, so links and installed apps keep working'))],T('Save'),async f=>{await api('name',{name:f.name.value});location.reload()})}
+// Shown in the look dialog of this page only
+function lookExtra(){const list=sections().filter(([k])=>k!=='net'||!S.host),rows=h('div',{}),save=()=>{LOOK.order=list.map(([k])=>k);keepLook();draw()};
+ const move=(i,d)=>{[list[i],list[i+d]]=[list[i+d],list[i]];save();show();const b=rows.children[i+d].querySelectorAll('button');(b[d<0?0:1].disabled?b[d<0?1:0]:b[d<0?0:1]).focus()};
+ const show=()=>rows.replaceChildren(...list.map(([k,t],i)=>h('div',{class:'row',style:'flex-wrap:nowrap'},h('label',{class:'pick',style:'flex:1;margin:0'},h('input',{type:'checkbox',checked:!LOOK.hidden.includes(k),disabled:k==='nas',onchange:e=>{LOOK.hidden=LOOK.hidden.filter(x=>x!==k);if(!e.target.checked)LOOK.hidden.push(k);save()}}),t),h('button',{type:'button',disabled:!i,'aria-label':T`Move ${t} up`,onclick:()=>move(i,-1)},'↑'),h('button',{type:'button',disabled:i===list.length-1,'aria-label':T`Move ${t} down`,onclick:()=>move(i,1)},'↓'))));
+ show();return[h('label',{class:'pick'},h('input',{type:'checkbox',name:'wide',checked:LOOK.wide,onchange:e=>{LOOK.wide=e.target.checked;keepLook();draw()}}),T('Two columns on this page on a big screen')),
+  h('details',{},h('summary',{},T('Sections on this page')),h('p',{class:'dim'},T('Hidden sections come back while they have a warning')),rows)]}
 start();
 </script></body></html>

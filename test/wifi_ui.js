@@ -15,7 +15,7 @@ const [url, pw, key, shots] = process.argv.slice(2);
     await net.selectOption({label: (await net.locator('option').allTextContents()).find(t => t.startsWith('cafe open'))}); if (await dlg.locator('input[name=pw]').isVisible()) throw Error('an open network shouldn\'t ask for a password');
     await net.selectOption(''); await dlg.locator('input[name=ssid]').waitFor(); await dlg.locator('input[name=open]').check(); if (await dlg.locator('input[name=pw]').isVisible()) throw Error('it still asks after no password is ticked'); await dlg.locator('input[name=open]').uncheck(); await shot('w3-hidden-name');
     await dlg.locator('input[name=ssid]').fill('บ้าน Test'); await dlg.locator('input[name=pw]').fill(key); await dlg.getByRole('button', {name: 'Connect'}).click(); await dlg.waitFor({state: 'hidden'});
-    await p.getByText('Connected · ').waitFor(); await p.getByText('Paused, because the cable').waitFor(); step('a typed name connects, and it says it is paused for the cable'); await p.getByRole('heading', {name: 'Network'}).scrollIntoViewIfNeeded(); await shot('w4-connected');
+    await p.getByText('Connected · ').first().waitFor(); await p.getByText('Paused, because the cable').waitFor(); step('a typed name connects, and it says it is paused for the cable'); await p.getByRole('heading', {name: 'Network'}).scrollIntoViewIfNeeded(); await shot('w4-connected');
     if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error('the page is wider than a phone screen');
     if (/(^|\n)(false|null|undefined)(\n|$)/.test(await p.locator('body').innerText())) throw Error('an internal value leaked onto the page');
     if (errors.length) throw Error(errors.join('\n')); await b.close();

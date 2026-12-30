@@ -89,6 +89,7 @@ func TestPagesTranslated(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			b = withLook(b)
 			if hasThai(string(b)) {
 				t.Errorf("%s contains Thai text", file)
 			}

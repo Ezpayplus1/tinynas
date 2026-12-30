@@ -185,6 +185,7 @@ func (a *App) boot() {
 		go a.wifi.run(context.Background())
 	}
 	a.app.load(bootDir)
+	nasName.Store(&c.Name)
 	a.net.set(c.Net)
 	a.mu.Lock()
 	a.cfg, a.bootDisk, a.fatal = c, disk, ""
@@ -323,7 +324,7 @@ type req struct {
 }
 
 // hostOK stops other websites from controlling this machine with DNS rebinding
-func hostOK(h, vpnName string) bool {
+func hostOK(h, vpnName string, lan ...string) bool {
 	if n, _, err := net.SplitHostPort(h); err == nil {
 		h = n
 	}
@@ -335,14 +336,14 @@ func hostOK(h, vpnName string) bool {
 		return true
 	}
 	name, suffix, _ := strings.Cut(h, ".")
-	return (name == "tinynas" || hosted != nil && (name == hostname() || name == "localhost")) && slices.Contains([]string{"", "local", "lan", "home", "home.arpa", "localdomain", "internal"}, suffix)
+	return (name == "tinynas" || slices.Contains(lan, name) || hosted != nil && (name == hostname() || name == "localhost")) && slices.Contains([]string{"", "local", "lan", "home", "home.arpa", "localdomain", "internal"}, suffix)
 }
 
 func (a *App) handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
 		if !a.toHTTPS(w, r) {
-			servePage(w, "index", indexHTML, "; img-src data:")
+			a.servePage(w, "index", indexHTML, "; img-src data:")
 		}
 	})
 	a.fileRoutes(m)
@@ -383,6 +384,7 @@ func (a *App) handler() http.Handler {
 	a.updateRoutes(m, post, locked)
 	a.pluginRoutes(m, post, locked)
 	a.terminalRoutes(m)
+	a.lookRoutes(post, locked)
 	a.backupRoutes(m)
 	a.linkRoutes(m, post, locked)
 	a.releaseRoutes(post, locked)
@@ -621,14 +623,23 @@ func decodeLimit[T any](w http.ResponseWriter, r *http.Request, limit int64) (q 
 }
 
 func servePage(w http.ResponseWriter, name string, page []byte, csp string) {
+	sendPage(w, webPage(name, page, pageLang(w)), csp)
+}
+
+// servePage of the running NAS has its name
+func (a *App) servePage(w http.ResponseWriter, name string, page []byte, csp string) {
+	sendPage(w, a.config().dress(webPage(name, page, pageLang(w))), csp)
+}
+
+func sendPage(w http.ResponseWriter, page []byte, csp string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'"+csp)
-	w.Write(webPage(name, page, pageLang(w)))
+	w.Write(page)
 }
 
 func (a *App) guard(m http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !hostOK(r.Host, a.vpn.status().Name) {
+		if !a.hostOK(r.Host) {
 			fail(w, "Invalid host", http.StatusForbidden)
 			return
 		}
@@ -863,7 +874,7 @@ func (a *App) status(lang string) map[string]any {
 	return map[string]any{"host": a.hostStatus(c), "version": version, "ips": append([]string{}, myIPs()...), "ips6": append([]string{}, myIP6s()...), "uptime": upSec, "mem_used": used, "mem_total": total,
 		"pool": a.pool.status(), "disks": disks, "found": found, "users": users, "vpn": a.vpn.status(),
 		"health": health, "scrub": a.scrub.status(), "snaps": snaps, "notify": notify, "shares": shares,
-		"app": map[string]any{"https": a.httpsStatus(), "devices": a.app.view()}, "net": a.netStatus(), "links": a.linkStatus(c), "release": a.release.status(c, lang), "ups": a.ups.status(c.UPS), "watch": a.heartbeat.view(c.Watch), "totp": map[string]any{"on": c.TOTP.on(), "codes": len(c.TOTP.Codes)}, "backup": len(c.Backup.Key) == 32, "update": a.updater.status(), "plugins": a.pluginViews(lang), "lang": okLang(c.Lang)}
+		"app": map[string]any{"https": a.httpsStatus(), "devices": a.app.view()}, "net": a.netStatus(), "links": a.linkStatus(c), "release": a.release.status(c, lang), "ups": a.ups.status(c.UPS), "watch": a.heartbeat.view(c.Watch), "totp": map[string]any{"on": c.TOTP.on(), "codes": len(c.TOTP.Codes)}, "backup": len(c.Backup.Key) == 32, "update": a.updater.status(), "plugins": a.pluginViews(lang), "lang": okLang(c.Lang), "lan": lanName(c.Name)}
 }
 
 // memory counts all real memory the system uses, including the kernel itself, which MemTotal leaves out

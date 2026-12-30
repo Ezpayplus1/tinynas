@@ -240,7 +240,7 @@ func (n *Network) serve(name string, changed func()) {
 		}
 		changed()
 		expire := time.Now().Add(l.Time)
-		renew := time.Now().Add(l.Time / 2)
+		renew, told := time.Now().Add(l.Time/2), lanNameNow()
 		for !stale() && (fixed || time.Now().Before(expire)) {
 			time.Sleep(time.Second)
 			if wired() != "" { // a cable was just connected
@@ -248,9 +248,10 @@ func (n *Network) serve(name string, changed func()) {
 				setIPv6(name, false)
 				break
 			}
-			if fixed || time.Now().Before(renew) {
+			if fixed || time.Now().Before(renew) && told == lanNameNow() { // a new name is told to the router at once
 				continue
 			}
+			told = lanNameNow()
 			xid := rand.Uint32()
 			got, err := dhcpExchange(name, dhcpPacket(dhcpRequest, xid, mac, l.IP, nil, nil), xid, mac, dhcpAck)
 			if err == nil && got.IP.Equal(l.IP) {

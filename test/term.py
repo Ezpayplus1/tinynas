@@ -108,7 +108,8 @@ def suites(ok, refuses, make, put, fetch, blob, until, PW, U):
         out = t.run("tail /dev/zero", 90); ok(t.code != 0 and v.get("status")["pool"]["state"] == "ok" and t.run("echo ยังอยู่") == "ยังอยู่", "a command that eats memory is stopped by itself, the NAS and the shell are still there")
         t.run("(sleep 1 &) ; (sleep 1 &)"); time.sleep(2.5); ok(not re.search(r"\s[ZX]\s", t.run("ps")), "no zombie processes left")
 
-        time.sleep(max(0, born + 40 - time.time())); ok(t.run("echo ยังต่ออยู่") == "ยังต่ออยู่", f"the same connection outlives the web server's time limit ({time.time() - born:.0f} seconds)")
+        while time.time() < born + 45 and not t.why: t.pull(born + 45)  # answers the NAS's check every 20 seconds, as a browser does
+        ok(t.run("echo ยังต่ออยู่") == "ยังต่ออยู่", f"the same connection outlives the web server's time limit ({time.time() - born:.0f} seconds)")
         t.type("sleep 8; echo เสร็จ > docs/done; echo ทำงานจนจบ\r"); time.sleep(1); t.close(); time.sleep(10)
         t = Term(v, PW); t.wait("\nทำงานจนจบ"); ok(t.run("cat docs/done") == "เสร็จ", "after the page is closed the command goes on, and the result shows when it is opened again")
         t2 = Term(v, PW); ok(t.closed() == "moved" and t2.run("echo ต่อ") == "ต่อ", "opened from another window, the old page is cut off")

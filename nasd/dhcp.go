@@ -37,7 +37,8 @@ func dhcpPacket(typ byte, xid uint32, mac net.HardwareAddr, ciaddr, want, server
 	copy(b[236:], dhcpCookie)
 	b = append(b, 53, 1, typ)
 	b = append(append(b, 61, 7, 1), mac...)
-	b = append(append(b, 12, 7), "tinynas"...)
+	host := lanNameNow()
+	b = append(append(b, 12, byte(len(host))), host...)
 	b = append(b, 55, 4, 1, 3, 6, 51)
 	if want != nil {
 		b = append(append(b, 50, 4), want.To4()...)

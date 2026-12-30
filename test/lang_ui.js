@@ -21,7 +21,7 @@ const close=async q=>{for(let i=0;i<4&&await q.locator('dialog[open]').count();i
 const walk=async(q,lang,where,skip,deep)=>{let n=await q.locator('button:visible:enabled').count(),opened=0;
  for(let i=0;i<n;i++){const l=q.locator('button:visible:enabled').nth(i),t=((await l.textContent().catch(()=>''))||await l.getAttribute('aria-label').catch(()=>'')||'').trim();if(!t||skip.test(t))continue;
   await l.click({timeout:5000}).catch(e=>{throw Error(`${where}: ${t}: ${e.message}`)});await q.waitForTimeout(250);await look(q,lang,where+' › '+t);
-  if(await q.locator('dialog[open]').count()){opened++;await q.waitForTimeout(150);for(const d of await q.locator('dialog[open] details:not([open])').all())await d.evaluate(e=>e.open=true);
+  if(await q.locator('dialog[open]').count()){opened++;await q.waitForTimeout(150);await q.locator('dialog[open] details').evaluateAll(l=>l.forEach(e=>e.open=true));
    for(const s of await q.locator('dialog[open] select').all()){if(!await s.isVisible()||await s.evaluate(e=>!!e.closest('.lang')))continue;const v=await s.inputValue(),os=await s.evaluate(e=>[...e.options].filter(o=>!o.disabled).map(o=>[o.value,o.textContent]));for(const[o,x]of os){await s.selectOption(o,{timeout:5000}).catch(e=>{throw Error(`${where} › ${t} › ${x}: ${e.message}`)});await look(q,lang,`${where} › ${t} › ${x}`)}await s.selectOption(v)}
    await look(q,lang,where+' › '+t);await shot(q,lang,`${where}-${String(i).padStart(2,'0')}`);
    if(deep)for(const u of (await q.locator('dialog[open] button:visible:enabled').allTextContents()).map(x=>x.trim()).filter(x=>x&&x!==t&&!skip.test(x))){await close(q);await l.click();await q.waitForTimeout(150);

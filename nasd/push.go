@@ -133,6 +133,7 @@ func sendPush(key *ecdsa.PrivateKey, d PushDevice, p pastAlert) error {
 	if err := checkEndpoint(d.Endpoint); err != nil {
 		return err
 	}
+	p.Title = signed(p.Title)
 	p.Text = cutRunes(p.Text, 600) // a Thai letter takes 3 bytes, and the services allow 4 KB
 	plain, err := json.Marshal(p)
 	if err != nil {

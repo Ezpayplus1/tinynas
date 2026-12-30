@@ -12,7 +12,7 @@ WPA_VER=2.11 WPA_SHA=9f1109e2aef8e591004bec8e9d8dd363be61c2edaf99f4cc14e35b74316
 RESTIC_VER=0.20.0 SYNCTHING_VER=2.2.0 DMS_VER=1.9.1
 MOBY_VER=29.10.2 CONTAINERD_VER=2.4.4 RUNC_VER=1.6.1 COMPOSE_VER=5.8.1 TINI_VER=0.19.0
 SAMBA_VER=4.25.4
-VERSION=${VERSION:-0.14.3}
+VERSION=${VERSION:-0.16.0}
 SIGN_KEY=${SIGN_KEY:-} # the publisher's private key file (build/sign.go). Without it everything still builds, but the files have no signature
 RELEASE_PUB=${RELEASE_PUB:-$ROOT/build/release.pub}
 TS_FEATURES=osrouter,nattraversal,udptransport,portmapper,gro,bakedroots,health,dnsresolvecache,unixsocketidentity,acme,serve,peerapiserver

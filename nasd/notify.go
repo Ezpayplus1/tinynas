@@ -47,7 +47,7 @@ func (c NotifyConfig) send(a Alert) error {
 	if a.Urgent {
 		prio, tag = 5, "rotating_light"
 	}
-	b, _ := json.Marshal(map[string]any{"topic": c.Topic, "title": a.Title, "message": a.Text, "priority": prio, "tags": []string{tag}})
+	b, _ := json.Marshal(map[string]any{"topic": c.Topic, "title": signed(a.Title), "message": a.Text, "priority": prio, "tags": []string{tag}})
 	h := http.Client{Timeout: 20 * time.Second}
 	r, err := h.Post(c.server(), "application/json", bytes.NewReader(b))
 	if err != nil {
