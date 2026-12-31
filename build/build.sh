@@ -438,6 +438,7 @@ dist() { # collects the files to publish in dist/v<version>/ from what is alread
   cp "$OUT/tinynas.update" "$d/tinynas-$VERSION.update"
   bash "$ROOT/build/mkvmware.sh" "$OUT/tinynas.img" "$d/tinynas-$VERSION-vmware.zip"
   cp "$OUT/tinynas-linux.run" "$d/tinynas-$VERSION-linux.run"
+  cp "$OUT/tinynas.iso" "$d/tinynas-$VERSION.iso"
   cp "$OUT"/plugins/*.tnp "$d/"; cp "$OUT/licenses.txt" "$d/licenses.txt"
   ubuntu_sources; cp "$OUT/ubuntu-sources.txt" "$d/"
   [ -z "$SIGN_KEY" ] || signer catalog "$SIGN_KEY" "$d" "$VERSION"

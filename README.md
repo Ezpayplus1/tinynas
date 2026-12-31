@@ -44,6 +44,7 @@ Each plugin runs in a sandbox. It only sees the shares you choose, has a memory 
 | Way | Good for | File |
 |---|---|---|
 | [Boot from USB](#boot-from-usb) | A machine that is only a NAS | `tinynas-*.img.gz` |
+| [ISO installer](#iso-installer) | A virtual machine, or a system on an internal disk | `tinynas-*.iso` |
 | [On an existing Linux](#on-an-existing-linux) | A machine that also does other things | `git clone` or `tinynas-*-linux.run` |
 
 ### On an existing Linux
@@ -71,6 +72,18 @@ You need an x86-64 PC, a USB drive of 128 MB or more, at least one data disk and
 6. Open your files: `http://<IP>` in a browser, `\\<IP>\share-name` on Windows, or `smb://<IP>/share-name` on a Mac
 
 To switch to Thai, use the 🌐 menu on the first page.
+
+### ISO installer
+
+Use this for a virtual machine, or to put the system on an internal disk instead of a USB drive. The system takes **a whole drive** (128 MB or more) that can't hold your files, so you need at least one more disk for them. A small one is best.
+
+1. Download `tinynas-*.iso` from [Releases](../../releases). Attach it to the virtual machine as a CD, or write it to a USB drive with balenaEtcher
+2. Turn off Secure Boot, give the machine at least 512 MB of memory and boot from the ISO. In a virtual machine, choose a SATA, NVMe or VirtIO disk and a bridged e1000e or VirtIO network card. VMware's own SCSI disks and vmxnet3 card don't work
+3. The screen shows an IP. Open `http://<IP>` from another device on your network, choose the drive for the system, type its name to confirm and install (**everything on that drive is erased**)
+4. Shut down, remove the ISO and turn the machine on again. If it doesn't start, choose the drive in the boot menu
+5. Go on from step 3 of [Boot from USB](#boot-from-usb)
+
+Until you finish, anyone on your network can open the installer page. It never erases a disk that holds TinyNAS data. Updates later work from the admin page as usual, so you don't need a new ISO.
 
 **To try it in VMware first**, download `tinynas-*-vmware.zip`, unzip it and open `TinyNAS.vmx`.
 

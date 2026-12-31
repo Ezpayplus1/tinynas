@@ -6,6 +6,7 @@
 - **Themes** you can add from a CSS file or write yourself, and turn on and off one by one. If one breaks the page, press and hold the app icon → "Turn off all themes", or open `/?plain`
 - **See files as a grid** with bigger pictures
 - On the admin page, each admin device can have two columns on a big screen, and its own order of sections. A hidden section comes back while it has a warning
+- **ISO installer** for virtual machines and for putting the system on an internal disk. See [Install](README.md#iso-installer)
 
 [The guide](docs/GUIDE.md#name-and-look) has an example theme. Until you change something, the pages look as before. The plugins didn't change.
 

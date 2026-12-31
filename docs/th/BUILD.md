@@ -23,7 +23,7 @@ bash build/build.sh nasd && bash build/build.sh image
 |---|---|
 | `tools`, `tailscale`, `nasd` | โปรแกรมแต่ละตัวในอิมเมจ |
 | `image` | `.img` และ `.update` ใช้ผลของคำสั่งแถวบน กับ `kernel` และ `extras` |
-| `iso` | ตัวติดตั้งแบบ ISO (ทดลอง) |
+| `iso` | ตัวติดตั้งแบบ ISO |
 | `linux` | ตัวติดตั้งบน Linux ที่มีอยู่แล้ว (`.run`) ใช้ผลของ `tools`, `tailscale`, `nasd`, `notices` |
 | `plugins` | ไฟล์ `.tnp` ทุกตัว |
 | `kernel`, `extras` | เคอร์เนล และชุดไดรเวอร์กับ Wi-Fi ที่แตกเมื่อใช้ |
@@ -98,7 +98,7 @@ python3 test/e2e.py access update plug
 | `wifi`, `wifisame` | `bash build/build.sh testwifi` ก่อน และ Node + Playwright |
 | `ipv6`, `ipv6linux` | `bash test/ubuntu.sh noble` และ `bash build/build.sh plugins` ก่อน |
 | `app`, `funnel`, `linuxfunnel`, `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` ก่อน |
-| `isocd`, `isousb` และแบบ `efi` | `bash build/build.sh iso` ก่อน |
+| `isocd`, `isousb`, แบบ `efi`, `isosata`, `isonvme`, `isovirtio` | `bash build/build.sh iso` ก่อน |
 | `vpn`, `app`, `funnel`, `linuxfunnel` | root, `.cache/hs/headscale`, `.cache/tsbin/{tailscale,tailscaled,derper}` ที่บิลด์จากซอร์ส Tailscale |
 | `app`, `funnel`, `linuxfunnel` | `.cache/hs/pebble` จาก `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
 | `lang`, `langth`, `langsetup`, `linuxlang` | `bash build/build.sh plugins` ก่อน และ Node + Playwright `linuxlang` ต้องมี `bash test/ubuntu.sh noble` ด้วย |
