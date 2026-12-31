@@ -542,6 +542,20 @@ def iso_usb(v, uefi):
     v.post("setup", password=PW); v.post("pool", disks=v.pick("sda"), confirm="sda"); v.kill(); v.start([a]); v.post("login", password=PW)
     ok(v.wait_pool("ok"), "installed over the USB drive it booted from, works after a reboot and remembers settings")
 
+def iso_disk(v, uefi, kind):
+    """a machine or virtual machine without any USB drive: from the CD to its own disk"""
+    v.uefi = uefi; v.usb = None; a, b = v.disk("a", 300), v.disk("b"); name = dict(sata="sda", nvme="nvme0n1", virtio="vda")[kind]
+    disks = [a, b] if kind == "sata" else [b]  # bootindex = the disk chosen in the boot menu
+    if kind != "sata": v.extra = ["-drive", f"if=none,id=sys,format=raw,file={a}", "-device", dict(nvme="nvme,serial=NV1", virtio="virtio-blk-pci")[kind] + ",drive=sys,bootindex=1"]
+    v.start(disks, cd=ISO); s = v.get("state"); ok(s.get("installer") and s["disks"][0]["name"] == name, f"the installer offers the smallest disk that fits first: {name}")
+    install(v, name); v.post("power", action="off"); v.wait_off(); v.start(disks); v.post("setup", password=PW); s = v.get("status"); data = next(d["name"] for d in s["disks"] if d["size"] > 500e6)
+    ok(next(d for d in s["disks"] if d["name"] == name)["use"] == "boot", "starts from its own disk without the CD, and the system disk isn't offered for files")
+    v.post("pool", disks=v.pick(data), confirm=data); v.wait_pool("ok"); v.post("user", name="ann", password=U); v.post("share", name="docs", users=[]); smb_ready(v); f, h = blob(v.work, 5); put(v, "docs", f"put {f} big.bin")
+    new = v.upload(open(os.path.join(OUT, "test-good.update"), "rb").read()); switch(v); settled(v, new); smb_ready(v); ok(fetch(v, "docs", "big.bin") == h, f"updates to {new}, settings and files are all there")
+
+def isosata(v): iso_disk(v, False, "sata")
+def isonvme(v): iso_disk(v, True, "nvme")
+def isovirtio(v): iso_disk(v, False, "virtio")
 def isocd(v): iso_cd(v, False)
 def isocdefi(v): iso_cd(v, True)
 def isousb(v): iso_usb(v, False)
@@ -760,7 +774,7 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [browser]", l, flush=True)
     ok(r.returncode == 0, "the app in the browser " + r.stderr[-800:])
 
-ALL = dict(raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, shipped12=shipped12, shipped13=shipped13, shipped14=shipped14, shipped15=shipped15, shipped16=shipped16, shipped17=shipped17, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+ALL = dict(isosata=isosata, isonvme=isonvme, isovirtio=isovirtio, raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, shipped12=shipped12, shipped13=shipped13, shipped14=shipped14, shipped15=shipped15, shipped16=shipped16, shipped17=shipped17, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
 import net6, wifi, plugins, term, hosted, perms, docker, funnel, extra, lang, look
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))

@@ -51,7 +51,7 @@ class VM:
         self.mon = os.path.join(self.work, "mon.sock")
         a = ["qemu-system-x86_64", "-machine", "q35", "-cpu", "max", "-accel", "tcg,thread=multi", "-smp", "2", "-m", str(self.mem),
              "-display", "none", "-serial", "file:" + self.log, "-monitor", f"unix:{self.mon},server,nowait",
-             "-device", "qemu-xhci", "-drive", f"if=none,id=usb,format=raw,file={self.usb}" if not self.usblog else f"if=none,id=usb,driver=blklogwrites,file.driver=raw,file.file.driver=file,file.file.filename={self.usb},log.driver=raw,log.file.driver=file,log.file.filename={self.usblog}", "-device", "usb-storage,drive=usb,bootindex=1",
+             "-device", "qemu-xhci", *(["-drive", f"if=none,id=usb,format=raw,file={self.usb}" if not self.usblog else f"if=none,id=usb,driver=blklogwrites,file.driver=raw,file.file.driver=file,file.file.filename={self.usb},log.driver=raw,log.file.driver=file,log.file.filename={self.usblog}", "-device", "usb-storage,drive=usb,bootindex=1"] if self.usb else []),
              *(["-netdev", nic, "-device", "e1000e,netdev=n"] if not self.hub else ["-netdev", nic + "," + self.hub, "-netdev", "hubport,id=up,hubid=0,netdev=n", *(x for i, n in enumerate(("eth", "air"))
                 for x in ("-netdev", f"hubport,id={n},hubid=0", "-device", f"e1000e,netdev={n},mac=52:54:00:12:34:{56 + i}"))]), *self.extra]
         if self.uefi:

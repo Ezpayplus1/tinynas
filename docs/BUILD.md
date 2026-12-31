@@ -23,7 +23,7 @@ bash build/build.sh nasd && bash build/build.sh image
 |---|---|
 | `tools`, `tailscale`, `nasd` | The programs in the image |
 | `image` | The `.img` and `.update` files, from the results of the row above plus `kernel` and `extras` |
-| `iso` | The ISO installer (experimental) |
+| `iso` | The ISO installer |
 | `linux` | The installer for an existing Linux (`.run`), from the results of `tools`, `tailscale`, `nasd` and `notices` |
 | `plugins` | All `.tnp` files |
 | `kernel`, `extras` | The kernel, and the drivers and Wi-Fi parts that are unpacked when needed |
@@ -98,7 +98,7 @@ Some suites need more:
 | `wifi`, `wifisame` | `bash build/build.sh testwifi` first, and Node + Playwright |
 | `ipv6`, `ipv6linux` | `bash test/ubuntu.sh noble` and `bash build/build.sh plugins` first |
 | `app`, `funnel`, `linuxfunnel`, `update`, `updatebad`, `usbio`, `raidui`, `linuxui`, `linuxupdate*` | `bash build/build.sh testupdates` first |
-| `isocd`, `isousb` and their `efi` versions | `bash build/build.sh iso` first |
+| `isocd`, `isousb`, their `efi` versions, `isosata`, `isonvme`, `isovirtio` | `bash build/build.sh iso` first |
 | `vpn`, `app`, `funnel`, `linuxfunnel` | root, `.cache/hs/headscale`, and `.cache/tsbin/{tailscale,tailscaled,derper}` built from the Tailscale source |
 | `app`, `funnel`, `linuxfunnel` | `.cache/hs/pebble` from `bash test/pebble.sh .cache/hs/pebble`, Node + Playwright, `libnss3-tools`, `python3-cryptography` |
 | `lang`, `langth`, `langsetup`, `linuxlang` | `bash build/build.sh plugins` first, and Node + Playwright. `linuxlang` also needs `bash test/ubuntu.sh noble` |
