@@ -1,6 +1,6 @@
 # TinyNAS user guide
 
-This guide is for the version that boots from USB. Most of it also applies to an existing Linux, and [LINUX.md](LINUX.md) lists the differences.
+This guide is for the version that boots from USB. If you installed it with the ISO, "the USB drive" here means your system drive. Most of it also applies to an existing Linux, and [LINUX.md](LINUX.md) lists the differences.
 
 To install for the first time, see the [README](../README.md).
 
@@ -52,7 +52,7 @@ Pictures must be inside the CSS as `data:` URLs. Fonts and files from other webs
 
 Themes made for Discord or other apps won't work, because their pages are built differently. Only CSS works. Scripts would be able to read your files, so they aren't supported.
 
-When you turn on a theme, the browser asks whether to keep it. Choose Cancel if something is missing, and the theme turns off. If a theme causes trouble later, turn all of them off:
+When you turn on a theme, the browser asks whether to keep it. Choose Cancel if something is missing, and the theme turns off. If you were editing one, its old version comes back and your text stays in the editor. If a theme causes trouble later, turn all of them off:
 - Android and computers: press and hold (or right-click) the app icon → "Turn off all themes"
 - In a browser: open the NAS address followed by `/?plain`
 - iPhone: delete the app and add it again

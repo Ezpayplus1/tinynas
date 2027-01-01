@@ -111,7 +111,7 @@ func listDisks(bootDisk, poolUUID string) []Disk {
 		}
 		switch {
 		case n == bootDisk:
-			d.Use, d.Holds = "boot", "TinyNAS (boot USB)"
+			d.Use, d.Holds = "boot", "TinyNAS system drive"
 		case d.super != nil:
 			d.Holds = "Btrfs"
 			if d.super.Label != "" {
@@ -119,6 +119,11 @@ func listDisks(bootDisk, poolUUID string) []Disk {
 			}
 			if poolUUID != "" && d.super.FSID == poolUUID {
 				d.Use = "pool"
+			}
+		case slices.ContainsFunc(parts, func(p string) bool { return isBootSector(readAt("/dev/"+filepath.Base(filepath.Dir(p)), 0, 512)) }):
+			d.Holds = "TinyNAS system drive with its own settings and users"
+			if bootDisk != "" { // one that appeared late. It may be the one the kernel came from, so it must not be erased
+				d.Use, d.Holds = "system", "Another TinyNAS system drive. Shut down and unplug the one you don't use"
 			}
 		case len(parts) > 0:
 			d.Holds = fmt.Sprintf("Existing data, %d partition(s)", len(parts))
@@ -143,17 +148,17 @@ func isNTFS(b []byte) bool {
 
 func allZero(b []byte) bool { return len(bytes.Trim(b, "\x00")) == 0 }
 
-// findBoot finds the FAT partition named TINYNAS and returns (partition, its disk)
-func findBoot() (string, string) {
+// findBoot finds the FAT partitions named TINYNAS and returns their names and the disks they are on
+func findBoot() (found, disks []string) {
 	ps, _ := filepath.Glob("/sys/block/*/*/partition")
 	for _, p := range ps {
 		dir := filepath.Dir(p)
 		part, disk := filepath.Base(dir), filepath.Base(filepath.Dir(dir))
 		if isBootSector(readAt("/dev/"+part, 0, 512)) {
-			return part, disk
+			found, disks = append(found, part), append(disks, disk)
 		}
 	}
-	return "", ""
+	return
 }
 
 func isBootSector(b []byte) bool {

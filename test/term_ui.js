@@ -22,7 +22,7 @@ const [url, pw, shots] = process.argv.slice(2);
     await enter(p); await sees(p, /nas:\/data# *$/m);
     await p.keyboard.type('mkdir docs/รูปครอบครัว && touch "docs/ใบเสร็จ ที่ผ่านมา.pdf" && ls -l docs\n'); await sees(p, /ใบเสร็จ ที่ผ่านมา\.pdf/); step('can type commands and Thai names');
     await p.keyboard.type('btrfs filesystem df /data; df -h /data\n'); await sees(p, /Metadata/); await shot(p, 't2-computer');
-    await p.keyboard.type('vi docs/note.txt\n'); await sees(p, /note\.txt/); await p.keyboard.type('iสวัสดี NAS'); await p.keyboard.press('Escape'); await shot(p, 't3-vi');
+    await p.keyboard.type('vi docs/note.txt\n'); await sees(p, /note\.txt/); await p.keyboard.type('iสวัสดี NAS'); await p.keyboard.press('Escape'); await sees(p, /^- docs\/note\.txt \[Modified\]/m); await shot(p, 't3-vi'); // vi drops what comes right after Esc, so wait for it
     await p.keyboard.type(':wq\n'); await sees(p, /nas:\/data# *$/m); await p.keyboard.type('clear; cat docs/note.txt\n'); await sees(p, /^สวัสดี NAS/m); step('can edit a file with vi');
     const w = await p.evaluate(() => document.querySelector('.xterm-rows').childElementCount); await p.setViewportSize({width: 1000, height: 420}); await p.waitForTimeout(600);
     if (await p.evaluate(() => document.querySelector('.xterm-rows').childElementCount) >= w) throw Error('doesn\'t resize with the window');
