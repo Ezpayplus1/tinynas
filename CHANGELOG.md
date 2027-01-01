@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.1
+- **Two TinyNAS system drives at once:** the NAS could use the settings on the wrong one, and let you erase the one it started from. Now it stops and asks you to unplug one. A drive that shows up later, such as an old USB drive, gets a warning and can't be erased
+- **Themes no longer disappear** when TinyNAS is open in two tabs. The tabs follow each other
+- **Choosing Cancel after editing a theme** brings the old version back, and what you typed stays in the editor
+- The ISO installer says when a drive is an old TinyNAS system drive. The [install instructions](README.md#iso-installer) now say exactly what it can erase
+- Messages say "system drive", because it isn't always a USB drive
+
+If two TinyNAS system drives are plugged in, unplug the one you don't use before you update. The plugins didn't change. Settings, users and files stay as they were, and you can go back to 0.16.0.
+
 ## 0.16.0
 - **Name your NAS** in any language. It shows on the web pages, in the app and in notifications. A name with only a-z, 0-9, spaces and - is also given to your router. The name in VPN stays, so links and installed apps keep working
 - **Everyone chooses their own look** in the app: seven colors, and always light or always dark. It stays on that device and nobody else sees it

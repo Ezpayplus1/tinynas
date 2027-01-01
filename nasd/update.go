@@ -185,7 +185,7 @@ func verifySlot(dir string) (SlotInfo, error) {
 			return s, err
 		}
 		if hex.EncodeToString(h.Sum(nil)) != s.Files[n] {
-			return s, fmt.Errorf("%s on the USB drive is damaged", n)
+			return s, fmt.Errorf("%s on the system drive is damaged", n)
 		}
 	}
 	return s, nil
@@ -374,7 +374,7 @@ func (a *App) receiveUpdate(r io.Reader, size int64) (string, error) {
 		return "", err
 	}
 	if _, err := verifySlot(dst); err != nil {
-		return "", fmt.Errorf("What was read back doesn't match what was written. The USB drive may be wearing out. The current version still works: %w", err)
+		return "", fmt.Errorf("What was read back doesn't match what was written. The system drive may be wearing out. The current version still works: %w", err)
 	}
 	u.setNotice("")
 	return s.Version, nil

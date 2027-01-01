@@ -117,7 +117,7 @@ func unpack(archive, dst, wantSHA string) error {
 		return err
 	}
 	if hex.EncodeToString(h.Sum(nil)) != wantSHA {
-		return errors.New("The VPN file on the USB drive is damaged or from another version. Write the USB drive again")
+		return errors.New("The VPN file on the system drive is damaged or from another version. Install TinyNAS on it again")
 	}
 	return os.Rename(dst+".tmp", dst)
 }

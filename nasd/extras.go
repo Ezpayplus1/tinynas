@@ -58,7 +58,7 @@ func openExtras(archive string) (*os.File, *io.SectionReader, error) {
 	}
 	bad := func() (*os.File, *io.SectionReader, error) {
 		f.Close()
-		return nil, nil, errors.New("The extras are missing on the USB drive")
+		return nil, nil, errors.New("The extras are missing on the system drive")
 	}
 	st, err := f.Stat()
 	var end [16]byte
@@ -88,7 +88,7 @@ func (x *Extras) extract(want []string, got func(name string, r io.Reader) error
 			return want, err
 		}
 		if hex.EncodeToString(h.Sum(nil)) != extrasSHA {
-			return want, errors.New("The Wi-Fi files on the USB drive are damaged or from another version. Write the USB drive again")
+			return want, errors.New("The Wi-Fi files on the system drive are damaged or from another version. Install TinyNAS on it again")
 		}
 		x.checked = true
 	}

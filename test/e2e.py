@@ -553,6 +553,17 @@ def iso_disk(v, uefi, kind):
     v.post("pool", disks=v.pick(data), confirm=data); v.wait_pool("ok"); v.post("user", name="ann", password=U); v.post("share", name="docs", users=[]); smb_ready(v); f, h = blob(v.work, 5); put(v, "docs", f"put {f} big.bin")
     new = v.upload(open(os.path.join(OUT, "test-good.update"), "rb").read()); switch(v); settled(v, new); smb_ready(v); ok(fetch(v, "docs", "big.bin") == h, f"updates to {new}, settings and files are all there")
 
+def twosys(v):
+    """an old system drive left in next to the new one. Nothing tells which one the kernel came from, so it must not guess, and must not offer either for files"""
+    sys2 = []
+    for n in ("old", "new"): shutil.copy(v.usb, v.disk(n)); os.truncate(os.path.join(v.work, n), 300 << 20); sys2.append(os.path.join(v.work, n))
+    drive = lambda p, dev, i: ["-drive", f"if=none,id=s{i},format=raw,file={p}", "-device", f"{dev},drive=s{i},bootindex={i}"]; old, new = drive(sys2[0], "nvme,serial=OLD", 5), drive(sys2[1], "virtio-blk-pci", 0)
+    stick, v.usb, a = v.usb, None, v.disk("a"); v.extra = old + new; v.start([a], wait=False)
+    s = until(lambda: quiet(lambda: (x := v.get("state"))["fatal"].startswith("More than one") and x), "the message", 90); ok("nvme0n1, vda" in s["fatal"] and not s["setup"], "two system drives: stops and names both: " + s["fatal"]); refuses("and nothing can be set up", v.post, "setup", password=PW)
+    v.kill(); v.extra = new; v.start([a]); v.post("setup", password=PW); ok(v.get("status")["disks"][-1]["use"] == "boot", "works with only the new one")
+    v.kill(); v.usb = stick; v.start([a]); v.post("login", password=PW); d = until(lambda: next((d for d in v.get("status")["disks"] if d.get("use") == "system"), None), "the USB drive", 30)
+    ok("Another TinyNAS system drive" in d["holds"], "an old USB drive that shows up later isn't used, and the page says so"); refuses("it can't be erased", v.post, "pool", disks=v.pick(d["name"]), confirm=d["name"])
+
 def isosata(v): iso_disk(v, False, "sata")
 def isonvme(v): iso_disk(v, True, "nvme")
 def isovirtio(v): iso_disk(v, False, "virtio")
@@ -631,6 +642,7 @@ def shipped15(v):
     shipped(v, "0.14.1", more)
 def shipped16(v): shipped(v, "0.14.2")
 def shipped17(v): shipped(v, "0.14.3")
+def shipped18(v): shipped(v, "0.16.0")
 
 def access2(v):
     """rights per person and moving files"""
@@ -774,7 +786,7 @@ def ui(v, name, port, root, phone):
     for l in r.stdout.splitlines(): print("  [browser]", l, flush=True)
     ok(r.returncode == 0, "the app in the browser " + r.stderr[-800:])
 
-ALL = dict(isosata=isosata, isonvme=isonvme, isovirtio=isovirtio, raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, shipped12=shipped12, shipped13=shipped13, shipped14=shipped14, shipped15=shipped15, shipped16=shipped16, shipped17=shipped17, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
+ALL = dict(twosys=twosys, isosata=isosata, isonvme=isonvme, isovirtio=isovirtio, raid=raid, raidbad=raidbad, raidfull=raidfull, raidui=raidui, app=app, files=files, isocd=isocd, isocdefi=isocdefi, isousb=isousb, isousbefi=isousbefi, shipped=shipped, shipped5=shipped5, shipped6=shipped6, shipped7=shipped7, shipped8=shipped8, shipped9=shipped9, shipped10=shipped10, shipped11=shipped11, shipped12=shipped12, shipped13=shipped13, shipped14=shipped14, shipped15=shipped15, shipped16=shipped16, shipped17=shipped17, shipped18=shipped18, access2=access2, filesui=filesui, usbio=usbio, upgrade=upgrade, update=update, updatebad=updatebad, static=static, space=space, restore=restore, care=care, vpn=vpn, access=access, rot=rot, degraded=degraded, uefi=uefi, lowmem=lowmem)
 import net6, wifi, plugins, term, hosted, perms, docker, funnel, extra, lang, look
 ALL.update(plugins.suites(ok, refuses, make, put, fetch, blob, until, smb_ready, PW, U))
 ALL.update(term.suites(ok, refuses, make, put, fetch, blob, until, PW, U))

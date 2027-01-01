@@ -145,7 +145,7 @@ func (w *Wifi) supplicant(ctx context.Context, port string) error {
 			return err
 		}
 		if len(left) > 0 {
-			return errors.New("wpa_supplicant is missing on the USB drive")
+			return errors.New("wpa_supplicant is missing on the system drive")
 		}
 	}
 	if err := os.MkdirAll(wifiDir, 0700); err != nil {

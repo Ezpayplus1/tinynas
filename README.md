@@ -83,7 +83,9 @@ Use this for a virtual machine, or to put the system on an internal disk instead
 4. Shut down, remove the ISO and turn the machine on again. If it doesn't start, choose the drive in the boot menu
 5. Go on from step 3 of [Boot from USB](#boot-from-usb)
 
-Until you finish, anyone on your network can open the installer page. It never erases a disk that holds TinyNAS data. Updates later work from the admin page as usual, so you don't need a new ISO.
+Until you finish, anyone on your network can open the installer page. It refuses to erase a data disk made by TinyNAS when booted from USB or its own drive. It can erase everything else, including an old TinyNAS system drive with its settings and a Linux disk with space set aside for TinyNAS, so read what the page says about the drive before you confirm.
+
+If you move the system to a new drive, unplug the old one before you start the new one. With two system drives, TinyNAS stops and asks you to remove one. Updates later work from the admin page as usual, so you don't need a new ISO.
 
 **To try it in VMware first**, download `tinynas-*-vmware.zip`, unzip it and open `TinyNAS.vmx`.
 

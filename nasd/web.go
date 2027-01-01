@@ -123,36 +123,39 @@ func withBootWritable(write func() error) error {
 		return nil
 	}
 	if err := syscall.Mount("", bootDir, "", syscall.MS_REMOUNT|bootFlags, ""); err != nil {
-		return fmt.Errorf("Can't write to the boot USB drive: %w", err)
+		return fmt.Errorf("Can't write to the system drive: %w", err)
 	}
 	err := write()
 	syscall.Sync()
 	syscall.Mount("", bootDir, "", syscall.MS_REMOUNT|bootFlags|syscall.MS_RDONLY, "")
 	if err != nil {
-		return fmt.Errorf("Can't save to the boot USB drive: %w", err)
+		return fmt.Errorf("Can't save to the system drive: %w", err)
 	}
 	return nil
 }
 
-// mountBoot mounts the boot USB drive and returns its disk name, or nothing if it can't
+// mountBoot mounts the system drive and returns its disk name, or nothing if it can't
 func (a *App) mountBoot() string {
-	var part, disk string
+	var parts, disks []string
 	for i := 0; ; i++ { // some USB drives take several seconds to appear
-		if part, disk = findBoot(); part != "" {
+		if parts, disks = findBoot(); len(parts) == 1 {
 			break
 		}
-		if i == 30 {
-			a.setFatal("The boot USB drive (partition named TINYNAS) can't be found. Plug it back in and wait a moment")
+		if len(parts) > 1 { // nothing tells which one the kernel came from, and a guess could use old settings
+			a.setFatal("More than one TinyNAS system drive is connected: " + strings.Join(disks, ", ") + ". Shut down, unplug the one you don't use, then turn the machine on again")
+		} else if i == 30 {
+			a.setFatal("The system drive (partition named TINYNAS) can't be found. Plug it back in and wait a moment")
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	part, disk := parts[0], disks[0]
 	if n, err := freeLostClusters("/dev/" + part); err != nil {
-		logf("boot USB: %v", err)
+		logf("system drive: %v", err)
 	} else if n > 0 {
-		logf("boot USB: freed %d KB left by an interrupted update", n>>10)
+		logf("system drive: freed %d KB left by an interrupted update", n>>10)
 	}
 	if err := syscall.Mount("/dev/"+part, bootDir, "vfat", bootFlags|syscall.MS_RDONLY, "umask=0077"); err != nil {
-		a.setFatal("Can't open the boot USB drive: " + err.Error())
+		a.setFatal("Can't open the system drive: " + err.Error())
 		return ""
 	}
 	a.vpn.archive = filepath.Join(bootDir, a.updater.slot, "tailscaled.gz")
@@ -167,7 +170,7 @@ func (a *App) boot() {
 		if disk = a.mountBoot(); disk == "" {
 			return
 		}
-		where = "USB"
+		where = "the system drive"
 	} else {
 		a.checkRollback()
 	}
